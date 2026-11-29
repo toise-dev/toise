@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`host.software` and `installed_on` in the emit SDK vocabulary**
+  (`pkg/emit/wire`, next SDK tag). One installed package per host, keyed
+  `{host.id, artifact.type, senhub.software.id}`, linked to its host by
+  `installed_on`. The engine registers both in a separate change once this SDK
+  version is published. **A producer must not enable software collection until
+  a Toise that registers the type is running**: until then every such record
+  is refused.
 - **`toise_events_appended_total{change_type}` shows what the log is made
   of.** `toise_events_total` is one number, so nobody could tell a log that
   grows by heartbeats, which coalescing keeps cheap, from one that grows by
