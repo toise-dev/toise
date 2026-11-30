@@ -244,8 +244,8 @@ func (s *Store) PruneOlderThan(cutoff time.Time) (events int, bytes int64, err e
 		return 0, 0, fmt.Errorf("committing prune: %w", cerr)
 	}
 	s.mu.Lock()
-	s.prunedEvents += uint64(events)
-	s.prunedBytes += uint64(bytes)
+	s.prunedEvents += uint64(events) // #nosec G115 -- events is a loop counter, never negative
+	s.prunedBytes += uint64(bytes)   // #nosec G115 -- bytes sums len() values, never negative
 	if n := cutoff.UnixNano(); n > s.pruneHorizon {
 		s.pruneHorizon = n
 	}

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`host.software` and `installed_on` are registered in the engine.** One
+  installed package per host, keyed `{host.id, artifact.type,
+  senhub.software.id}`, displayed by `artifact.name`, linked to its host by
+  `installed_on` (structural; a host failing reaches what is installed on it,
+  never the reverse). The identity row, the frozen `artifact.type` values and
+  the collection rules are in the agent contract. Requires `pkg/emit`
+  v0.17.0. A producer may enable software collection once a Toise carrying
+  this change runs; before that, every such record is refused.
 - **`toise_producer_last_seen_timestamp_seconds{tenant, producer, scope}`
   says when each producer last spoke (#474).** Freshness existed on the read
   surfaces but no series carried it, so a "silent producer" panel or alert

@@ -48,7 +48,7 @@ func (s *Store) ReadByEntity(ctx context.Context, id model.EntityID) ([]model.Ev
 
 // ReadByType returns, in append order, every event of the given change type.
 func (s *Store) ReadByType(ctx context.Context, ct model.ChangeType) ([]model.Event, error) {
-	prefix := append([]byte(typePrefix), byte(ct))
+	prefix := append([]byte(typePrefix), byte(ct)) // #nosec G115 -- ChangeType is a small enum (a few dozen values), far below 256
 	return s.readBySeqIndex(ctx, prefix)
 }
 
@@ -164,7 +164,7 @@ func (s *Store) NewestEventTime() (time.Time, bool, error) {
 		return time.Time{}, false, nil
 	}
 	ns := binary.BigEndian.Uint64(key[len(timePrefix) : len(timePrefix)+8])
-	return time.Unix(0, int64(ns)).UTC(), true, nil
+	return time.Unix(0, int64(ns)).UTC(), true, nil // #nosec G115 -- inverse of the uint64(eventNano) encoding written by timeKey
 }
 
 // ReadByTimeRange returns, in event-time order, every event whose event_time is
@@ -245,5 +245,5 @@ func checkEvery(ctx context.Context, n int) error {
 // encoding is persisted on the write side, so a negative eventNano wraps above
 // every real key — callers must reject pre-epoch instants before getting here.
 func timeKeyBound(eventNano int64) []byte {
-	return append([]byte(timePrefix), encodeU64(uint64(eventNano))...)
+	return append([]byte(timePrefix), encodeU64(uint64(eventNano))...) // #nosec G115 -- callers reject pre-epoch instants, so the value is non-negative
 }

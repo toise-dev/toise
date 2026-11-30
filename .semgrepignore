@@ -1,0 +1,7 @@
+# Replaces the Semgrep default list, which skips *_test.go; the test-quality
+# rules need the test files.
+.git/
+node_modules/
+web/
+scratch/
+internal/graphql/generated/

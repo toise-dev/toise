@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -340,6 +341,9 @@ func putAnyValue(dst pcommon.Value, v any) error {
 	case int64:
 		dst.SetInt(x)
 	case uint:
+		if uint64(x) > math.MaxInt64 {
+			return fmt.Errorf("unsigned value %d overflows int64", x)
+		}
 		dst.SetInt(int64(x))
 	case uint8:
 		dst.SetInt(int64(x))

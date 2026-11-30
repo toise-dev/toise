@@ -1,0 +1,75 @@
+name: Quality (report only)
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Report-only quality checks
+    runs-on: ubuntu-latest
+    # Report mode: a finding or a broken tool never blocks a merge. Remove this
+    # line when the noise has been triaged and the checks become blocking.
+    continue-on-error: true
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      SEMGREP_SEND_METRICS: "off"
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Install Go-based tools
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
+          go install github.com/google/go-licenses/v2@v2.0.1
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Install zizmor and Semgrep
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qualite-venv"
+          "$RUNNER_TEMP/qualite-venv/bin/pip" install --quiet zizmor==1.33.1 semgrep==1.187.0
+          echo "$RUNNER_TEMP/qualite-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run the checks
+        run: |
+          set -o pipefail
+          BASE="origin/${BASE_REF}" make qualite QUALITE_OUT="$RUNNER_TEMP/qualite" \
+            | tee "$RUNNER_TEMP/qualite.log"
+
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo '### Quality checks (report only)'
+            echo '```'
+            tail -n 200 "$RUNNER_TEMP/qualite.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-reports
+          path: ${{ runner.temp }}/qualite
+          retention-days: 14

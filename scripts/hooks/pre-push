@@ -1,0 +1,12 @@
+#!/bin/sh
+# Versioned pre-push hook: runs the full check suite before anything leaves
+# the machine. Install it with `make hooks`.
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+echo "pre-push: running make check"
+if ! make check; then
+	echo "pre-push: make check failed, push aborted. Fix the reported problem and push again." >&2
+	exit 1
+fi

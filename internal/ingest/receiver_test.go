@@ -639,3 +639,46 @@ func counterValue(t *testing.T, c prometheus.Counter) float64 {
 	}
 	return d.GetCounter().GetValue()
 }
+
+func TestReceiverAcceptsInstalledSoftware(t *testing.T) {
+	// The TypeHostSoftware entity type and the RelInstalledOn relation are both
+	// registered in the strict vocabulary, so a producer emitting software
+	// install records is accepted in full rather than refused per record.
+	client, g, st := startReceiver(t)
+
+	ld := plog.NewLogs()
+	sl := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty()
+	entityRecord(sl, evEntityState, model.TypeHost, map[string]string{"host.id": "h1"}, nil)
+	embeddedEntity(sl, t0, model.TypeHostSoftware, map[string]string{
+		"host.id":            "h1",
+		"artifact.type":      "deb",
+		"senhub.software.id": "openssl:amd64",
+	}, []relDesc{{relType: model.RelInstalledOn, toType: model.TypeHost, toID: map[string]string{"host.id": "h1"}}})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := client.Export(ctx, plogotlp.NewExportRequestFromLogs(ld))
+	if err != nil {
+		t.Fatalf("export errored (must be partial success, not failure): %v", err)
+	}
+	ps := resp.PartialSuccess()
+	if ps.RejectedLogRecords() != 0 {
+		t.Errorf("RejectedLogRecords = %d, want 0 (registered type and relation, nothing refused per record)", ps.RejectedLogRecords())
+	}
+	if g.EntityCount() != 2 {
+		t.Fatalf("EntityCount = %d, want 2 (host plus host-software)", g.EntityCount())
+	}
+	if g.RelationCount() != 1 {
+		t.Errorf("RelationCount = %d, want 1 (installed-on edge staged)", g.RelationCount())
+	}
+	// The projection must equal a replay of the durable log: everything
+	// accepted was staged, not partially applied.
+	g2 := projection.New()
+	if err := g2.Replay(st); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if g2.EntityCount() != g.EntityCount() || g2.RelationCount() != g.RelationCount() {
+		t.Errorf("projection diverged from replay(log): entities %d/%d relations %d/%d",
+			g.EntityCount(), g2.EntityCount(), g.RelationCount(), g2.RelationCount())
+	}
+}

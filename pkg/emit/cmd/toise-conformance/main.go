@@ -84,7 +84,7 @@ func readInput(path string, stdin io.Reader) ([]byte, error) {
 		}
 		return b, nil
 	}
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- path is the file argument given on the command line by the operator
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}

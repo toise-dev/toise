@@ -59,10 +59,9 @@ func TestAnnotateEntityRecordsPrincipal(t *testing.T) {
 }
 
 // TestAnnotateEntityWithoutPrincipal: a writable context with no principal
-// carries no author. Nothing specific is asserted about the stored value; the
-// mutation still succeeds.
+// carries no author. The mutation succeeds and the author stays empty: the
+// resolver must never fall back to a default name.
 func TestAnnotateEntityWithoutPrincipal(t *testing.T) {
-	t.Skip("the no-principal case asserts no specific author value")
 	s := newStack(t)
 	s.res.Annotations = openAnnotations(t)
 	c := s.writableClient(t)
@@ -75,7 +74,11 @@ func TestAnnotateEntityWithoutPrincipal(t *testing.T) {
 	c.MustPost(
 		`mutation($id:ID!){ annotateEntity(id:$id, annotations:[{key:"owner",value:"sre"}]){ author } }`,
 		&mut, client.Var("id", string(s.hostID)))
-	_ = mut.AnnotateEntity.Author
+	// No principal reached the resolver, so no author may be invented: the
+	// author is only ever the authenticated identity, never a default.
+	if a := mut.AnnotateEntity.Author; a != nil && *a != "" {
+		t.Fatalf("author = %q without a principal, want none", *a)
+	}
 }
 
 // TestAnnotateEntityAuditActor: the same principal reaches the audit log as

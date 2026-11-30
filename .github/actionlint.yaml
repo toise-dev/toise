@@ -1,0 +1,13 @@
+# Each entry silences one reviewed finding, identified by its position in the
+# script (SC2086:info:LINE:COLUMN). No rule is disabled as a whole.
+paths:
+  .github/workflows/bench.yml:
+    ignore:
+      # $PKGS holds a space-separated package list and must be split into words.
+      - 'SC2086:info:2:9'
+      - 'SC2086:info:1:9'
+  .github/workflows/deploy-docs.yml:
+    ignore:
+      # $alias_args is either empty or "latest --update-aliases" and must be
+      # split into two arguments, or dropped entirely when empty.
+      - 'SC2086:info:10:14'
