@@ -15,8 +15,9 @@ COVERAGE_HTML := coverage.html
 # commit, VERSION is the tag verbatim — server tags are v-prefixed from v0.6.0
 # (e.g. v0.6.0; 0.1.0-0.5.0 predate the prefix, see ADR 0027) — otherwise the
 # short commit. `git describe` returns the v-prefixed tag and it is stamped
-# as-is. Override with `make build VERSION=v0.6.0`.
-VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-unknown)
+# as-is. Only server tags (v<digit>...) count: the SDK module's tags
+# (pkg/emit/vX.Y.Z) are more recent and would otherwise become the version. Override with `make build VERSION=v0.6.0`.
+VERSION     ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo 0.0.0-unknown)
 COMMIT      ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 BUILT       ?= $(shell TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD 2>/dev/null || echo unknown)
 VERSION_PKG := github.com/toise-dev/toise/internal/version
