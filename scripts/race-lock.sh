@@ -7,7 +7,7 @@
 #
 #   lock path               $SENHUB_RACE_LOCK, else `git config hooks.raceLock`
 #                           (set per clone or user, never versioned), else
-#                           ${TMPDIR:-/tmp}/race.lock
+#                           ${TMPDIR:-/tmp}/race.lock.<uid>
 #   mkdir "$LOCK"           take the lock (atomic)
 #   $LOCK/pid, $LOCK/repo   the holder's pid and repository, written at once
 #   a live holder           is never taken over, however long it runs
@@ -17,13 +17,16 @@
 set -u
 LOCK="${SENHUB_RACE_LOCK:-}"
 [ -n "$LOCK" ] || LOCK="$(git config --get hooks.raceLock 2>/dev/null || true)"
-[ -n "$LOCK" ] || LOCK="${TMPDIR:-/tmp}/race.lock"
+[ -n "$LOCK" ] || LOCK="${TMPDIR:-/tmp}/race.lock.$(id -u)"
 mkdir -p "$(dirname "$LOCK")"
 child=""
+held=0
 
 # shellcheck disable=SC2329 # called by the EXIT trap
 release() {
-	if [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ]; then
+	holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+	# held with no pid yet: a signal came between mkdir and the pid write.
+	if [ "$holder" = "$$" ] || { [ "$held" = 1 ] && [ -z "$holder" ]; }; then
 		rm -f "$LOCK/pid" "$LOCK/repo"
 		rmdir "$LOCK" 2>/dev/null
 	fi
@@ -34,7 +37,8 @@ release() {
 # shellcheck disable=SC2329 # called by the signal traps
 stop() {
 	if [ -n "$child" ]; then
-		kill "-$2" "$child" 2>/dev/null
+		# The suite runs in its own process group: its test binaries go too.
+		kill "-$2" "-$child" 2>/dev/null || kill "-$2" "$child" 2>/dev/null
 		wait "$child" 2>/dev/null
 	fi
 	exit "$1"
@@ -82,11 +86,15 @@ until mkdir "$LOCK" 2>/dev/null; do
 	sleep 5
 	waited=$((waited + 5))
 done
+held=1
 echo "$$" > "$LOCK/pid"
 pwd > "$LOCK/repo"
-# In the background so a signal reaches the trap at once; stdin is kept.
+# In the background so a signal reaches the trap at once, and in its own
+# process group (job control) so that stopping it reaches its children.
+set -m
 "$@" <&0 &
 child=$!
+set +m
 wait "$child"
 rc=$?
 child=""

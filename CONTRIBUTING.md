@@ -87,7 +87,7 @@ first match wins:
 1. the `SENHUB_RACE_LOCK` environment variable, if set and non-empty;
 2. the local git option `hooks.raceLock` (`git config hooks.raceLock <path>`,
    stored in your clone's `.git/config`, never versioned);
-3. `${TMPDIR:-/tmp}/race.lock`.
+3. `${TMPDIR:-/tmp}/race.lock.<uid>` (per user).
 
 The script is shared with other repositories and is kept identical to its
 reference; `make race-lock-test` runs its tests.

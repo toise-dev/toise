@@ -31,11 +31,16 @@ for sig in TERM HUP; do
 	check "on $sig: suite stopped, lock released" "$rc/$(gone)/$alive" "$([ $sig = TERM ] && echo 143 || echo 129)/free/no"
 done
 
+sh "$K" sh -c "sleep 30 & echo \$! > \"$T/grandchild\"; wait" 2>/dev/null & p=$!
+sleep 1; kill -TERM "$p"; wait "$p"; sleep 1
+if kill -0 "$(cat "$T/grandchild")" 2>/dev/null; then alive=yes; kill "$(cat "$T/grandchild")"; else alive=no; fi
+check "on TERM: the suite's children stopped too" "$alive/$(gone)" "no/free"
+
 mkdir "$T/lock"; echo $$ > "$T/lock/pid"
 ( sleep 6; rm -f "$T/lock/pid"; rmdir "$T/lock" ) &
 t0=$(date +%s); sh "$K" true 2>/dev/null; waited=$(( $(date +%s) - t0 )); wait
 check "another live holder's lock never taken" "$([ "$waited" -ge 4 ] && echo yes || echo no)" "yes"
 
-rm -f "$T/seen" "$T/suite"
+rm -f "$T/seen" "$T/suite" "$T/grandchild"
 rmdir "$T" 2>/dev/null
 [ "$fails" -eq 0 ]
