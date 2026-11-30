@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`toise_producer_last_seen_timestamp_seconds{tenant, producer, scope}`
+  says when each producer last spoke (#474).** Freshness existed on the read
+  surfaces but no series carried it, so a "silent producer" panel or alert
+  could only use late symptoms such as `toise_entities` falling. The gauge is
+  one series per producer and collection method, read from the liveness state
+  the engine already keeps, with no scan of the log. It is filtered by tenant
+  like the other per-tenant series, leaves when the speaker's last reference
+  is swept, and is reseeded after a restart for references that declared an
+  interval. A replica that only receives the shipped log has no liveness and
+  exports nothing for it.
 - **Tenants can be added without a restart (#638).** On `SIGHUP` the server
   re-reads its configuration file, validates it with the boot rules and applies
   `tenant_allowlist`, `max_tenants`, `tenant_names`,
