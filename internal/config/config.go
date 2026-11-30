@@ -554,7 +554,7 @@ func (c Config) LogShipEnabled() bool {
 // sets. Unknown keys are rejected so a typo fails loudly rather than being
 // silently ignored.
 func (c *Config) applyFile(path string) error {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the config file the operator names on the command line or in the environment
 	if err != nil {
 		return fmt.Errorf("reading config file %s: %w", path, err)
 	}

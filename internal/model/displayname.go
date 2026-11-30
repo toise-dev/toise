@@ -20,6 +20,9 @@ var displayNameKeys = map[string][]string{
 	// nginx.service, Spooler — so it is the display name as well as the
 	// identifying half. Nothing else would read better.
 	TypeHostService: {"host.service.name"},
+	// The package name is what an operator types; the identifying handle
+	// (name:arch, NEVRA, registry key) is not meant to be read.
+	TypeHostSoftware: {"artifact.name"},
 	// A node's identity is its UID, which reads like nothing. k8s.node.name is
 	// the cluster-role attribute carrying the readable name, and it is the only
 	// thing an operator would ever type.

@@ -1,0 +1,21 @@
+rules:
+  - id: toise.http-client-without-timeout
+    languages: [go]
+    paths:
+      exclude:
+        - "*_test.go"
+    severity: WARNING
+    message: >-
+      HTTP call without a timeout. http.Get, http.Post, http.Head, http.PostForm
+      and http.DefaultClient have no deadline, so a stalled peer blocks the
+      caller forever. Use an http.Client with an explicit Timeout, or a request
+      bound to a context with a deadline.
+    pattern-either:
+      - pattern: http.Get(...)
+      - pattern: http.Post(...)
+      - pattern: http.PostForm(...)
+      - pattern: http.Head(...)
+      - pattern: http.DefaultClient
+      - patterns:
+          - pattern: http.Client{...}
+          - pattern-not: "http.Client{..., Timeout: $T, ...}"
