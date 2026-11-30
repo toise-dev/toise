@@ -61,6 +61,31 @@ make lint
 
 `make help` lists every available target.
 
+### Checks before every push
+
+`make check` runs, for both Go modules (the root module and the nested
+`pkg/emit` SDK) and stopping at the first failure:
+
+1. `go vet ./...`
+2. `golangci-lint run ./...`
+3. `govulncheck ./...`
+4. `gosec ./...` (generated code excluded)
+5. `go test -race ./...` with `GOMAXPROCS=4` and `-p 2`
+
+`make hooks` installs the versioned `pre-push` hook (`scripts/hooks/pre-push`,
+enabled with `git config core.hooksPath scripts/hooks`). The hook runs
+`make check` from the repository root and aborts the push if it fails. You need
+`govulncheck` and `gosec` on your `PATH` in addition to `golangci-lint`.
+
+The race suite is heavy, so `scripts/race-lock.sh` allows only one at a time on
+a machine: it takes a lock directory (created with `mkdir`), waits for its turn
+and always releases the lock on exit. The lock path is, first match wins:
+
+1. the `TOISE_RACE_LOCK` environment variable, if set and non-empty;
+2. the local git option `hooks.raceLock` (`git config hooks.raceLock <path>`,
+   stored in your clone's `.git/config`, never versioned);
+3. `${TMPDIR:-/tmp}/toise-race.lock`.
+
 ## Git workflow
 
 We use a standard fork-and-pull-request workflow against `main`.
