@@ -137,8 +137,8 @@ func TestReplayPrefetchFetchesConcurrently(t *testing.T) {
 	if !idsEqual(got, wantAll()...) {
 		t.Fatalf("applied order = %v", got)
 	}
-	if m := ss.maxCur.Load(); m <= 1 || m > 8 {
-		t.Fatalf("max concurrent Gets = %d, want in (1,8]", m)
+	if m := ss.maxCur.Load(); m <= 1 || m > DefaultReplayFetches {
+		t.Fatalf("max concurrent Gets = %d, want in (1,%d]", m, DefaultReplayFetches)
 	}
 }
 
@@ -150,7 +150,7 @@ func TestReplayPrefetchBoundedWindow(t *testing.T) {
 	}
 	var ids []string
 	sh := New(ss)
-	sh.prefetch = 3
+	sh.SetReplayFetches(3)
 	if err := sh.Replay(context.Background(), "acme", func(e model.Event) error {
 		ids = append(ids, e.Entity.EventID)
 		return nil
@@ -221,6 +221,7 @@ func TestReplayFetchErrorStopsAndCleansUp(t *testing.T) {
 	ss.errs[segK(5)] = boom
 	var ids []string
 	sh := New(ss)
+	sh.SetReplayFetches(8)
 	err := sh.Replay(context.Background(), "acme", func(e model.Event) error {
 		ids = append(ids, e.Entity.EventID)
 		return nil
@@ -284,6 +285,7 @@ func TestReplayApplyErrorStopsFetching(t *testing.T) {
 	diskFull := errors.New("disk full")
 	var ids []string
 	sh := New(ss)
+	sh.SetReplayFetches(8)
 	err := sh.Replay(context.Background(), "acme", func(e model.Event) error {
 		ids = append(ids, e.Entity.EventID)
 		if e.Entity.EventID == "e15" {
@@ -304,5 +306,15 @@ func TestReplayApplyErrorStopsFetching(t *testing.T) {
 	waitZero(t, ss)
 	if n := ss.gets.Load(); n > 7+1+8 {
 		t.Fatalf("Get calls = %d, want <= 16", n)
+	}
+}
+
+func TestSetReplayFetchesClamps(t *testing.T) {
+	sh := New(nil)
+	for _, c := range []struct{ in, want int }{{0, 1}, {-4, 1}, {16, 16}, {MaxReplayFetches + 1, MaxReplayFetches}} {
+		sh.SetReplayFetches(c.in)
+		if sh.prefetch != c.want {
+			t.Errorf("SetReplayFetches(%d) = %d, want %d", c.in, sh.prefetch, c.want)
+		}
 	}
 }
