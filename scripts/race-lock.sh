@@ -14,6 +14,7 @@
 #   a dead holder           (pid not running) is cleared, then retried
 #   no pid after 5 minutes  (killed between mkdir and the pid write) cleared
 #   EXIT INT TERM HUP       stop the suite, then release a lock this run holds
+
 set -u
 LOCK="${SENHUB_RACE_LOCK:-}"
 [ -n "$LOCK" ] || LOCK="$(git config --get hooks.raceLock 2>/dev/null || true)"
@@ -34,11 +35,22 @@ release() {
 
 # stop <exit code> <signal>: the suite must not outlive the lock, so it is
 # stopped and waited for before the EXIT trap releases.
+# kill_tree <pid> <signal>: the process and all its descendants, deepest
+# first. Process groups would need job control, which a shell without a
+# terminal does not give.
+# shellcheck disable=SC2329 # called by stop
+kill_tree() {
+	for c in $(ps -A -o pid= -o ppid= | awk -v p="$1" '$2 == p { print $1 }'); do
+		kill_tree "$c" "$2"
+	done
+	kill "-$2" "$1" 2>/dev/null
+}
+
 # shellcheck disable=SC2329 # called by the signal traps
 stop() {
 	if [ -n "$child" ]; then
-		# The suite runs in its own process group: its test binaries go too.
-		kill "-$2" "-$child" 2>/dev/null || kill "-$2" "$child" 2>/dev/null
+		# The suite's test binaries go too.
+		kill_tree "$child" "$2"
 		wait "$child" 2>/dev/null
 	fi
 	exit "$1"
@@ -69,7 +81,7 @@ clear_stale() {
 # A pid reused by an unrelated live process keeps a dead holder's lock
 # held; the waiter says who it waits for, so a person can clear it.
 waited=0
-until mkdir "$LOCK" 2>/dev/null; do
+until mkdir "$LOCK" 2>/dev/null && held=1; do
 	pid=$(cat "$LOCK/pid" 2>/dev/null || true)
 	if [ -n "$pid" ]; then
 		if ! kill -0 "$pid" 2>/dev/null; then
@@ -86,15 +98,11 @@ until mkdir "$LOCK" 2>/dev/null; do
 	sleep 5
 	waited=$((waited + 5))
 done
-held=1
 echo "$$" > "$LOCK/pid"
 pwd > "$LOCK/repo"
-# In the background so a signal reaches the trap at once, and in its own
-# process group (job control) so that stopping it reaches its children.
-set -m
+# In the background so a signal reaches the trap at once; stdin is kept.
 "$@" <&0 &
 child=$!
-set +m
 wait "$child"
 rc=$?
 child=""
