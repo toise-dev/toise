@@ -65,6 +65,9 @@ type Store struct {
 	prunedBytes      uint64     // cumulative approximate bytes removed by pruning
 	snapshotSeq      uint64     // reference sequence of the last written snapshot
 	snapshotsWritten uint64     // cumulative snapshots written
+
+	appended        [model.RelationAttributeChanged + 1]uint64 // events appended since open, by change type
+	appendedUnknown uint64                                     // events appended since open outside the known change types
 }
 
 // Open opens (creating if needed) the event log at dir.
@@ -196,22 +199,24 @@ func (s *Store) Healthy() error {
 // after a restart or crash.
 func (s *Store) recoverSeq() error {
 	v, closer, err := s.db.Get(metaSeqKey)
-	if errors.Is(err, pebble.ErrNotFound) {
+	switch {
+	case errors.Is(err, pebble.ErrNotFound):
+		// Fresh store: no events yet. Keep seq at 0 but continue so a
+		// persisted prune horizon or snapshot reference is still restored.
 		s.seq = 0
-		return nil
-	}
-	if err != nil {
+	case err != nil:
 		return fmt.Errorf("reading sequence: %w", err)
-	}
-	n := len(v)
-	if n == 8 {
-		s.seq = binary.BigEndian.Uint64(v)
-	}
-	_ = closer.Close()
-	// A present-but-malformed marker is corruption, not a fresh store: silently
-	// resetting the sequence to 0 would re-issue sequences and clobber the log.
-	if n != 8 {
-		return fmt.Errorf("corrupt sequence marker: %d bytes, want 8", n)
+	default:
+		n := len(v)
+		if n == 8 {
+			s.seq = binary.BigEndian.Uint64(v)
+		}
+		_ = closer.Close()
+		// A present-but-malformed marker is corruption, not a fresh store: silently
+		// resetting the sequence to 0 would re-issue sequences and clobber the log.
+		if n != 8 {
+			return fmt.Errorf("corrupt sequence marker: %d bytes, want 8", n)
+		}
 	}
 
 	if hv, hcloser, herr := s.db.Get(metaPruneHorizonKey); herr == nil {
@@ -251,6 +256,25 @@ func (s *Store) PruneHorizon() time.Time {
 		return time.Time{}
 	}
 	return time.Unix(0, s.pruneHorizon).UTC()
+}
+
+// RestorePruneHorizon persists t as the prune horizon of a store being
+// rebuilt from shipped segments whose oldest history is t, so an as-of
+// read before t is refused instead of answered from partial data. It
+// never moves the horizon backwards: a t that is zero or not after the
+// current horizon is a no-op.
+func (s *Store) RestorePruneHorizon(t time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := t.UnixNano()
+	if t.IsZero() || n <= s.pruneHorizon {
+		return nil
+	}
+	if err := s.db.Set(metaPruneHorizonKey, encodeU64(uint64(n)), pebble.Sync); err != nil {
+		return fmt.Errorf("persisting restored prune horizon: %w", err)
+	}
+	s.pruneHorizon = n
+	return nil
 }
 
 // Append durably writes the given events to the log in a single atomic batch
@@ -316,7 +340,36 @@ func (s *Store) Append(events ...model.Event) error {
 		return fmt.Errorf("committing %d events: %w", len(events), err)
 	}
 	s.seq = localSeq
+	for _, ev := range events {
+		var ct model.ChangeType
+		switch {
+		case ev.Entity != nil:
+			ct = ev.Entity.ChangeType
+		case ev.Relation != nil:
+			ct = ev.Relation.ChangeType
+		}
+		if ct >= model.EntityCreated && ct <= model.RelationAttributeChanged {
+			s.appended[ct]++
+		} else {
+			s.appendedUnknown++
+		}
+	}
 	return nil
+}
+
+// AppendedByChangeType reports the events appended to the log since this store
+// was opened, by change type. The counts live in memory and reset at restart.
+// Every known change type is present, at 0 when none were appended, plus an
+// "unknown" entry for anything outside the known range.
+func (s *Store) AppendedByChangeType() map[string]uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]uint64, len(s.appended))
+	for ct := model.EntityCreated; ct <= model.RelationAttributeChanged; ct++ {
+		out[ct.String()] = s.appended[ct]
+	}
+	out["unknown"] = s.appendedUnknown
+	return out
 }
 
 // Sequence returns the last assigned sequence (the number of records ever

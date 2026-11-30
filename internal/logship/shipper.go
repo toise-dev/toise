@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"google.golang.org/protobuf/proto"
@@ -18,10 +20,12 @@ import (
 )
 
 // EventSource is the slice of the event log the shipper needs: the current max
-// sequence, and a tail scan in sequence order. *store.Store satisfies it.
+// sequence, a tail scan in sequence order, and the local prune horizon so a
+// base segment can carry it. *store.Store satisfies it.
 type EventSource interface {
 	Sequence() uint64
 	ScanFrom(afterSeq uint64, fn func(seq uint64, ev model.Event) error) error
+	PruneHorizon() time.Time
 }
 
 const (
@@ -88,13 +92,20 @@ func decompressSegment(data []byte) ([]byte, error) {
 type Shipper struct {
 	sink Sink
 
-	mu     sync.Mutex
-	cursor map[string]uint64 // tenant -> last shipped seq (cache of the sink-derived value)
+	mu         sync.Mutex
+	cursor     map[string]uint64    // tenant -> last shipped seq (cache of the sink-derived value)
+	now        func() time.Time     // clock, injectable for tests
+	lastBaseAt map[string]time.Time // tenant -> write time of the newest known base
 }
 
 // New returns a Shipper writing to sink.
 func New(sink Sink) *Shipper {
-	return &Shipper{sink: sink, cursor: map[string]uint64{}}
+	return &Shipper{
+		sink:       sink,
+		cursor:     map[string]uint64{},
+		now:        time.Now,
+		lastBaseAt: map[string]time.Time{},
+	}
 }
 
 // Ship exports the events (lastShipped, current] for one tenant as a single
@@ -158,54 +169,181 @@ func (sh *Shipper) Ship(ctx context.Context, tenant string, src EventSource) (in
 // lost object, a partial mirror, two shippers racing one sink), so Replay
 // validates the chain — first segment from 0, each segment resuming exactly
 // where the previous ended — and hard-errors on a gap or overlap rather than
-// silently reconstructing a divergent log. Both the legacy uncompressed
-// (".seg") and compressed (".seg.zst") formats are accepted, so a log shipped
-// before compression was introduced and continued after it replays as one
-// chain.
+// silently reconstructing a divergent log. Restore starts from the newest base
+// when one exists. Both the legacy uncompressed (".seg") and compressed
+// (".seg.zst") formats are accepted, so a log shipped before compression was
+// introduced and continued after it replays as one chain.
 func (sh *Shipper) Replay(ctx context.Context, tenant string, apply func(model.Event) error) error {
-	names, err := sh.segments(ctx, tenant)
-	if err != nil {
-		return err
-	}
-	sort.Slice(names, func(i, j int) bool {
-		fi, _, _ := parseSegmentName(names[i])
-		fj, _, _ := parseSegmentName(names[j])
-		return fi < fj
-	})
-	var next uint64 // expected `from` of the next segment; the log starts at 0
+	_, err := sh.replay(ctx, tenant, apply)
+	return err
+}
+
+// ReplayWithHorizon is Replay that also reports the prune horizon recorded in
+// the base it started from (the zero time when it replayed without a base), so
+// a restore can refuse as-of reads older than the history it holds.
+func (sh *Shipper) ReplayWithHorizon(ctx context.Context, tenant string, apply func(model.Event) error) (time.Time, error) {
+	return sh.replay(ctx, tenant, apply)
+}
+
+type segInfo struct {
+	name string
+	from uint64
+	to   uint64
+}
+
+// sortedSegs parses segment object names and returns them sorted by their
+// starting sequence.
+func sortedSegs(tenant string, names []string) ([]segInfo, error) {
+	segs := make([]segInfo, 0, len(names))
 	for _, name := range names {
 		from, to, ok := parseSegmentName(name)
 		if !ok {
-			return fmt.Errorf("logship: unparseable segment name %q for tenant %s", name, tenant)
+			return nil, fmt.Errorf("logship: unparseable segment name %q for tenant %s", name, tenant)
 		}
-		if from != next {
-			if from < next {
-				return fmt.Errorf("logship: overlapping segment %q for tenant %s: begins at %d, expected %d", name, tenant, from, next)
+		segs = append(segs, segInfo{name: name, from: from, to: to})
+	}
+	sort.Slice(segs, func(i, j int) bool {
+		return segs[i].from < segs[j].from
+	})
+	return segs, nil
+}
+
+// chainAfter verifies, using names only, that the segments ending after next
+// form an unbroken chain from next to the last segment. Segments that end at
+// or before next are ignored.
+func chainAfter(tenant string, segs []segInfo, next uint64) error {
+	for _, s := range segs {
+		if s.to <= next {
+			continue
+		}
+		if s.from != next {
+			if s.from < next {
+				return fmt.Errorf("logship: overlapping segment %q for tenant %s: begins at %d, expected %d", s.name, tenant, s.from, next)
 			}
-			return fmt.Errorf("logship: gap before segment %q for tenant %s: begins at %d, expected %d (a segment is missing)", name, tenant, from, next)
+			return fmt.Errorf("logship: gap before segment %q for tenant %s: begins at %d, expected %d (a segment is missing)", s.name, tenant, s.from, next)
 		}
-		data, err := sh.sink.Get(ctx, name)
+		next = s.to
+	}
+	return nil
+}
+
+// replay is the body of Replay: it returns the horizon of the base it started
+// from (the zero time when it replayed without a base). It picks the newest
+// readable base whose following segments chain without a gap, falling back to
+// older bases when a newer one is unreadable, and applies nothing before that
+// choice is made.
+func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.Event) error) (time.Time, error) {
+	baseSeqs, err := sh.bases(ctx, tenant)
+	if err != nil {
+		return time.Time{}, err
+	}
+	names, err := sh.segments(ctx, tenant)
+	if err != nil {
+		return time.Time{}, err
+	}
+	segs, err := sortedSegs(tenant, names)
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	var (
+		next       uint64 // expected `from` of the next segment; the log starts at 0
+		horizon    time.Time
+		fromBase   bool
+		baseEvents []model.Event
+	)
+	var skippedNames []string
+	var skippedErrs []error
+
+	// Choose the starting point before applying anything so that a failure
+	// never applies events from a base it then abandons. Bases are tried newest first: if
+	// the chain after the newest base is broken, an older base cannot repair
+	// it either, so the chain error is returned immediately.
+	for i := len(baseSeqs) - 1; i >= 0; i-- {
+		seq := baseSeqs[i]
+		if err := chainAfter(tenant, segs, seq); err != nil {
+			return time.Time{}, errors.Join(append([]error{err}, skippedErrs...)...)
+		}
+		hdr, events, readErr := sh.readBase(ctx, tenant, seq)
+		if readErr != nil {
+			skippedNames = append(skippedNames, baseName(tenant, seq))
+			skippedErrs = append(skippedErrs, readErr)
+			continue
+		}
+		next = seq
+		horizon = hdr.Horizon
+		fromBase = true
+		baseEvents = events
+		break
+	}
+
+	if len(baseSeqs) > 0 && !fromBase {
+		// No base was readable; fall back to a chain from 0 only if the
+		// segments reach all the way back to the start of the log. An empty
+		// segment list is not a chain from 0: with a base present, it means the
+		// history lives only in the unreadable bases, and replaying nothing
+		// would be a silent empty restore.
+		if len(segs) == 0 || segs[0].from != 0 {
+			return time.Time{}, fmt.Errorf("logship: no usable starting point for tenant %s: %w", tenant, errors.Join(skippedErrs...))
+		}
+		if err := chainAfter(tenant, segs, 0); err != nil {
+			return time.Time{}, fmt.Errorf("logship: no usable starting point for tenant %s: %w", tenant, errors.Join(skippedErrs...))
+		}
+	}
+
+	if len(skippedErrs) > 0 {
+		usedKey, usedVal := "used", "chain from 0"
+		if fromBase {
+			usedKey, usedVal = "used_base", baseName(tenant, next)
+		}
+		for i := range skippedErrs {
+			slog.Default().Warn("logship: skipping unreadable base",
+				"tenant", tenant,
+				"skipped_base", skippedNames[i],
+				"err", skippedErrs[i],
+				usedKey, usedVal)
+		}
+	}
+
+	for i := range baseEvents {
+		if err := apply(baseEvents[i]); err != nil {
+			return time.Time{}, err
+		}
+	}
+
+	for _, s := range segs {
+		if fromBase && s.to <= next {
+			// segment entirely before the base
+			continue
+		}
+		if s.from != next {
+			if s.from < next {
+				return time.Time{}, fmt.Errorf("logship: overlapping segment %q for tenant %s: begins at %d, expected %d", s.name, tenant, s.from, next)
+			}
+			return time.Time{}, fmt.Errorf("logship: gap before segment %q for tenant %s: begins at %d, expected %d (a segment is missing)", s.name, tenant, s.from, next)
+		}
+		data, err := sh.sink.Get(ctx, s.name)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
-		if strings.HasSuffix(name, segZstExt) {
+		if strings.HasSuffix(s.name, segZstExt) {
 			data, err = decompressSegment(data)
 			if err != nil {
-				return fmt.Errorf("logship: decompressing segment %s: %w", name, err)
+				return time.Time{}, fmt.Errorf("logship: decompressing segment %s: %w", s.name, err)
 			}
 		}
 		events, err := decodeSegment(data)
 		if err != nil {
-			return fmt.Errorf("logship: decoding segment %s: %w", name, err)
+			return time.Time{}, fmt.Errorf("logship: decoding segment %s: %w", s.name, err)
 		}
 		for i := range events {
 			if err := apply(events[i]); err != nil {
-				return err
+				return time.Time{}, err
 			}
 		}
-		next = to
+		next = s.to
 	}
-	return nil
+	return horizon, nil
 }
 
 // Tenants returns the distinct tenant ids that have segments in the sink, sorted
@@ -256,6 +394,15 @@ func (sh *Shipper) lastShipped(ctx context.Context, tenant string) (uint64, erro
 			maxSeq = to
 		}
 	}
+	baseSeqs, err := sh.bases(ctx, tenant)
+	if err != nil {
+		return 0, err
+	}
+	for _, seq := range baseSeqs {
+		if seq > maxSeq {
+			maxSeq = seq
+		}
+	}
 	sh.mu.Lock()
 	sh.cursor[tenant] = maxSeq
 	sh.mu.Unlock()
@@ -274,6 +421,9 @@ func (sh *Shipper) segments(ctx context.Context, tenant string) ([]string, error
 	}
 	var out []string
 	for _, n := range names {
+		if isBaseName(n) {
+			continue
+		}
 		if isSegmentName(n) {
 			out = append(out, n)
 		}
