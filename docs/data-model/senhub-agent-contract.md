@@ -1568,7 +1568,17 @@ emitted**. One identity and a half is not two.
   attribute (never identity) holding one **primary** role: a device with a
   BRIDGE-MIB that has ports is a `switch`, **even when it also routes** — a layer-3
   switch is a switch that routes, not a router; `router` is for a device that
-  routes and bridges nothing. Omit it when the evidence is ambiguous.
+  routes and bridges nothing. `host` is for a device whose `sysServices` shows
+  neither layer 2 nor layer 3 and that answers HOST-RESOURCES-MIB: a machine polled
+  from outside, server or workstation alike, still a `network.device` (see the
+  mapping); the value names a role, not the `host` entity type. Derive `host` from
+  those two reads directly, never from a role already set, so a misclassified role
+  cannot carry over. Whether such a machine is a server or a workstation rides
+  beside the role in **`senhub.device.host_class`** (`server` or `workstation`),
+  set only when `sysDescr` alone leaves no doubt and absent otherwise; nothing is
+  guessed. Expect it to be absent most of the time: a Windows SNMP service reports a
+  build number that a server and a workstation release can share, and net-snmp on
+  Linux says nothing about the role. Omit the role when the evidence is ambiguous.
   The full set rides beside it in **`senhub.network.device.capabilities`**, a list
   sorted byte-wise and deduplicated, over the LLDP (IEEE 802.1AB) capability vocabulary
   in lowercase: `other`, `repeater`, `bridge`, `wlan_access_point`, `router`,

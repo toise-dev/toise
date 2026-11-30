@@ -259,6 +259,15 @@ in the taxonomy for replay/wire compatibility.)*
 
 #### `network.device` identity — SNMP topology (Lot 5, frozen)
 
+A `network.device` is **an element seen through SNMP**, whatever it is: usually a
+switch, router or firewall, sometimes a server or workstation polled from outside.
+The type names how the element was observed, not what it does; `senhub.device.role`
+says what it does (`host` for such a machine, a role value and not the `host` entity
+type). A machine that also runs an agent is therefore two entities, a `host` keyed
+by its machine id and a `network.device` keyed below,
+because SNMP never exposes the machine id: two observers, two identities, as the
+OpenTelemetry entity model expects of observers that cannot share one.
+
 A discovered network asset is keyed by the single identity key
 **`network.device.id`**, whose value is **subtype-prefixed** and chosen by the
 producer from a fixed **precedence ladder** — highest available tier wins:
@@ -388,7 +397,7 @@ standardizes no network entities, only `network.*` span/metric attributes) is:
 
 | Entity | Identity | Descriptive attributes | Attached by |
 | --- | --- | --- | --- |
-| `network.device` | `{network.device.id}` (precedence ladder below) | `sys.name`, `mgmt.ip`, `senhub.device.role`, … | — (the discovered asset) |
+| `network.device` | `{network.device.id}` (precedence ladder below) | `sys.name`, `mgmt.ip`, `senhub.device.role`, … | — (an element seen through SNMP, machines included) |
 | `network.interface` (a port) | `{network.device.id, network.interface.name}` | `oper_state` (state key), `speed`, … | `has_interface` (device→interface) |
 | `network.route` | `{network.device.id, route.destination, next_hop.ip}` (destination as canonical CIDR) | `metric`, `route.protocol`, the egress `network.interface.name` | `has_route` (device→route) |
 
