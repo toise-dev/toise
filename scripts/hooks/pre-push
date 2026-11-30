@@ -33,7 +33,9 @@ done <<EOF
 $refs
 EOF
 
+# A push that only deletes refs carries no commit to check.
 skip=0
+[ -n "$shas" ] || skip=1
 # $shas is split on purpose: one argument per pushed commit (hex only).
 # shellcheck disable=SC2086
 if [ -n "$shas" ] && [ -x scripts/check-stamp.sh ] \

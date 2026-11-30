@@ -23,6 +23,18 @@ BUILT       ?= $(shell TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m
 VERSION_PKG := github.com/toise-dev/toise/internal/version
 LDFLAGS     := -X $(VERSION_PKG).Version=$(VERSION) -X $(VERSION_PKG).Commit=$(COMMIT) -X $(VERSION_PKG).Built=$(BUILT) -buildid=
 
+# Compile the checks with the toolchain go.mod names, not the machine's Go,
+# so a head that passes here also passes in CI (quality-kit).
+QK_GOTOOLCHAIN := $(shell sh scripts/go-toolchain.sh)
+# A make assignment beats the environment on purpose: an ambient
+# GOTOOLCHAIN must not change what the checks compile with; a
+# command-line override still wins.
+# Exported too, so scripts/check-stamp.sh keys the stamp on the same toolchain.
+export QK_GOTOOLCHAIN
+ifneq ($(QK_GOTOOLCHAIN),)
+export GOTOOLCHAIN := $(QK_GOTOOLCHAIN)
+endif
+
 .DEFAULT_GOAL := help
 
 .PHONY: help build build-release test test-coverage bench lint qualite fmt tidy proto clean check hooks race-lock-test
