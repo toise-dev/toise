@@ -99,8 +99,8 @@ func parseBaseHeader(raw []byte) (baseHeader, error) {
 		return baseHeader{}, fmt.Errorf("logship: unsupported base version %d (want version 1)", v)
 	}
 	return baseHeader{
-		Horizon:   nanosToTime(int64(binary.BigEndian.Uint64(raw[5:13]))),
-		WrittenAt: nanosToTime(int64(binary.BigEndian.Uint64(raw[13:21]))),
+		Horizon:   nanosToTime(int64(binary.BigEndian.Uint64(raw[5:13]))),  // #nosec G115 -- inverse of the uint64(int64) encoding written by encodeBase
+		WrittenAt: nanosToTime(int64(binary.BigEndian.Uint64(raw[13:21]))), // #nosec G115 -- inverse of the uint64(int64) encoding written by encodeBase
 	}, nil
 }
 
@@ -116,8 +116,8 @@ func encodeBase(h baseHeader, events []model.Event) ([]byte, error) {
 	buf := make([]byte, baseHeaderLen, baseHeaderLen+len(compressed))
 	copy(buf, baseMagic)
 	buf[4] = baseVersion
-	binary.BigEndian.PutUint64(buf[5:13], uint64(timeToNanos(h.Horizon)))
-	binary.BigEndian.PutUint64(buf[13:21], uint64(timeToNanos(h.WrittenAt)))
+	binary.BigEndian.PutUint64(buf[5:13], uint64(timeToNanos(h.Horizon)))    // #nosec G115 -- bit-preserving int64 to uint64 encoding, decoded back to int64 on read
+	binary.BigEndian.PutUint64(buf[13:21], uint64(timeToNanos(h.WrittenAt))) // #nosec G115 -- bit-preserving int64 to uint64 encoding, decoded back to int64 on read
 	buf = append(buf, compressed...)
 	return buf, nil
 }
