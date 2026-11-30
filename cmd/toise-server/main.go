@@ -548,7 +548,16 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			out[st.Tenant] = n
 		}
 		return out
-	}))
+	}),
+		// A value outside the frozen artifact.type set is stored as sent and
+		// shows nowhere else; see the host.software row of the agent contract.
+		metrics.NewArtifactTypes(func() map[string]map[string]int {
+			out := map[string]map[string]int{}
+			for _, st := range reg.Stacks() {
+				out[st.Tenant] = st.Graph.CountByIdentityValue(model.TypeHostSoftware, "artifact.type")
+			}
+			return out
+		}))
 	// The scrape surface is filtered per caller: a global token reads every
 	// tenant's series (what the operator's single scrape needs), a tenant-scoped
 	// one reads only its own. Unfiltered, one answer named every client on the

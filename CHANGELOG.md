@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`toise_host_software_artifact_type_outside_list{tenant, artifact_type}`
+  shows installed packages whose `artifact.type` is outside the frozen set.**
+  The engine stores such a value as sent, so a producer error stayed in the
+  graph with no trace. Reserved values (`snap`, `flatpak`, `winget`) are
+  counted each on its own and everything else as `other`; no raw value
+  becomes a label. `toise_host_software_entities{tenant}` gives the
+  population. Counted from the graph without copying entities.
 - **`host.software` and `installed_on` are registered in the engine.** One
   installed package per host, keyed `{host.id, artifact.type,
   senhub.software.id}`, displayed by `artifact.name`, linked to its host by

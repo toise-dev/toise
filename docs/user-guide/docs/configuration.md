@@ -428,6 +428,19 @@ nothing for it. Like the other per-tenant series it is filtered by the scrape
 token's tenant, and fully visible with a global token or when `metrics_public`
 is on.
 
+`toise_host_software_artifact_type_outside_list{tenant, artifact_type}` counts
+the installed packages (`host.software`) whose `artifact.type` is outside the
+frozen set `deb`, `rpm`, `msi`, `exe`. The engine stores such a value as sent,
+so a producer error would otherwise stay in the graph without a trace. The
+reserved values `snap`, `flatpak` and `winget` each have their own series; any
+other value, missing or not a string included, is counted under `other`, so
+no producer-written value becomes a label. All four series are published at
+zero, and `toise_host_software_entities{tenant}` gives the population, so a
+zero can be told apart from a tenant with no software collected. Alert on
+`other > 0`; a reserved value above zero means a producer started a source the
+contract has not frozen yet. Filtered by tenant like the other per-tenant
+series.
+
 !!! warning "Authentication is not yet bound to a tenant"
     A valid bearer token may set any `X-Scope-OrgID`. Isolation therefore relies on
     the upstream OTel Collector authenticating each client and stamping its tenant;
