@@ -198,6 +198,13 @@ mapping):
    existed, the edge is simply parked and dropped — no event, no ingest error,
    nothing returned to the producer, at the cost of one `Warn` on the Toise side.
 
+**Order: the `same_as` goes out at least one cycle before the delete.** Toise
+resolves a `same_as` only while its target exists, so a delete sent in the same
+batch can retire the target before the edge lands. Toise also keeps one relation
+per type and endpoint pair: another `same_as` between the same two identities (an
+alias with another `basis`) overwrites the `rekey` one, so hold it back while the
+migration is announced.
+
 !!! warning "After the cutover the bridging edge reads as absent"
     The cascade removes every edge touching a deleted entity, so once the old
     identity is gone, a current-state query for `same_as` returns nothing and
