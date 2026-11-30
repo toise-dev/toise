@@ -1,8 +1,11 @@
 #!/bin/sh
 # Runs the race-detector test suite of both modules while holding a
 # machine-wide lock, so only one -race suite runs at a time on a shared
-# machine. The lock is a directory created with mkdir (atomic); the script
-# waits for its turn and never skips the step.
+# machine. The lock is a directory created with mkdir (atomic) and removed
+# on exit; nothing else is written in it, so any tool following the same
+# mkdir/rmdir convention shares it. The script waits for its turn and never
+# skips the step, and never removes a lock it does not hold: a lock left by a
+# killed process is removed by hand (the waiting line prints the command).
 #
 # Lock path, first match wins:
 #   1. $TOISE_RACE_LOCK, if set and non-empty
@@ -25,7 +28,6 @@ fi
 held=0
 release() {
 	if [ "$held" -eq 1 ]; then
-		rm -f "$lock/pid"
 		rmdir "$lock" 2>/dev/null
 		held=0
 	fi
@@ -36,20 +38,11 @@ trap 'exit 143' TERM
 
 waited=0
 until mkdir "$lock" 2>/dev/null; do
-	owner=$(cat "$lock/pid" 2>/dev/null || true)
-	if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } ||
-		{ [ -z "$owner" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
-		echo "race-lock: removing stale lock (owner ${owner:-unknown})"
-		rm -f "$lock/pid"
-		rmdir "$lock" 2>/dev/null
-		continue
-	fi
-	echo "race-lock: another race suite is running (lock $lock), waiting (${waited}s)"
+	echo "race-lock: another race suite is running (lock $lock), waiting (${waited}s); if no suite is running, remove the stale lock with: rmdir \"$lock\""
 	sleep 5
 	waited=$((waited + 5))
 done
 held=1
-echo "$$" >"$lock/pid"
 
 status=0
 GOMAXPROCS=4 go test -race -p 2 ./... || status=$?
