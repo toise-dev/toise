@@ -1,0 +1,19 @@
+rules:
+  - id: toise.insecure-skip-verify-not-from-option
+    languages: [go]
+    paths:
+      exclude:
+        - "*_test.go"
+    severity: ERROR
+    message: >-
+      InsecureSkipVerify must never be a literal true or a computed value. It is
+      only acceptable when it is assigned from a named, documented operator
+      option (a configuration field whose name says it disables verification).
+    patterns:
+      - pattern-either:
+          - pattern: "InsecureSkipVerify: $V"
+          - pattern: $X.InsecureSkipVerify = $V
+      - pattern-not: "InsecureSkipVerify: $CFG.$FIELD"
+      - pattern-not: "$X.InsecureSkipVerify = $CFG.$FIELD"
+      - pattern-not: "InsecureSkipVerify: false"
+      - pattern-not: "$X.InsecureSkipVerify = false"

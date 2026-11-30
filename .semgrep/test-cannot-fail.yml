@@ -1,0 +1,52 @@
+rules:
+  - id: toise.test-without-assertion
+    languages: [go]
+    severity: WARNING
+    paths:
+      include:
+        - "*_test.go"
+    message: >-
+      Test function with no failure path: it never calls t.Error, t.Errorf,
+      t.Fatal, t.Fatalf, t.Fail, t.FailNow, never hands t to a helper, and runs
+      no subtest. It cannot fail.
+    patterns:
+      - pattern: |
+          func $F(t *testing.T) {
+            ...
+          }
+      - pattern-not: |
+          func $F(t *testing.T) {
+            ...
+            t.$M(...)
+            ...
+          }
+      - pattern-not: |
+          func $F(t *testing.T) {
+            ...
+            $H(..., t, ...)
+            ...
+          }
+      - pattern-not: |
+          func $F(t *testing.T) {
+            ...
+            $X.$H(..., t, ...)
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^Test
+  - id: toise.test-unconditional-skip
+    languages: [go]
+    severity: WARNING
+    paths:
+      include:
+        - "*_test.go"
+    message: >-
+      Test that starts with an unconditional t.Skip: it never runs. Guard the
+      skip with a condition (testing.Short, a missing prerequisite) or delete
+      the test.
+    pattern: |
+      func $F(t *testing.T) {
+        t.Skip(...)
+        ...
+      }
