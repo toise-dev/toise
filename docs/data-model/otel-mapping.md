@@ -280,18 +280,20 @@ polled device itself. `mgmt:<ip>` is network-derived (the `db` anti-pattern). Th
 parts (`sysName`, management IP, vendor, model) ride as **descriptive attributes**,
 never as identity.
 
-**The identity is sticky.** Once a producer has emitted an id for a device, it keeps
-it in its persistent state and re-uses it, even when a higher tier becomes readable
-later (a hardware profile that starts reading the serial, a bridge MIB exposed after
-an upgrade). The newly readable fact is added as identity evidence
-(`hw.serial_number`, `senhub.chassis.serial_numbers`, `senhub.snmp.engine_id`), never
-as a new key: improving what a producer reads is otherwise a re-key in disguise, and a
-`same_as` cannot bridge a key whose old end has disappeared. The stored id is looked up
-by any identity evidence the device still shows (serial, bridge MAC, engine id), not
-only by the target address, so renumbering the management address does not re-mint the
-device. A key changes only by a declared migration (`entity.delete.reason=rekeyed`
-plus a `same_as`, see the agent contract). The ladder applies to devices seen for the
-first time.
+**The identity is deterministic, and stable by construction.** Every producer computes
+it from the device alone, on every read, whatever it saw before: two agents polling one
+device, or one agent reinstalled with no state, emit the same id byte for byte. No tier
+depends on an optional protocol or on configuration the operator toggles, so turning
+LLDP on or off changes nothing. A producer **may** keep the previous id when the value of
+a tier changes while the device is still recognised by other unchanged evidence (a
+replaced module moves the lowest physical interface MAC, the engine id and serial are
+the same): that absorbs a hardware change, at the price of two producers diverging in
+that rare case. A tier that becomes readable through a **producer change** (a hardware
+profile that starts reading the serial) is never absorbed silently: it is a declared
+migration in the release that brings it — a `same_as` from the new identity to the old
+(`basis="rekey"`), then the old one retired with `entity.delete.reason=rekeyed` (see the
+agent contract). A producer computes both keys from the same reads, so the migration
+needs no stored history.
 
 **Values are opaque pass-through tokens** — Toise never parses or validates them.
 There is deliberately **no standard for the serial's content**: `entPhysicalSerialNum`
@@ -312,7 +314,7 @@ handled by the top two tiers — neither is a format question:
   in `entPhysicalTable` — is keyed by its stack-wide bridge address, else its
   stack-wide `engine:<engineID>`, **not** a per-member serial (a designated master
   would flip at failover and break immutability). A stack's bridge address may follow
-  the master on some platforms; the sticky identity keeps the key across a failover. The physical members surface later as sub-components (entPhysical
+  the master on some platforms; a producer keeps the previous id across a failover, as for any change of a tier's value. The physical members surface later as sub-components (entPhysical
   inventory) and/or a `member` relation, never as the head node.
 
 **Canonicalization is the producer's responsibility** — Toise matches the id string
