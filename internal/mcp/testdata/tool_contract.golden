@@ -64,6 +64,9 @@ tool get_entity
       confidence float64
       from string
       to string
+  contested_name object
+    message string
+    names []string
   entity object
     asserted_by []string
     attributes []object

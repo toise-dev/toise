@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`toise_entities_display_name_contested{tenant}`, and a `contested_name`
+  block on `get_entity`, name an identity two real resources resolve to.**
+  The engine has long counted entities whose display name takes a value
+  again after a different one (each producer rewriting the entity in turn),
+  but nothing read the count. The gauge gives it per tenant; the MCP block
+  lists the alternating names on the entity itself. Both are live state; the
+  block is never rebuilt for an `as_of` read.
 - **`toise_host_software_artifact_type_outside_list{tenant, artifact_type}`
   shows installed packages whose `artifact.type` is outside the frozen set.**
   The engine stores such a value as sent, so a producer error stayed in the

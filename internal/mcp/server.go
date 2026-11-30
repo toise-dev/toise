@@ -155,6 +155,7 @@ type Server struct {
 	idThr      float64            // same_as confidence threshold for the canonical view (ADR 0020 Lot B)
 	cadence    Cadence            // producer observation cadence; nil omits the resolution block
 	conflicts  ProducerConflicts  // shared-identity lookup; nil omits the producer_conflict block
+	contested  ContestedNames     // alternating display-name lookup; nil omits the contested_name block
 }
 
 // defaultIdentityThreshold is the same_as confidence at or above which an alias
