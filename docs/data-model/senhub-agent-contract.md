@@ -579,6 +579,7 @@ interface carries:
 | `duplex` | enum | `full`/`half`/`unknown` | renegotiable |
 | `network.interface.addresses` | string[] | `["10.10.0.60/24"]` | the interface's own addresses, each with its prefix |
 | `network.interface.subnets` | string[] | `["10.10.0.0/24"]` | the subnets those addresses sit in, deduplicated — **provisional**, see below |
+| `network.interface.description` | string | `GigabitEthernet1/0/24` | the system-supplied long name (`ifDescr`), descriptive only: **the identity stays the short name (`ifName`)**, and the long form must never be emitted as `network.interface.name`, or one port is two entities. It also lets a reader match a CDP neighbour, which announces the long name. Not `network.interface.alias`, which is the operator's text (`ifAlias`) |
 
 - **`interface.type` has a precedence, because its four values are not exclusive.** A
   loopback is also a virtual device; a wireless card is also physical hardware. Without
@@ -1557,7 +1558,13 @@ emitted**. One identity and a half is not two.
   attribute (never identity) holding one **primary** role: a device with a
   BRIDGE-MIB that has ports is a `switch`, **even when it also routes** — a layer-3
   switch is a switch that routes, not a router; `router` is for a device that
-  routes and bridges nothing. Omit it when the evidence is ambiguous. It was spelled `device.role`, which squatted
+  routes and bridges nothing. Omit it when the evidence is ambiguous.
+  The full set rides beside it in **`senhub.network.device.capabilities`**, a list
+  sorted byte-wise and deduplicated, over the LLDP (IEEE 802.1AB) capability vocabulary
+  in lowercase: `other`, `repeater`, `bridge`, `wlan_access_point`, `router`,
+  `telephone`, `docsis_cable_device`, `station_only`, `c_vlan`, `s_vlan`,
+  `two_port_mac_relay`. One vocabulary for what `sysServices` and the MIBs say and what
+  LLDP and CDP neighbours announce, so the two can be compared. It was spelled `device.role`, which squatted
   semconv's `device.*` namespace — reserved there for the end-user device a telemetry
   SDK runs on, not for a polled network asset. Same rename, same reason as the
   governance keys above; the old spelling is still readable in older data.
