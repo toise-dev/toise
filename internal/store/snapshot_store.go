@@ -27,6 +27,16 @@ var snapshotKey = []byte("meta/snapshot")
 // livenessSentinel is an impossible event length marking the liveness section.
 const livenessSentinel = uint32(0xFFFFFFFF)
 
+// frameLen validates that a frame body length fits a uint32 that is not the
+// liveness sentinel: 0xFFFFFFFF is reserved on the wire, so a real frame can
+// never use it. The comparison runs in int64/uint64 so it compiles on 32-bit.
+func frameLen(n int) (uint32, error) {
+	if n < 0 || int64(n) >= int64(livenessSentinel) {
+		return 0, fmt.Errorf("frame length %d out of range", n)
+	}
+	return uint32(n), nil
+}
+
 // WriteSnapshot persists a projection snapshot: the reference sequence (events at
 // or before it are reflected in the snapshot) and the synthetic events that
 // reconstruct the live graph. On restart the snapshot is applied, then only events
@@ -42,14 +52,22 @@ func (s *Store) WriteSnapshot(seq uint64, events []model.Event, liveness []byte)
 		if err != nil {
 			return fmt.Errorf("marshaling snapshot event %d: %w", i, err)
 		}
-		binary.BigEndian.PutUint32(lenbuf[:], uint32(len(b)))
+		fl, err := frameLen(len(b))
+		if err != nil {
+			return fmt.Errorf("snapshot event %d: %w", i, err)
+		}
+		binary.BigEndian.PutUint32(lenbuf[:], fl)
 		buf.Write(lenbuf[:])
 		buf.Write(b)
 	}
 	if len(liveness) > 0 {
+		fl, err := frameLen(len(liveness))
+		if err != nil {
+			return fmt.Errorf("snapshot liveness section: %w", err)
+		}
 		binary.BigEndian.PutUint32(lenbuf[:], livenessSentinel)
 		buf.Write(lenbuf[:])
-		binary.BigEndian.PutUint32(lenbuf[:], uint32(len(liveness)))
+		binary.BigEndian.PutUint32(lenbuf[:], fl)
 		buf.Write(lenbuf[:])
 		buf.Write(liveness)
 	}
@@ -118,7 +136,7 @@ func (s *Store) ReadSnapshot() (seq uint64, events []model.Event, liveness []byt
 			}
 			ln := binary.BigEndian.Uint32(rest[:4])
 			rest = rest[4:]
-			if uint32(len(rest)) < ln {
+			if int64(len(rest)) < int64(ln) {
 				liveness = rest
 				rest = nil
 				continue
@@ -127,7 +145,7 @@ func (s *Store) ReadSnapshot() (seq uint64, events []model.Event, liveness []byt
 			rest = rest[ln:]
 			continue
 		}
-		if uint32(len(rest)) < n {
+		if int64(len(rest)) < int64(n) {
 			return 0, nil, nil, false, errors.New("snapshot truncated (event body)")
 		}
 		var pe toisev1.Event

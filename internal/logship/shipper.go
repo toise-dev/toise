@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -464,6 +465,13 @@ func parseSegmentName(name string) (from, to uint64, ok bool) {
 	return f, t, true
 }
 
+func segmentFrameLen(n int) (uint32, error) {
+	if n < 0 || uint64(n) > math.MaxUint32 {
+		return 0, fmt.Errorf("segment frame length %d out of range", n)
+	}
+	return uint32(n), nil
+}
+
 // encodeSegment frames events length-delimited (uint32 big-endian length, then
 // the marshaled proto), the same wire shape the projection snapshot uses. A
 // marshal failure is surfaced, never silently framed as a zero-length record —
@@ -476,7 +484,11 @@ func encodeSegment(events []model.Event) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("logship: marshaling event %d of segment: %w", i, err)
 		}
-		binary.BigEndian.PutUint32(lenbuf[:], uint32(len(b)))
+		fl, err := segmentFrameLen(len(b))
+		if err != nil {
+			return nil, fmt.Errorf("logship: event %d of segment: %w", i, err)
+		}
+		binary.BigEndian.PutUint32(lenbuf[:], fl)
 		buf = append(buf, lenbuf[:]...)
 		buf = append(buf, b...)
 	}
