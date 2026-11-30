@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is swept, and is reseeded after a restart for references that declared an
   interval. A replica that only receives the shipped log has no liveness and
   exports nothing for it.
+- **`host.software` and `installed_on` in the emit SDK vocabulary**
+  (`pkg/emit/wire`, next SDK tag). One installed package per host, keyed
+  `{host.id, artifact.type, senhub.software.id}`, linked to its host by
+  `installed_on`. The engine registers both in a separate change once this SDK
+  version is published. **A producer must not enable software collection until
+  a Toise that registers the type is running**: until then every such record
+  is refused.
 - **`toise_events_appended_total{change_type}` shows what the log is made
   of.** `toise_events_total` is one number, so nobody could tell a log that
   grows by heartbeats, which coalescing keeps cheap, from one that grows by
@@ -40,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A restore falls back to the previous base segment when the newest one
+  is unreadable.** Restore used to start from the newest base only, so one
+  damaged object made the whole shipped backup unusable although an older
+  base and every segment after it were still in the target. It now tries the
+  bases from newest to oldest, chooses before applying anything, warns about
+  every base it skipped, and refuses rather than restoring an empty log.
 - **A log restored from a base segment now refuses as-of reads older than the
   history it holds (#635).** Restore re-appended the events but left the
   store's prune horizon unset, so an as-of read before the base's history
