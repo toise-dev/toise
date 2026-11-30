@@ -206,6 +206,13 @@ fleet. A replica that only receives the shipped log has no liveness and
 exports nothing for it. The series are filtered by tenant like the others,
 and fully visible with a global token or when `metrics_public` is on.
 
+`toise_host_software_artifact_type_outside_list{tenant, artifact_type}` counts
+installed packages whose `artifact.type` is outside the frozen set (`deb`,
+`rpm`, `msi`, `exe`): the engine keeps such a value as sent, so this is where a
+producer error shows. Reserved values (`snap`, `flatpak`, `winget`) each have a
+series, anything else is `other`, and all four are published at zero beside the
+population `toise_host_software_entities{tenant}`. Alert on `other > 0`.
+
 ## Retention — bounding on-disk growth
 
 Two mechanisms keep the Pebble event log from growing without bound, both run on

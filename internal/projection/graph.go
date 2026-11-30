@@ -968,6 +968,39 @@ func (g *Graph) SnapshotEvents(when time.Time) []model.Event {
 	return out
 }
 
+// CountByIdentityValue counts the live entities of typ by the string value of
+// one identity key, without copying them: the metrics scrape calls it on every
+// tenant, and host.software can hold thousands of entities per host.
+func (g *Graph) CountByIdentityValue(typ, key string) map[string]int {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	counts := map[string]int{}
+	for id := range g.byType[typ] {
+		if g.deleted[id] {
+			continue
+		}
+		e, ok := g.entities[id]
+		if !ok {
+			continue
+		}
+		value := ""
+		for _, kv := range e.Identity {
+			if kv.Key != key {
+				continue
+			}
+			// A non-string value cannot be one of the named values, so it is
+			// bucketed with a missing one under "".
+			if kv.Value.Kind() == model.KindString {
+				value = kv.Value.Str()
+			}
+			break
+		}
+		counts[value]++
+	}
+	return counts
+}
+
 // EntitiesOfType returns all live entities of the given type using the byType
 // index instead of scanning the whole graph. This exists alongside
 // ListEntities because the metrics collector calls it on every Prometheus
