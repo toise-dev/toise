@@ -1903,6 +1903,13 @@ type livenessSnapshot struct {
 	RelRefIntervals map[string]map[string]time.Duration `json:"rel_ref_intervals,omitempty"`
 	RelDeadlines    map[string]time.Time                `json:"rel_deadlines,omitempty"`
 	RelIntervals    map[string]time.Duration            `json:"rel_intervals,omitempty"`
+	// LastSpoke records, per speaker (refKey), the exact time that speaker last
+	// spoke. The deadlines in the maps above are floored at every restart, so
+	// deriving "last spoke" from them after a second restart would land the seed
+	// at the first restart's instant; this table is the authoritative record.
+	// Absent in a blob written before the field existed, in which case the
+	// deadline-derived seed applies.
+	LastSpoke map[string]time.Time `json:"last_spoke,omitempty"`
 }
 
 // LivenessBlob serializes the current liveness bookkeeping for inclusion in
@@ -1936,6 +1943,17 @@ func (e *Engine) LivenessBlob() ([]byte, error) {
 		snap.RelRefs[string(id)] = ds
 		snap.RelRefIntervals[string(id)] = is
 	}
+	// The lastSpoke table is guarded by freshMu; obsMu is already held, and
+	// obsMu-then-freshMu is the established lock order, so taking freshMu here
+	// copies the table atomically against a concurrent speaker update.
+	e.freshMu.Lock()
+	if len(e.lastSpoke) > 0 {
+		snap.LastSpoke = make(map[string]time.Time, len(e.lastSpoke))
+		for k, ts := range e.lastSpoke {
+			snap.LastSpoke[k] = ts
+		}
+	}
+	e.freshMu.Unlock()
 	e.obsMu.Unlock()
 	b, err := json.Marshal(snap)
 	if err != nil {
@@ -1963,6 +1981,12 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	// producer that was already silent before the restart from a
 	// "time() - last_seen > threshold" alert for one full threshold after
 	// every restart.
+	//
+	// The stored deadline is only an approximation: after one restart it is the
+	// floored value, so the seed it yields lands at the restart instant. A blob
+	// carrying LastSpoke overrides the approximation with the exact time each
+	// speaker last spoke; a blob without it (an older build) keeps the
+	// deadline-derived behavior.
 	candidates := make(map[string]time.Time)
 	seed := func(p string, stored time.Time, interval time.Duration) {
 		if interval <= 0 || stored.IsZero() {
@@ -2029,16 +2053,23 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	// Pre-reference-counting snapshots carry one deadline per edge with no
 	// producer. Restore it as the anonymous producer rather than discard it: the
 	// edge keeps its backstop across the upgrade, and the first re-assertion by a
-	// named producer adds its own reference alongside.
+	// named producer adds its own reference alongside. The anonymous key carries
+	// no producer label, so it must not seed a "last spoke" entry — that would
+	// publish a series with an empty producer.
 	for id, deadline := range snap.RelDeadlines {
 		if _, ok := e.relRefs[model.RelationID(id)]; ok {
 			continue
 		}
 		interval := snap.RelIntervals[id]
-		seed("", deadline, interval)
 		e.relRefs[model.RelationID(id)] = map[string]liveRef{
 			"": {deadline: floorDeadline(deadline, interval, now), interval: interval},
 		}
+	}
+	// The persisted table is exact where the deadlines are only an
+	// approximation, so it replaces the derived candidate for every key it
+	// carries.
+	for key, ts := range snap.LastSpoke {
+		candidates[key] = ts
 	}
 	e.reseedSpeakers(candidates)
 	return nil

@@ -1,6 +1,7 @@
 package change
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -207,8 +208,10 @@ func TestProducerLastSeenReseededByRestoreLiveness(t *testing.T) {
 	if !got.Equal(observedAt) {
 		t.Fatalf("LastSeen = %v, want %v", got, observedAt)
 	}
-	if _, ok := m[prodZ+"|test/method-a"]; ok {
-		t.Fatalf("zero-interval producer Z should not seed an entry: %v", m)
+	// A zero-interval reference yields no deadline to derive a time from, but
+	// the persisted table records when Z actually spoke, so Z is restored too.
+	if z, ok := m[prodZ+"|test/method-a"]; !ok || z.Sub(observedAt) > time.Second || observedAt.Sub(z) > time.Second {
+		t.Fatalf("zero-interval producer Z: got %v (present=%v), want its observation time %v", z, ok, observedAt)
 	}
 }
 
@@ -262,7 +265,92 @@ func TestProducerLastSeenNotMovedByRestartFloor(t *testing.T) {
 	if diff := got.Sub(observedAt); diff < -time.Second || diff > time.Second {
 		t.Fatalf("LastSeen = %v, want %v (the observation time, not the restart time)", got, observedAt)
 	}
-	if _, ok := m[prodZ+"|test/method-a"]; ok {
-		t.Fatalf("zero-interval producer Z should not seed an entry: %v", m)
+	// A zero-interval reference yields no deadline to derive a time from, but
+	// the persisted table records when Z actually spoke, so Z is restored too.
+	if z, ok := m[prodZ+"|test/method-a"]; !ok || z.Sub(observedAt) > time.Second || observedAt.Sub(z) > time.Second {
+		t.Fatalf("zero-interval producer Z: got %v (present=%v), want its observation time %v", z, ok, observedAt)
+	}
+}
+
+func TestProducerLastSeenSurvivesTwoRestarts(t *testing.T) {
+	clock := &contestedClock{t: time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)}
+	e := New(projection.New(), &fakeAppender{}, WithClock(clock.now))
+
+	observedAt := clock.t
+	err := e.Batch(func(b *Batch) {
+		b.SetScope("test/method-a")
+		if _, err := b.ObserveEntity(EntityObservation{
+			Type:     model.TypeHost,
+			Identity: []model.KeyValue{kv("host.id", "host-1")},
+			Producer: prodP,
+			Interval: time.Minute,
+		}); err != nil {
+			t.Fatalf("observe P: %v", err)
+		}
+	})
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+
+	blob, err := e.LivenessBlob()
+	if err != nil {
+		t.Fatalf("LivenessBlob: %v", err)
+	}
+
+	// First restart two hours after the observation. The deadlines in the
+	// snapshot engine 2 writes are floored at this restart's now, so a
+	// deadline-derived seed would land near this instant after a second
+	// restart.
+	clock2 := &contestedClock{t: observedAt.Add(2 * time.Hour)}
+	e2 := New(projection.New(), &fakeAppender{}, WithClock(clock2.now))
+	if err = e2.RestoreLiveness(blob); err != nil {
+		t.Fatalf("RestoreLiveness: %v", err)
+	}
+
+	blob2, err := e2.LivenessBlob()
+	if err != nil {
+		t.Fatalf("LivenessBlob on engine 2: %v", err)
+	}
+
+	// Second restart four hours after the observation: the exact last-spoke
+	// time must survive both hops.
+	clock3 := &contestedClock{t: observedAt.Add(4 * time.Hour)}
+	e3 := New(projection.New(), &fakeAppender{}, WithClock(clock3.now))
+	if err = e3.RestoreLiveness(blob2); err != nil {
+		t.Fatalf("RestoreLiveness on engine 3: %v", err)
+	}
+
+	m := seenMap(t, e3)
+	got, ok := m[prodP+"|test/method-a"]
+	if !ok {
+		t.Fatalf("restored engine missing entry for producer P: %v", m)
+	}
+	if diff := got.Sub(observedAt); diff < -time.Second || diff > time.Second {
+		t.Fatalf("LastSeen = %v, want %v (the observation time across two restarts)", got, observedAt)
+	}
+}
+
+func TestLegacyRelDeadlinesSeedNoAnonymousSpeaker(t *testing.T) {
+	clock := &contestedClock{t: time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)}
+	e := New(projection.New(), &fakeAppender{}, WithClock(clock.now))
+
+	deadline := clock.t.Add(time.Minute)
+	blob := []byte(`{
+		"rel_deadlines": {"rel-1": "` + deadline.Format(time.RFC3339Nano) + `"},
+		"rel_intervals": {"rel-1": 60000000000}
+	}`)
+
+	if err := e.RestoreLiveness(blob); err != nil {
+		t.Fatalf("RestoreLiveness: %v", err)
+	}
+
+	m := seenMap(t, e)
+	if _, ok := m["|"]; ok {
+		t.Fatalf("legacy rel_deadlines seeded the anonymous speaker key: %v", m)
+	}
+	for key := range m {
+		if strings.HasPrefix(key, "|") || strings.HasSuffix(key, "|") {
+			t.Fatalf("legacy rel_deadlines seeded an entry with an empty producer: %q in %v", key, m)
+		}
 	}
 }
