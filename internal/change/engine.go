@@ -93,6 +93,12 @@ type Engine struct {
 	refs    map[model.EntityID]map[string]liveRef
 	relRefs map[model.RelationID]map[string]liveRef
 
+	// lastSpoke is when each speaker last spoke, by engine clock, for the
+	// per-producer freshness gauge. It has its own lock so a scrape never waits
+	// on an observation batch. See freshness.go.
+	freshMu   sync.Mutex
+	lastSpoke map[string]time.Time
+
 	// contested tracks, per entity, the distinct display names observed recently,
 	// so an identity shared by two producers — whose display name alternates —
 	// can be named as a condition. Guarded by obsMu.
@@ -792,6 +798,7 @@ func (e *Engine) observeEntityLocked(obs EntityObservation) (model.Event, error)
 	} else {
 		speakers[key] = liveRef{}
 	}
+	e.noteSpoke(obs.Producer, e.currentScope())
 	e.trackDisplayName(entityID, obs, prevName)
 	// A new/updated entity may be the missing endpoint of a parked edge — but
 	// only retry the buffer when this entity is one some edge actually waits on,
@@ -1411,6 +1418,7 @@ func (e *Engine) Sweep() (SweepResult, error) {
 	// went silent disappears from the index. One speaker's silence never
 	// retracts another speaker's claim.
 	e.aliases.sweep(now)
+	e.pruneSpeakers()
 
 	e.graph.PruneTombstones()
 	return res, errors.Join(errs...)
@@ -1518,6 +1526,7 @@ func (e *Engine) observeRelationLocked(obs RelationObservation) (model.Event, bo
 		// edge follows within one interval instead of never.
 		refs[key] = e.inheritedRef(from, key)
 	}
+	e.noteSpoke(obs.Producer, e.currentScope())
 
 	var ct model.ChangeType
 	if existing, ok := e.getRelation(rel.ID); ok {
@@ -1894,6 +1903,13 @@ type livenessSnapshot struct {
 	RelRefIntervals map[string]map[string]time.Duration `json:"rel_ref_intervals,omitempty"`
 	RelDeadlines    map[string]time.Time                `json:"rel_deadlines,omitempty"`
 	RelIntervals    map[string]time.Duration            `json:"rel_intervals,omitempty"`
+	// LastSpoke records, per speaker (refKey), the exact time that speaker last
+	// spoke. The deadlines in the maps above are floored at every restart, so
+	// deriving "last spoke" from them after a second restart would land the seed
+	// at the first restart's instant; this table is the authoritative record.
+	// Absent in a blob written before the field existed, in which case the
+	// deadline-derived seed applies.
+	LastSpoke map[string]time.Time `json:"last_spoke,omitempty"`
 }
 
 // LivenessBlob serializes the current liveness bookkeeping for inclusion in
@@ -1927,6 +1943,17 @@ func (e *Engine) LivenessBlob() ([]byte, error) {
 		snap.RelRefs[string(id)] = ds
 		snap.RelRefIntervals[string(id)] = is
 	}
+	// The lastSpoke table is guarded by freshMu; obsMu is already held, and
+	// obsMu-then-freshMu is the established lock order, so taking freshMu here
+	// copies the table atomically against a concurrent speaker update.
+	e.freshMu.Lock()
+	if len(e.lastSpoke) > 0 {
+		snap.LastSpoke = make(map[string]time.Time, len(e.lastSpoke))
+		for k, ts := range e.lastSpoke {
+			snap.LastSpoke[k] = ts
+		}
+	}
+	e.freshMu.Unlock()
 	e.obsMu.Unlock()
 	b, err := json.Marshal(snap)
 	if err != nil {
@@ -1948,6 +1975,28 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 		return fmt.Errorf("unmarshaling liveness snapshot: %w", err)
 	}
 	now := e.now()
+	// The "last spoke" seed must come from the STORED deadline, before the
+	// restart floor is applied. Deriving it from the floored refs made every
+	// producer appear to have spoken at the instant of the restart, hiding a
+	// producer that was already silent before the restart from a
+	// "time() - last_seen > threshold" alert for one full threshold after
+	// every restart.
+	//
+	// The stored deadline is only an approximation: after one restart it is the
+	// floored value, so the seed it yields lands at the restart instant. A blob
+	// carrying LastSpoke overrides the approximation with the exact time each
+	// speaker last spoke; a blob without it (an older build) keeps the
+	// deadline-derived behavior.
+	candidates := make(map[string]time.Time)
+	seed := func(p string, stored time.Time, interval time.Duration) {
+		if interval <= 0 || stored.IsZero() {
+			return
+		}
+		c := stored.Add(-interval)
+		if prev, ok := candidates[p]; !ok || c.After(prev) {
+			candidates[p] = c
+		}
+	}
 	e.obsMu.Lock()
 	defer e.obsMu.Unlock()
 	// A blob that does not declare speaker keys recorded no collection method, so
@@ -1984,6 +2033,7 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 			if kept == 0 && interval > 0 {
 				deadline = time.Time{}
 			}
+			seed(p, deadline, kept)
 			ps[p] = liveRef{deadline: floorDeadline(deadline, kept, now), interval: kept,
 				legacy: legacy && scope == ""}
 		}
@@ -1994,6 +2044,7 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 		for p, deadline := range producers {
 			interval := snap.RelRefIntervals[id][p]
 			_, scope := splitRefKey(p)
+			seed(p, deadline, interval)
 			ps[p] = liveRef{deadline: floorDeadline(deadline, interval, now), interval: interval,
 				legacy: legacy && scope == ""}
 		}
@@ -2002,7 +2053,9 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	// Pre-reference-counting snapshots carry one deadline per edge with no
 	// producer. Restore it as the anonymous producer rather than discard it: the
 	// edge keeps its backstop across the upgrade, and the first re-assertion by a
-	// named producer adds its own reference alongside.
+	// named producer adds its own reference alongside. The anonymous key carries
+	// no producer label, so it must not seed a "last spoke" entry — that would
+	// publish a series with an empty producer.
 	for id, deadline := range snap.RelDeadlines {
 		if _, ok := e.relRefs[model.RelationID(id)]; ok {
 			continue
@@ -2012,6 +2065,33 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 			"": {deadline: floorDeadline(deadline, interval, now), interval: interval},
 		}
 	}
+	// The persisted table is exact where the deadlines are only an
+	// approximation, so it replaces the derived candidate for every key it
+	// carries.
+	present := make(map[string]struct{})
+	for _, inner := range snap.Refs {
+		for key := range inner {
+			present[key] = struct{}{}
+		}
+	}
+	for _, inner := range snap.RelRefs {
+		for key := range inner {
+			present[key] = struct{}{}
+		}
+	}
+	for key, ts := range snap.LastSpoke {
+		// Skip entries with a zero timestamp (never spoken).
+		if ts.IsZero() {
+			continue
+		}
+		// Skip speakers that no longer have any references in the
+		// snapshot: they must not come back to life.
+		if _, ok := present[key]; !ok {
+			continue
+		}
+		candidates[key] = ts
+	}
+	e.reseedSpeakers(candidates)
 	return nil
 }
 
