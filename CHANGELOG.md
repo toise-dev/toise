@@ -61,6 +61,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejects any gap or overlap after it. Never put a lifecycle rule on the
   bucket.
 
+### Changed
+
+- **`restore-log` fetches 32 segments ahead, set with `--fetches`.** It read one segment
+  at a time, so a restore straight from S3 ran at the speed of one request:
+  about 220 KiB/s, some 55 hours for a 44 GiB log, which made a direct
+  restore unusable in an incident. Segments are now downloaded and decoded
+  concurrently, 32 in flight by default and up to 256 with `--fetches`, and
+  applied strictly in sequence order; memory stays bounded by that window.
+  Segments are small, so the restore is bound by request latency: eight in
+  flight held a real restore from a remote bucket near 1.2 MB/s, where 32
+  parallel requests reached 47 MiB/s. The whole chain is checked from
+  the segment names before anything is applied, so a missing segment now
+  fails the restore before the first event rather than halfway through. A
+  fetch, decode or write error stops the remaining downloads and names the
+  segment.
+
 ### Fixed
 
 - **A restore falls back to the previous base segment when the newest one

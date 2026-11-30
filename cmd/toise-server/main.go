@@ -1104,6 +1104,7 @@ func runRestoreLog(args []string, getenv func(string) string) error {
 	dataDir := fs.String("data-dir", "", "destination data dir to reconstruct into (env: TOISE_DATA_DIR)")
 	from := fs.String("from", "", "read segments from this directory; default: the configured shipping target (log_shipping_dir or the S3 bucket)")
 	only := fs.String("tenant", "", "restore only this tenant (default: every tenant found at the source)")
+	fetches := fs.Int("fetches", logship.DefaultReplayFetches, fmt.Sprintf("segments downloaded in parallel, 1 to %d; restores from an object store are latency-bound, raise it for a distant bucket", logship.MaxReplayFetches))
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1135,7 +1136,11 @@ func runRestoreLog(args []string, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
+	if *fetches < 1 || *fetches > logship.MaxReplayFetches {
+		return fmt.Errorf("--fetches must be between 1 and %d, got %d", logship.MaxReplayFetches, *fetches)
+	}
 	shipper := logship.New(sink)
+	shipper.SetReplayFetches(*fetches)
 	ctx := context.Background()
 
 	var tenants []string

@@ -110,6 +110,8 @@ toise-server restore-log --from /var/lib/toise/segments --data-dir /var/lib/tois
 
 It replays each tenant's contiguous segments and re-appends the events into a new per-tenant store, faithfully reconstructing the log (the event/recorded timestamps ride on the events, so history and time-travel are preserved); the projection rebuilds on the next start. When the restore starts from a base segment, the restored store records the base's prune horizon, so an as-of read before the history it holds is refused explicitly. It **refuses to write into a data dir that already holds events**, so it never clobbers or duplicates an existing log — always restore into an empty/new directory, then point the server at it. Default restores every tenant found at the source.
 
+Segments are fetched **32 at a time** and applied in order; the whole chain is checked from the segment names before the first event, so a missing segment fails the restore at once. Segments are small, so a restore from an object store is bound by request latency rather than bandwidth: raise `--fetches` (up to 256) for a distant bucket. Each slot may hold one decoded segment in memory.
+
 ## High availability
 
 Toise is single-writer and the live graph is **derivable** (producers re-assert every heartbeat), so read HA needs no clustering: run **N identical instances** behind a load balancer, each ingesting the same OTLP fan-out and rebuilding its own projection (the "run two Prometheus" pattern). Point live queries at any replica; point **history/time-travel** queries at a node backed by the durable log. No Raft, no ring (ADR 0029).
