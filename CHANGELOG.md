@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is swept, and is reseeded after a restart for references that declared an
   interval. A replica that only receives the shipped log has no liveness and
   exports nothing for it.
+- **Tenants can be added without a restart (#638).** On `SIGHUP` the server
+  re-reads its configuration file, validates it with the boot rules and applies
+  `tenant_allowlist`, `max_tenants`, `tenant_names`,
+  `tenant_retention_max_age`, `tenant_tokens`, `tenant_read_tokens` and
+  `tenant_ingest_tokens` in one atomic swap; an invalid file changes nothing.
+  Every other key still needs a restart and is reported as ignored. New
+  metrics: `toise_config_reloads_total{outcome}` and
+  `toise_config_last_reload_success_timestamp_seconds`.
 - **`host.software` and `installed_on` in the emit SDK vocabulary**
   (`pkg/emit/wire`, next SDK tag). One installed package per host, keyed
   `{host.id, artifact.type, senhub.software.id}`, linked to its host by
