@@ -97,6 +97,7 @@ type Shipper struct {
 	cursor     map[string]uint64    // tenant -> last shipped seq (cache of the sink-derived value)
 	now        func() time.Time     // clock, injectable for tests
 	lastBaseAt map[string]time.Time // tenant -> write time of the newest known base
+	prefetch   int                  // segments fetched ahead of the one being applied during replay
 }
 
 // New returns a Shipper writing to sink.
@@ -106,6 +107,7 @@ func New(sink Sink) *Shipper {
 		cursor:     map[string]uint64{},
 		now:        time.Now,
 		lastBaseAt: map[string]time.Time{},
+		prefetch:   8,
 	}
 }
 
@@ -228,11 +230,41 @@ func chainAfter(tenant string, segs []segInfo, next uint64) error {
 	return nil
 }
 
+type segResult struct {
+	events []model.Event
+	err    error
+}
+
+// fetchSegment fetches, optionally decompresses and decodes a single segment,
+// reporting the outcome on ch. It must be the only writer of ch.
+func (sh *Shipper) fetchSegment(ctx context.Context, s segInfo, ch chan<- segResult) {
+	data, err := sh.sink.Get(ctx, s.name)
+	if err != nil {
+		ch <- segResult{err: err}
+		return
+	}
+	if strings.HasSuffix(s.name, segZstExt) {
+		data, err = decompressSegment(data)
+		if err != nil {
+			ch <- segResult{err: fmt.Errorf("logship: decompressing segment %s: %w", s.name, err)}
+			return
+		}
+	}
+	events, err := decodeSegment(data)
+	if err != nil {
+		ch <- segResult{err: fmt.Errorf("logship: decoding segment %s: %w", s.name, err)}
+		return
+	}
+	ch <- segResult{events: events}
+}
+
 // replay is the body of Replay: it returns the horizon of the base it started
 // from (the zero time when it replayed without a base). It picks the newest
 // readable base whose following segments chain without a gap, falling back to
 // older bases when a newer one is unreadable, and applies nothing before that
-// choice is made.
+// choice is made. Segments after the starting point are prefetched by at most
+// sh.prefetch goroutines, applied strictly in order, with at most that many
+// decoded segments in flight or buffered at any time.
 func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.Event) error) (time.Time, error) {
 	baseSeqs, err := sh.bases(ctx, tenant)
 	if err != nil {
@@ -245,6 +277,14 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 	segs, err := sortedSegs(tenant, names)
 	if err != nil {
 		return time.Time{}, err
+	}
+
+	// With no base at all, the whole chain from 0 must be verified before
+	// anything is applied.
+	if len(baseSeqs) == 0 {
+		if err := chainAfter(tenant, segs, 0); err != nil {
+			return time.Time{}, err
+		}
 	}
 
 	var (
@@ -312,38 +352,82 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 		}
 	}
 
+	// Segments still to apply, in order.
+	var toApply []segInfo
 	for _, s := range segs {
 		if fromBase && s.to <= next {
 			// segment entirely before the base
 			continue
 		}
-		if s.from != next {
-			if s.from < next {
-				return time.Time{}, fmt.Errorf("logship: overlapping segment %q for tenant %s: begins at %d, expected %d", s.name, tenant, s.from, next)
-			}
-			return time.Time{}, fmt.Errorf("logship: gap before segment %q for tenant %s: begins at %d, expected %d (a segment is missing)", s.name, tenant, s.from, next)
-		}
-		data, err := sh.sink.Get(ctx, s.name)
-		if err != nil {
-			return time.Time{}, err
-		}
-		if strings.HasSuffix(s.name, segZstExt) {
-			data, err = decompressSegment(data)
-			if err != nil {
-				return time.Time{}, fmt.Errorf("logship: decompressing segment %s: %w", s.name, err)
-			}
-		}
-		events, err := decodeSegment(data)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("logship: decoding segment %s: %w", s.name, err)
-		}
-		for i := range events {
-			if err := apply(events[i]); err != nil {
-				return time.Time{}, err
-			}
-		}
-		next = s.to
+		toApply = append(toApply, s)
 	}
+
+	prefetch := sh.prefetch
+	if prefetch < 1 {
+		prefetch = 1
+	}
+
+	fctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	results := make([]chan segResult, len(toApply))
+	sem := make(chan struct{}, prefetch) // one slot per fetched-but-not-applied segment
+	var wg sync.WaitGroup
+
+	nextLaunch := 0
+	for i := range toApply {
+		if ctx.Err() != nil {
+			cancel()
+			wg.Wait()
+			return time.Time{}, ctx.Err()
+		}
+		// Keep the window full: launch until prefetch segments beyond i are
+		// in flight (i itself is still fetched-but-not-applied).
+	launch:
+		for nextLaunch < len(toApply) && nextLaunch < i+prefetch {
+			select {
+			case sem <- struct{}{}:
+				ch := make(chan segResult, 1)
+				results[nextLaunch] = ch
+				wg.Add(1)
+				go func(s segInfo, ch chan segResult) {
+					defer wg.Done()
+					sh.fetchSegment(fctx, s, ch)
+				}(toApply[nextLaunch], ch)
+				nextLaunch++
+			default:
+				break launch
+			}
+		}
+		res := <-results[i]
+		if res.err != nil {
+			cancel()
+			wg.Wait()
+			retErr := res.err
+			if ctx.Err() != nil && !errors.Is(retErr, ctx.Err()) {
+				retErr = errors.Join(retErr, ctx.Err())
+			}
+			return time.Time{}, retErr
+		}
+		var applyErr error
+		for j := range res.events {
+			if err := apply(res.events[j]); err != nil {
+				applyErr = err
+				break
+			}
+		}
+		if applyErr != nil {
+			cancel()
+			wg.Wait()
+			if ctx.Err() != nil && !errors.Is(applyErr, ctx.Err()) {
+				applyErr = errors.Join(applyErr, ctx.Err())
+			}
+			return time.Time{}, applyErr
+		}
+		// Segment applied: free its slot so the next fetch may start.
+		<-sem
+	}
+	wg.Wait()
 	return horizon, nil
 }
 
