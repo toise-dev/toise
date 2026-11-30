@@ -1,6 +1,7 @@
 package change
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -352,5 +353,43 @@ func TestLegacyRelDeadlinesSeedNoAnonymousSpeaker(t *testing.T) {
 		if strings.HasPrefix(key, "|") || strings.HasSuffix(key, "|") {
 			t.Fatalf("legacy rel_deadlines seeded an entry with an empty producer: %q in %v", key, m)
 		}
+	}
+}
+
+func TestPersistedLastSpokeSkipsSpeakersWithoutReferences(t *testing.T) {
+	clock := &contestedClock{t: time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)}
+	e := New(projection.New(), &fakeAppender{}, WithClock(clock.now))
+
+	live := refKey("11111111-2222-4333-8444-555555555555", "test/method-a")
+	gone := refKey("99999999-2222-4333-8444-555555555555", "test/method-a")
+	zero := refKey("88888888-2222-4333-8444-555555555555", "test/method-a")
+	spokeAt := time.Date(2025, 2, 28, 23, 59, 0, 0, time.UTC)
+	snap := livenessSnapshot{
+		SpeakerKeys:  true,
+		Refs:         map[string]map[string]time.Time{"e1": {live: clock.t.Add(time.Minute)}},
+		RefIntervals: map[string]map[string]time.Duration{"e1": {live: time.Minute}},
+		LastSpoke: map[string]time.Time{
+			live: spokeAt,
+			gone: spokeAt.Add(-time.Hour),
+			zero: {},
+		},
+	}
+	blob, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err = e.RestoreLiveness(blob); err != nil {
+		t.Fatalf("RestoreLiveness: %v", err)
+	}
+
+	m := seenMap(t, e)
+	if got, ok := m["11111111-2222-4333-8444-555555555555|test/method-a"]; !ok || !got.Equal(spokeAt) {
+		t.Fatalf("speaker with references: got %v (present=%v), want %v", got, ok, spokeAt)
+	}
+	if _, ok := m["99999999-2222-4333-8444-555555555555|test/method-a"]; ok {
+		t.Fatalf("a speaker without references must not come back from the persisted table: %v", m)
+	}
+	if _, ok := m["88888888-2222-4333-8444-555555555555|test/method-a"]; ok {
+		t.Fatalf("a zero persisted time must not seed an entry: %v", m)
 	}
 }

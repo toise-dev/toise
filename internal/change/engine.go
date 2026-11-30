@@ -2068,7 +2068,27 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	// The persisted table is exact where the deadlines are only an
 	// approximation, so it replaces the derived candidate for every key it
 	// carries.
+	present := make(map[string]struct{})
+	for _, inner := range snap.Refs {
+		for key := range inner {
+			present[key] = struct{}{}
+		}
+	}
+	for _, inner := range snap.RelRefs {
+		for key := range inner {
+			present[key] = struct{}{}
+		}
+	}
 	for key, ts := range snap.LastSpoke {
+		// Skip entries with a zero timestamp (never spoken).
+		if ts.IsZero() {
+			continue
+		}
+		// Skip speakers that no longer have any references in the
+		// snapshot: they must not come back to life.
+		if _, ok := present[key]; !ok {
+			continue
+		}
 		candidates[key] = ts
 	}
 	e.reseedSpeakers(candidates)
