@@ -24,7 +24,7 @@ LDFLAGS     := -X $(VERSION_PKG).Version=$(VERSION) -X $(VERSION_PKG).Commit=$(C
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build build-release test test-coverage bench lint qualite fmt tidy proto clean
+.PHONY: help build build-release test test-coverage bench lint qualite fmt tidy proto clean check hooks race-lock-test
 
 help: ## Show this help
 	@echo "Toise — available targets:"
@@ -84,3 +84,23 @@ proto: ## Generate Go code from proto/ definitions (requires buf)
 
 clean: ## Remove build artifacts and coverage files
 	rm -rf $(BIN_DIR) dist $(COVERAGE) $(COVERAGE_HTML)
+
+# Both modules are checked (root and the nested pkg/emit SDK); the first failing
+# step stops the run. The race step takes a machine-wide lock, see
+# scripts/race-lock.sh.
+check: ## Run vet, lint, govulncheck, gosec and the race tests on both modules
+	go vet ./...
+	cd pkg/emit && go vet ./...
+	golangci-lint run ./...
+	cd pkg/emit && golangci-lint run ./...
+	govulncheck ./...
+	cd pkg/emit && govulncheck ./...
+	gosec -quiet -exclude-generated ./...
+	cd pkg/emit && gosec -quiet -exclude-generated ./...
+	sh scripts/race-lock.sh sh -c 'GOMAXPROCS=4 go test -race -p 2 ./... && cd pkg/emit && GOMAXPROCS=4 go test -race -p 2 ./...'
+
+race-lock-test: ## Test the race lock script in a scratch lock directory
+	sh tests/race-lock.sh scripts/race-lock.sh
+
+hooks: ## Install the versioned git hooks (pre-push runs make check)
+	git config core.hooksPath scripts/hooks

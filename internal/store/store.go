@@ -222,7 +222,7 @@ func (s *Store) recoverSeq() error {
 	if hv, hcloser, herr := s.db.Get(metaPruneHorizonKey); herr == nil {
 		hn := len(hv)
 		if hn == 8 {
-			s.pruneHorizon = int64(binary.BigEndian.Uint64(hv))
+			s.pruneHorizon = int64(binary.BigEndian.Uint64(hv)) // #nosec G115 -- round trip of the int64 nanosecond value stored as uint64 by encodeU64
 		}
 		_ = hcloser.Close()
 		if hn != 8 {
@@ -428,7 +428,7 @@ func indexEvent(batch *pebble.Batch, ev model.Event, seq uint64) error {
 // this) fall back to resolving, and retention ages the untagged format out on
 // its own.
 func classTag(ev model.Event, ct model.ChangeType) byte {
-	b := byte(ct) & 0x7f
+	b := byte(ct) & 0x7f // #nosec G115 -- ChangeType is a small enum (a few dozen values), masked to 7 bits anyway
 	if ev.Relation != nil && ev.Relation.Relation.Structural {
 		b |= 0x80
 	}
@@ -472,14 +472,14 @@ func entityKey(id string, seq uint64) []byte {
 func typeKey(ct model.ChangeType, seq uint64) []byte {
 	k := make([]byte, 0, len(typePrefix)+1+8)
 	k = append(k, typePrefix...)
-	k = append(k, byte(ct))
+	k = append(k, byte(ct)) // #nosec G115 -- ChangeType is a small enum (a few dozen values), far below 256
 	return append(k, encodeU64(seq)...)
 }
 
 func timeKey(eventNano int64, seq uint64) []byte {
 	k := make([]byte, 0, len(timePrefix)+8+8)
 	k = append(k, timePrefix...)
-	k = append(k, encodeU64(uint64(eventNano))...)
+	k = append(k, encodeU64(uint64(eventNano))...) // #nosec G115 -- post-epoch event times are non-negative; the encoding is bit-preserving either way
 	return append(k, encodeU64(seq)...)
 }
 
