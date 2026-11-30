@@ -136,7 +136,7 @@ func ingestTLSConfig(base *tls.Config, clientCAFile string) (*tls.Config, error)
 	if clientCAFile == "" {
 		return conf, nil
 	}
-	caPEM, err := os.ReadFile(clientCAFile)
+	caPEM, err := os.ReadFile(clientCAFile) // #nosec G304 -- clientCAFile is the CA bundle path set by the operator in the server configuration
 	if err != nil {
 		return nil, fmt.Errorf("reading TLS client CA %s: %w", clientCAFile, err)
 	}
@@ -1119,7 +1119,7 @@ func runRestoreLog(args []string, getenv func(string) string) error {
 	if len(tenants) == 0 {
 		return fmt.Errorf("no shipped segments found under %s", *from)
 	}
-	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("creating data dir %s: %w", cfg.DataDir, err)
 	}
 	for _, id := range tenants {

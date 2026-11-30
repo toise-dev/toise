@@ -213,7 +213,7 @@ func (s *Store) copyDir(destDir string) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("checking destination: %w", err)
 	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
 		return fmt.Errorf("creating destination: %w", err)
 	}
 	ents, err := os.ReadDir(s.dir)
@@ -228,7 +228,7 @@ func (s *Store) copyDir(destDir string) error {
 			return cerr
 		}
 	}
-	d, err := os.Open(destDir)
+	d, err := os.Open(destDir) // #nosec G304 -- destDir is the operator-supplied snapshot destination, created above
 	if err != nil {
 		return fmt.Errorf("opening destination for sync: %w", err)
 	}
@@ -242,12 +242,12 @@ func (s *Store) copyDir(destDir string) error {
 // copyFileSync copies src to dst and fsyncs the copy — a backup that vanishes
 // on the next power cut is no backup.
 func copyFileSync(src, dst string) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) // #nosec G304 -- src is a file listed from the store directory the operator configured
 	if err != nil {
 		return fmt.Errorf("opening %s: %w", src, err)
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- dst is inside the operator-supplied snapshot destination
 	if err != nil {
 		return fmt.Errorf("creating %s: %w", dst, err)
 	}
