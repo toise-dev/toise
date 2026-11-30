@@ -99,6 +99,7 @@ check: ## Run vet, lint, govulncheck, gosec and the race tests on both modules
 	gosec -quiet -exclude-generated ./...
 	cd pkg/emit && gosec -quiet -exclude-generated ./...
 	sh scripts/race-lock.sh sh -c 'GOMAXPROCS=4 go test -race -p 2 ./... && cd pkg/emit && GOMAXPROCS=4 go test -race -p 2 ./...'
+	@scripts/check-stamp.sh record
 
 race-lock-test: ## Test the race lock script in a scratch lock directory
 	sh tests/race-lock.sh scripts/race-lock.sh
