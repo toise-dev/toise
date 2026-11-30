@@ -44,8 +44,9 @@ ran() {
 section "gitleaks (working tree)"
 if need gitleaks; then
 	gitleaks dir --no-banner --redact --exit-code 0 \
-		-r "$out/gitleaks.json" --report-format json . 2>&1 | tail -n 2
+		-r "$out/gitleaks.json" --report-format json . >"$out/gitleaks.log" 2>&1
 	ran gitleaks "$?" 0
+	tail -n 2 "$out/gitleaks.log"
 fi
 
 section "actionlint"
@@ -83,7 +84,7 @@ if need golangci-lint; then
 	ran boundary-root "$?" 0 1
 	(cd pkg/emit && golangci-lint run -c ../../.golangci-boundary.yml ./... >>"$out/boundary.txt" 2>&1)
 	ran boundary-emit "$?" 0 1
-	grep -E 'issues?[:.]|not allowed' "$out/boundary.txt" || true
+	grep -E '\(depguard\)|issues\.' "$out/boundary.txt" || true
 fi
 
 section "semgrep (house rules, no upload)"
@@ -104,7 +105,9 @@ PY
 fi
 
 section "routes without an access test (heuristic)"
-sh scripts/route-access-report.sh | tee "$out/routes.txt"
+sh scripts/route-access-report.sh >"$out/routes.txt" 2>&1
+ran route-access-report "$?" 0
+cat "$out/routes.txt"
 
 section "diff coverage against $base"
 if [ "${SKIP_COVERAGE:-}" = 1 ]; then

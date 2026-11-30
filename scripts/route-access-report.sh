@@ -17,7 +17,7 @@ notenant=0
 total=0
 for r in $routes; do
 	total=$((total + 1))
-	files=$(grep -rlF --include='*_test.go' "\"$r" cmd internal pkg 2>/dev/null || true)
+	files=$(grep -rlE --include='*_test.go' "\"$r([\"/?])" cmd internal pkg 2>/dev/null || true)
 	forbid=no
 	tenant=no
 	for f in $files; do

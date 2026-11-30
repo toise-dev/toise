@@ -45,8 +45,12 @@ rules:
       Test that starts with an unconditional t.Skip: it never runs. Guard the
       skip with a condition (testing.Short, a missing prerequisite) or delete
       the test.
-    pattern: |
-      func $F(t *testing.T) {
-        t.Skip(...)
-        ...
-      }
+    patterns:
+      - pattern: |
+          func $F(t *testing.T) {
+            t.Skip(...)
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^Test

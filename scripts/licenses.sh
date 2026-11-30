@@ -27,7 +27,7 @@ for mod in . pkg/emit; do
 	[ -n "$out" ] && cp "$csv" "$out/licenses-$(echo "$mod" | tr '/.' '__').csv"
 	echo "module $mod: $(wc -l <"$csv" | tr -d ' ') packages"
 	cut -d, -f3 "$csv" | sort | uniq -c | sed 's/^/  /'
-	flagged=$(grep -Ei ',(A?GPL|LGPL|Unknown)' "$csv" || true)
+	flagged=$(awk -F, '$3 ~ /(^|[^A-Za-z])(A|L)?GPL|^Unknown$/' "$csv" || true)
 	if [ -n "$flagged" ]; then
 		echo "  flagged (GPL, AGPL, LGPL or unknown):"
 		echo "$flagged" | sed 's/^/    /'
