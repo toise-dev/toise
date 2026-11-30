@@ -266,15 +266,32 @@ producer from a fixed **precedence ladder** — highest available tier wins:
 | Tier | Value | Source | Why |
 |------|-------|--------|-----|
 | 1 | `serial:<PEN>:<n>` | ENTITY-MIB `entPhysicalSerialNum`, namespaced by the IANA PEN from `sysObjectID` | immutable hardware id, vendor-namespaced; **only when a single chassis and a PEN are present** |
-| 2 | `engine:<hex>` | `snmpEngineID` | globally unique by construction (RFC 3411); the robust fallback — covers no-PEN **and stacks** (one engine id stack-wide) |
-| 3 | `mac:<addr>` | LLDP chassis-id (subtype 4) | strong, but **LLDP is often disabled** |
+| 2 | `mac:<addr>` | BRIDGE-MIB `dot1dBaseBridgeAddress`; without a bridge, the `ifPhysAddress` of the lowest-`ifIndex` interface of `ifType` 6 whose address is non-zero and globally administered | burned into the hardware, read over SNMP whatever else is enabled |
+| 3 | `engine:<hex>` | `snmpEngineID` | unique when left to its default, but **configurable and copied with a configuration**: devices deployed from one template carry the same id and would merge into one |
 | 4 | `name:<n>` | `sysName` | may be unset / non-unique |
 | 5 | `mgmt:<ip>` | the polled management address | last resort — **mutable**, so weakest |
 
-Identity is **anchored on SNMP-immutable facts (serial/engine), not on LLDP**:
-LLDP is frequently off, and `mgmt:<ip>` is network-derived (the `db` anti-pattern).
-The raw parts (`sysName`, management IP, vendor, model) ride as **descriptive
-attributes**, never as identity.
+Identity is **anchored on facts the device states over SNMP, never on an optional
+protocol**. The LLDP chassis id is not a source: an identity that depends on LLDP
+re-keys the device the day LLDP is switched on, deleting and re-creating it with its
+interfaces and routes, and cutting its history. The LLDP chassis MAC rides as identity
+evidence (`senhub.lldp.chassis_mac`) and serves to resolve a *neighbour*, never the
+polled device itself. `mgmt:<ip>` is network-derived (the `db` anti-pattern). The raw
+parts (`sysName`, management IP, vendor, model) ride as **descriptive attributes**,
+never as identity.
+
+**The identity is sticky.** Once a producer has emitted an id for a device, it keeps
+it in its persistent state and re-uses it, even when a higher tier becomes readable
+later (a hardware profile that starts reading the serial, a bridge MIB exposed after
+an upgrade). The newly readable fact is added as identity evidence
+(`hw.serial_number`, `senhub.chassis.serial_numbers`, `senhub.snmp.engine_id`), never
+as a new key: improving what a producer reads is otherwise a re-key in disguise, and a
+`same_as` cannot bridge a key whose old end has disappeared. The stored id is looked up
+by any identity evidence the device still shows (serial, bridge MAC, engine id), not
+only by the target address, so renumbering the management address does not re-mint the
+device. A key changes only by a declared migration (`entity.delete.reason=rekeyed`
+plus a `same_as`, see the agent contract). The ladder applies to devices seen for the
+first time.
 
 **Values are opaque pass-through tokens** — Toise never parses or validates them.
 There is deliberately **no standard for the serial's content**: `entPhysicalSerialNum`
@@ -288,14 +305,14 @@ handled by the top two tiers — neither is a format question:
 - **Cross-vendor uniqueness.** Serials are unique *per vendor*, not globally, so the
   serial tier is **vendor-namespaced**: `serial:<PEN>:<n>`, where `<PEN>` is the IANA
   Private Enterprise Number — the segment after `1.3.6.1.4.1.` in `sysObjectID`. The
-  serial tier fires **only when a PEN is readable**; otherwise it drops to `engine:`,
-  which is globally unique by construction (RFC 3411 embeds the PEN + vendor-unique
-  bytes) and so needs no namespace.
+  serial tier fires **only when a PEN is readable**; otherwise it drops to `mac:`,
+  a hardware address and globally unique, then to `engine:`.
 - **Stacked-device scope.** The logical `network.device` is an **SNMP management
   entity**. A stack — detected as **more than one `entPhysicalClass=3` chassis row**
-  in `entPhysicalTable` — is keyed by its single stack-wide `engine:<engineID>`,
-  **not** a per-member serial (a designated master would flip at failover and break
-  immutability). The physical members surface later as sub-components (entPhysical
+  in `entPhysicalTable` — is keyed by its stack-wide bridge address, else its
+  stack-wide `engine:<engineID>`, **not** a per-member serial (a designated master
+  would flip at failover and break immutability). A stack's bridge address may follow
+  the master on some platforms; the sticky identity keeps the key across a failover. The physical members surface later as sub-components (entPhysical
   inventory) and/or a `member` relation, never as the head node.
 
 **Canonicalization is the producer's responsibility** — Toise matches the id string
