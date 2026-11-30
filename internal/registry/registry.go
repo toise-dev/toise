@@ -293,7 +293,7 @@ func openWithClock(dataDir string, storeCfg store.Config, relBuf time.Duration, 
 	if now == nil {
 		now = time.Now
 	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("creating data dir %s: %w", dataDir, err)
 	}
 	if err := migrateLegacy(dataDir, logger); err != nil {
