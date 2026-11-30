@@ -293,7 +293,53 @@ profile that starts reading the serial) is never absorbed silently: it is a decl
 migration in the release that brings it — a `same_as` from the new identity to the old
 (`basis="rekey"`), then the old one retired with `entity.delete.reason=rekeyed` (see the
 agent contract). A producer computes both keys from the same reads, so the migration
-needs no stored history.
+needs no stored history, except in the case below.
+
+**The one exception: a value two devices claim.** Some devices share a value that
+should be unique: two virtual switches from one image report the same bridge address,
+while their port MACs and engine ids differ. Computed from the device alone, both get
+the same id and merge into one entity. A producer that polls both can see it, and
+must act on it. A value is **ambiguous** when two configured targets claim it and they
+are visibly not the same device: their serials differ, their `sysName` values differ
+once decoded, their lowest-`ifIndex` physical Ethernet `ifPhysAddress` values differ,
+or their engine ids differ. Clones of one image often share a default `sysName` and
+have no serial, so the port MAC is usually the evidence that tells them apart. One
+device reachable through two management addresses keeps its serial, its name and
+its port MACs, so it never makes a value ambiguous. An ambiguous value is set
+aside **for both devices, at every step**: the bridge address gives way to the
+lowest-`ifIndex` physical Ethernet `ifPhysAddress` (still `mac:`, as for a device
+without BRIDGE-MIB), then to `engine:`, then to `name:`, each step skipped in turn
+if its value is ambiguous too, or unusable (a locally administered MAC never
+serves as identity). The ladder itself is unchanged. The two switches above have
+locally administered port MACs (`AA-BB-CC-00-01-00`), so both fall to their engine
+ids: `engine:800000090300aabbcc000100` and `engine:800000090300aabbcc000200`. Port
+MACs that are globally administered would have given `mac:` ids. Two devices that
+share an engine id and have no usable MAC both fall to `name:`.
+
+- **Durable.** The producer persists the mark with its state and keeps it when one
+  of the two targets leaves its configuration; otherwise the id would switch back
+  and re-key the device a second time for nothing. A producer reinstalled without
+  its state loses the mark: if one of the two targets has left its configuration
+  in the meantime, the remaining device returns to the shared value and is re-keyed
+  a second time.
+- **Nothing published before it can know.** After a start, the producer withholds
+  any `mac:` id of a device it has not published before until its first full cycle
+  over every target has completed, so a false merge never leaves even once.
+- **Migration, two cases.** When only one device ever published under the value
+  (the usual case, since the second is caught before it publishes), the move is the
+  declared migration above: `same_as` with `basis="rekey"`, then the old identity
+  retired with `entity.delete.reason=rekeyed`. When both did, the old entity mixes two devices, and a
+  `same_as` from either would hand the mixed history to it: the old identity is
+  retired with `entity.delete.reason=rekeyed` and **no** `same_as`.
+
+This is a deliberate exception to the rule above, and it departs, for this case
+only, from the OpenTelemetry entity data model's requirement that independent
+observers of one entity produce the same identity. The id now depends on what else
+the producer sees, so two producers can disagree: one that polls both devices sets
+the value aside, while one that polls only one of them keeps it. A collision between
+two devices polled by **different** producers is invisible to either of them. Toise
+does not resolve it; the merged entity shows it as a name that alternates between
+the two devices at the producer's cadence.
 
 **Values are opaque pass-through tokens** — Toise never parses or validates them.
 There is deliberately **no standard for the serial's content**: `entPhysicalSerialNum`
@@ -322,7 +368,7 @@ byte-for-byte and never normalizes, so two agents must render identically:
 
 | Prefix | Canonical form |
 |--------|----------------|
-| `mac:` | lowercase hex, colon-separated per octet (`00:1a:2b:3c:4d:5e`) |
+| `mac:` | IEEE RA form: uppercase hex, hyphen-separated octets (`00-1A-2B-3C-4D-5E`), as the agent contract requires for every MAC |
 | `engine:` | lowercase hex, no separator |
 | `serial:` / `name:` | `TrimSpace`, case preserved (they are identifiers) |
 | `mgmt:` | `net.IP.String()` form (IPv4 no leading zeros; IPv6 RFC 5952 lowercased) |
