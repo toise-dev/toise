@@ -308,7 +308,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		ctx = auth.WithPrincipal(ctx, "local")
 		logger.Info("serving MCP over stdio", "data_dir", cfg.DataDir, "tenant", tenant.Default,
 			"writes", stdioWrites)
-		if serveErr := mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetCadence(st.Engine).SetAnnotations(st.Annotations).SetIdentityThreshold(cfg.IdentityThreshold).ServeStdio(ctx); serveErr != nil && !errors.Is(serveErr, context.Canceled) {
+		if serveErr := mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetCadence(st.Engine).SetAnnotations(st.Annotations).SetContestedNames(st.Engine).SetIdentityThreshold(cfg.IdentityThreshold).ServeStdio(ctx); serveErr != nil && !errors.Is(serveErr, context.Canceled) {
 			return fmt.Errorf("mcp stdio: %w", serveErr)
 		}
 		return nil
@@ -481,7 +481,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		}), nil
 	})
 	mcpRouter := newTenantRouter(reg, logger, func(st *registry.Stack) (http.Handler, error) {
-		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
+		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
 	})
 	if cfg.DeriveOnlyTenancy() || cfg.OIDCEnabled() {
 		// Route to the effective tenant: a derive-only scoped token's own tenant,
@@ -555,6 +555,15 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			out := map[string]map[string]int{}
 			for _, st := range reg.Stacks() {
 				out[st.Tenant] = st.Graph.CountByIdentityValue(model.TypeHostSoftware, "artifact.type")
+			}
+			return out
+		}),
+		// An identity two real resources resolve to: the engine counts it, and a
+		// boot test pins this wiring so the count cannot go unread.
+		metrics.NewContestedDisplayNames(func() map[string]int {
+			out := map[string]int{}
+			for _, st := range reg.Stacks() {
+				out[st.Tenant] = st.Engine.ContestedDisplayNames()
 			}
 			return out
 		}))

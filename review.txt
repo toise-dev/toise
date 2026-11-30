@@ -1,0 +1,515 @@
+Relis ce diff Go (projet toise). Rends au plus six défauts réels (bug, course, fuite, test qui ne prouve pas ce qu'il dit), trois lignes chacun, avec fichier:ligne. Pas de style, pas de félicitations. Si rien, écris RIEN.
+
+diff --git a/cmd/toise-server/contested_boot_test.go b/cmd/toise-server/contested_boot_test.go
+new file mode 100644
+index 0000000..5a486d3
+--- /dev/null
++++ b/cmd/toise-server/contested_boot_test.go
+@@ -0,0 +1,94 @@
++package main
++
++import (
++	"log/slog"
++	"os"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++
++	"go.opentelemetry.io/collector/pdata/pcommon"
++	"go.opentelemetry.io/collector/pdata/plog"
++	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
++	"google.golang.org/grpc"
++	"google.golang.org/grpc/credentials/insecure"
++	"google.golang.org/grpc/metadata"
++
++	"github.com/toise-dev/toise/internal/config"
++	"github.com/toise-dev/toise/internal/store"
++)
++
++func exportNamed(t *testing.T, otlpAddr, hostID, name string) {
++	t.Helper()
++	conn, err := grpc.NewClient(otlpAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
++	if err != nil {
++		t.Fatalf("grpc.NewClient: %v", err)
++	}
++	defer func() { _ = conn.Close() }()
++
++	ld := plog.NewLogs()
++	lr := ld.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty()
++	lr.SetTimestamp(pcommon.NewTimestampFromTime(time.Now()))
++	lr.SetEventName("entity.state")
++	a := lr.Attributes()
++	a.PutStr("entity.type", "host")
++	a.PutEmptyMap("entity.id").PutStr("host.id", hostID)
++	a.PutEmptyMap("entity.description").PutStr("host.name", name)
++
++	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+bootToken)
++	if _, err := plogotlp.NewGRPCClient(conn).Export(ctx, plogotlp.NewExportRequestFromLogs(ld)); err != nil {
++		t.Fatalf("export: %v", err)
++	}
++}
++
++func TestContestedDisplayNameReachesMetrics(t *testing.T) {
++	httpAddr, otlpAddr := freeAddr(t), freeAddr(t)
++	cfg, err := config.Load([]string{"--listen", httpAddr, "--otlp-listen", otlpAddr, "--data-dir", t.TempDir()}, func(k string) string {
++		if k == "TOISE_AUTH_TOKENS" {
++			return bootToken
++		}
++		return ""
++	})
++	if err != nil {
++		t.Fatalf("config.Load: %v", err)
++	}
++	storeCfg := store.DefaultConfig()
++	done := make(chan error, 1)
++	go func() { done <- run(cfg, storeCfg, slog.New(slog.DiscardHandler)) }()
++	base := "http://" + httpAddr
++	waitReady(t, base+"/readyz")
++	defer func() {
++		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
++			t.Errorf("kill: %v", err)
++		}
++		select {
++		case err := <-done:
++			if err != nil {
++				t.Errorf("run returned error: %v", err)
++			}
++		case <-time.After(10 * time.Second):
++			t.Fatal("server did not stop within 10s")
++		}
++	}()
++
++	for _, name := range []string{"sw1", "sw2", "sw1"} {
++		exportNamed(t, otlpAddr, "h-flip", name)
++	}
++
++	want := `toise_entities_display_name_contested{tenant="default"} 1`
++	deadline := time.Now().Add(5 * time.Second)
++	for {
++		body := authBody(t, base+"/metrics", bootToken)
++		if strings.Contains(body, want) {
++			return
++		}
++		if time.Now().After(deadline) {
++			if len(body) > 2000 {
++				body = body[:2000]
++			}
++			t.Fatalf("metric %q not found within 5s, body:\n%s", want, body)
++		}
++		time.Sleep(50 * time.Millisecond)
++	}
++}
+diff --git a/cmd/toise-server/main.go b/cmd/toise-server/main.go
+index bb22ef8..4aeef74 100644
+--- a/cmd/toise-server/main.go
++++ b/cmd/toise-server/main.go
+@@ -308,7 +308,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
+ 		ctx = auth.WithPrincipal(ctx, "local")
+ 		logger.Info("serving MCP over stdio", "data_dir", cfg.DataDir, "tenant", tenant.Default,
+ 			"writes", stdioWrites)
+-		if serveErr := mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetCadence(st.Engine).SetAnnotations(st.Annotations).SetIdentityThreshold(cfg.IdentityThreshold).ServeStdio(ctx); serveErr != nil && !errors.Is(serveErr, context.Canceled) {
++		if serveErr := mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetCadence(st.Engine).SetAnnotations(st.Annotations).SetContestedNames(st.Engine).SetIdentityThreshold(cfg.IdentityThreshold).ServeStdio(ctx); serveErr != nil && !errors.Is(serveErr, context.Canceled) {
+ 			return fmt.Errorf("mcp stdio: %w", serveErr)
+ 		}
+ 		return nil
+@@ -481,7 +481,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
+ 		}), nil
+ 	})
+ 	mcpRouter := newTenantRouter(reg, logger, func(st *registry.Stack) (http.Handler, error) {
+-		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
++		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
+ 	})
+ 	if cfg.DeriveOnlyTenancy() || cfg.OIDCEnabled() {
+ 		// Route to the effective tenant: a derive-only scoped token's own tenant,
+@@ -557,6 +557,15 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
+ 				out[st.Tenant] = st.Graph.CountByIdentityValue(model.TypeHostSoftware, "artifact.type")
+ 			}
+ 			return out
++		}),
++		// An identity two real resources resolve to: the engine counts it, and a
++		// boot test pins this wiring so the count cannot go unread.
++		metrics.NewContestedDisplayNames(func() map[string]int {
++			out := map[string]int{}
++			for _, st := range reg.Stacks() {
++				out[st.Tenant] = st.Engine.ContestedDisplayNames()
++			}
++			return out
+ 		}))
+ 	// The scrape surface is filtered per caller: a global token reads every
+ 	// tenant's series (what the operator's single scrape needs), a tenant-scoped
+diff --git a/internal/change/contested_of.go b/internal/change/contested_of.go
+new file mode 100644
+index 0000000..75d4415
+--- /dev/null
++++ b/internal/change/contested_of.go
+@@ -0,0 +1,21 @@
++package change
++
++import (
++	"maps"
++	"slices"
++
++	"github.com/toise-dev/toise/internal/model"
++)
++
++// ContestedDisplayNamesOf returns the distinct display names the live entity
++// has been alternating between within its own liveness window, sorted, or nil
++// when the entity is unknown or its display name has been stable so far.
++func (e *Engine) ContestedDisplayNamesOf(id model.EntityID) []string {
++	e.obsMu.Lock()
++	defer e.obsMu.Unlock()
++	c, ok := e.contested[id]
++	if !ok || !c.contested {
++		return nil
++	}
++	return slices.Sorted(maps.Keys(c.values))
++}
+diff --git a/internal/change/contested_of_test.go b/internal/change/contested_of_test.go
+new file mode 100644
+index 0000000..ce8b101
+--- /dev/null
++++ b/internal/change/contested_of_test.go
+@@ -0,0 +1,75 @@
++package change
++
++import (
++	"testing"
++	"time"
++
++	"github.com/toise-dev/toise/internal/model"
++)
++
++func TestContestedDisplayNamesOfAlternation(t *testing.T) {
++	e, clock := contestedEngine(t)
++	interval := time.Hour
++
++	contestedObserve(t, e, "h1", "model-a", interval)
++	clock.advance(10 * time.Minute)
++	contestedObserve(t, e, "h1", "model-b", interval)
++	clock.advance(10 * time.Minute)
++	contestedObserve(t, e, "h1", "model-a", interval)
++
++	id, ok := e.graph.ResolveIdentity(model.TypeHost, map[string]string{"host.id": "h1"})
++	if !ok {
++		t.Fatal("identity h1 not resolved")
++	}
++	got := e.ContestedDisplayNamesOf(id)
++	want := []string{"model-a", "model-b"}
++	if len(got) != len(want) {
++		t.Fatalf("ContestedDisplayNamesOf = %v, want %v", got, want)
++	}
++	for i := range want {
++		if got[i] != want[i] {
++			t.Fatalf("ContestedDisplayNamesOf = %v, want %v", got, want)
++		}
++	}
++}
++
++func TestContestedDisplayNamesOfStable(t *testing.T) {
++	e, clock := contestedEngine(t)
++	interval := time.Hour
++
++	contestedObserve(t, e, "h1", "model-a", interval)
++	clock.advance(10 * time.Minute)
++	contestedObserve(t, e, "h1", "model-a", interval)
++
++	id, ok := e.graph.ResolveIdentity(model.TypeHost, map[string]string{"host.id": "h1"})
++	if !ok {
++		t.Fatal("identity h1 not resolved")
++	}
++	if got := e.ContestedDisplayNamesOf(id); got != nil {
++		t.Fatalf("ContestedDisplayNamesOf = %v, want nil", got)
++	}
++}
++
++func TestContestedDisplayNamesOfSingleRename(t *testing.T) {
++	e, clock := contestedEngine(t)
++	interval := time.Hour
++
++	contestedObserve(t, e, "h1", "model-a", interval)
++	clock.advance(10 * time.Minute)
++	contestedObserve(t, e, "h1", "model-b", interval)
++
++	id, ok := e.graph.ResolveIdentity(model.TypeHost, map[string]string{"host.id": "h1"})
++	if !ok {
++		t.Fatal("identity h1 not resolved")
++	}
++	if got := e.ContestedDisplayNamesOf(id); got != nil {
++		t.Fatalf("ContestedDisplayNamesOf = %v, want nil", got)
++	}
++}
++
++func TestContestedDisplayNamesOfUnknownID(t *testing.T) {
++	e, _ := contestedEngine(t)
++	if got := e.ContestedDisplayNamesOf(model.EntityID("nope")); got != nil {
++		t.Fatalf("ContestedDisplayNamesOf = %v, want nil", got)
++	}
++}
+diff --git a/internal/mcp/contested_name.go b/internal/mcp/contested_name.go
+new file mode 100644
+index 0000000..af900a0
+--- /dev/null
++++ b/internal/mcp/contested_name.go
+@@ -0,0 +1,44 @@
++package mcp
++
++import (
++	"sort"
++	"strings"
++
++	"github.com/toise-dev/toise/internal/model"
++)
++
++// ContestedNames reports, for a live entity, the display names it has been
++// alternating between recently; nil/empty when fewer than two.
++type ContestedNames interface {
++	ContestedDisplayNamesOf(id model.EntityID) []string
++}
++
++// SetContestedNames stores the contested-name lookup and returns the server
++// for chaining.
++func (s *Server) SetContestedNames(c ContestedNames) *Server {
++	s.contested = c
++	return s
++}
++
++type ContestedNameOut struct {
++	Message string   `json:"message" jsonschema:"One sentence naming the alternating values and what they mean for reading this entity."`
++	Names   []string `json:"names" jsonschema:"The display names this entity has alternated between recently, sorted."`
++}
++
++func (s *Server) contestedNameFor(e model.Entity, asOf string) *ContestedNameOut {
++	if s.contested == nil || asOf != "" {
++		return nil
++	}
++	names := s.contested.ContestedDisplayNamesOf(e.ID)
++	if len(names) < 2 {
++		return nil
++	}
++	sorted := append([]string(nil), names...)
++	sort.Strings(sorted)
++	return &ContestedNameOut{
++		Message: "This entity's display name has been alternating between " +
++			strings.Join(sorted, ", ") +
++			", which means two real resources resolve to this one identity and each producer rewrites it in turn, so its attributes describe either of them depending on the moment; live state, never rebuilt for an as_of read.",
++		Names: sorted,
++	}
++}
+diff --git a/internal/mcp/contested_name_test.go b/internal/mcp/contested_name_test.go
+new file mode 100644
+index 0000000..1c6ac92
+--- /dev/null
++++ b/internal/mcp/contested_name_test.go
+@@ -0,0 +1,80 @@
++package mcp
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/toise-dev/toise/internal/model"
++)
++
++type fakeContested map[model.EntityID][]string
++
++func (f fakeContested) ContestedDisplayNamesOf(id model.EntityID) []string {
++	return f[id]
++}
++
++var contestedEntity = model.Entity{
++	ID:       "01HOST_FLIP",
++	Type:     model.TypeHost,
++	Identity: []model.KeyValue{{Key: "host.id", Value: model.StringValue("flip")}},
++}
++
++func TestGetEntityContestedName(t *testing.T) {
++	g, st := newFixture()
++	g.entities[contestedEntity.ID] = contestedEntity
++	s := New(g, st)
++	s.SetContestedNames(fakeContested{"01HOST_FLIP": {"sw1", "sw2"}})
++
++	_, out, err := s.getEntity(t.Context(), nil, GetEntityInput{EntityID: "01HOST_FLIP"})
++	if err != nil {
++		t.Fatalf("getEntity: %v", err)
++	}
++	if out.ContestedName == nil {
++		t.Fatal("ContestedName is nil, want non-nil")
++	}
++	if len(out.ContestedName.Names) != 2 || out.ContestedName.Names[0] != "sw1" || out.ContestedName.Names[1] != "sw2" {
++		t.Errorf("ContestedName.Names = %v, want [sw1 sw2]", out.ContestedName.Names)
++	}
++	msg := strings.ToLower(out.ContestedName.Message)
++	if !strings.Contains(msg, "sw1") || !strings.Contains(msg, "sw2") || !strings.Contains(msg, "alternat") {
++		t.Errorf("ContestedName.Message = %q, want sw1, sw2 and \"alternat\"", out.ContestedName.Message)
++	}
++}
++
++func TestContestedNameForAsOf(t *testing.T) {
++	g, st := newFixture()
++	s := New(g, st)
++	s.SetContestedNames(fakeContested{"01HOST_FLIP": {"sw1", "sw2"}})
++	if got := s.contestedNameFor(contestedEntity, "2026-05-29T13:00:00Z"); got != nil {
++		t.Errorf("contestedNameFor asOf = %v, want nil", got)
++	}
++}
++
++func TestGetEntityContestedNameNotWired(t *testing.T) {
++	g, st := newFixture()
++	g.entities[contestedEntity.ID] = contestedEntity
++	s := New(g, st)
++
++	_, out, err := s.getEntity(t.Context(), nil, GetEntityInput{EntityID: "01HOST_FLIP"})
++	if err != nil {
++		t.Fatalf("getEntity: %v", err)
++	}
++	if out.ContestedName != nil {
++		t.Errorf("ContestedName = %v, want nil", out.ContestedName)
++	}
++}
++
++func TestGetEntityContestedNameEmpty(t *testing.T) {
++	g, st := newFixture()
++	g.entities[contestedEntity.ID] = contestedEntity
++	s := New(g, st)
++	s.SetContestedNames(fakeContested{"01HOST_FLIP": {}})
++
++	_, out, err := s.getEntity(t.Context(), nil, GetEntityInput{EntityID: "01HOST_FLIP"})
++	if err != nil {
++		t.Fatalf("getEntity: %v", err)
++	}
++	if out.ContestedName != nil {
++		t.Errorf("ContestedName = %v, want nil", out.ContestedName)
++	}
++}
+diff --git a/internal/mcp/server.go b/internal/mcp/server.go
+index b169be3..1a667dd 100644
+--- a/internal/mcp/server.go
++++ b/internal/mcp/server.go
+@@ -155,6 +155,7 @@ type Server struct {
+ 	idThr      float64            // same_as confidence threshold for the canonical view (ADR 0020 Lot B)
+ 	cadence    Cadence            // producer observation cadence; nil omits the resolution block
+ 	conflicts  ProducerConflicts  // shared-identity lookup; nil omits the producer_conflict block
++	contested  ContestedNames     // alternating display-name lookup; nil omits the contested_name block
+ }
+ 
+ // defaultIdentityThreshold is the same_as confidence at or above which an alias
+diff --git a/internal/mcp/tools.go b/internal/mcp/tools.go
+index 67c8441..b699e2b 100644
+--- a/internal/mcp/tools.go
++++ b/internal/mcp/tools.go
+@@ -233,6 +233,7 @@ type GetEntityOutput struct {
+ 	Entity           Entity               `json:"entity"`
+ 	Annotations      *AnnotationOut       `json:"annotations,omitempty" jsonschema:"operator-added notes on this entity (not producer truth); absent when none. REPLICA-LOCAL: annotations live in a sidecar that log shipping does not replicate, so an absent block means EITHER no note exists OR this replica is not the one that received the write. Absence is therefore not proof; compare toise_annotations_entities across the pair"`
+ 	Canonical        *CanonicalGroup      `json:"canonical,omitempty" jsonschema:"read-time identity overlay (ADR 0020): other entities that high-confidence same_as edges assert are the same real thing; absent when none. The entities are NOT merged — this is a derived view over the belief edges."`
++	ContestedName    *ContestedNameOut    `json:"contested_name,omitempty" jsonschema:"present only when this entity's display name has recently taken a value again after a different one: two real resources resolve to this identity, so attributes here may describe either. Absent means no alternation is currently observed, and says nothing about the past: it is live state, never rebuilt for an as_of read"`
+ 	ProducerConflict *ProducerConflictOut `json:"producer_conflict,omitempty" jsonschema:"present only when several machines (distinct host.id values) report under this service.instance.id within the last 30 minutes: they share one identity, so attributes here may belong to either machine. Absent means no conflict is currently observed, and says nothing about the past: it is live state, never rebuilt for an as_of read"`
+ }
+ 
+@@ -262,6 +263,7 @@ func (s *Server) getEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, in Ge
+ 		Entity:           s.entityWithProducers(e, deleted, compact, in.AsOf),
+ 		Annotations:      s.annotationFor(string(id)),
+ 		Canonical:        s.canonicalGroup(g, id),
++		ContestedName:    s.contestedNameFor(e, in.AsOf),
+ 		ProducerConflict: s.producerConflictFor(e, in.AsOf),
+ 	}, nil
+ }
+diff --git a/internal/metrics/contested.go b/internal/metrics/contested.go
+new file mode 100644
+index 0000000..6173f3e
+--- /dev/null
++++ b/internal/metrics/contested.go
+@@ -0,0 +1,33 @@
++package metrics
++
++import "github.com/prometheus/client_golang/prometheus"
++
++// NewContestedDisplayNames exposes, per tenant, how many live entities have
++// had their display name take a value again after a different one within
++// their own liveness window.
++func NewContestedDisplayNames(counts func() map[string]int) prometheus.Collector {
++	desc := prometheus.NewDesc(
++		"toise_entities_display_name_contested",
++		"Live entities whose display name took a value again after a different one within their own liveness window, by tenant: two real resources resolving to one identity, each producer rewriting it in turn. get_entity names the alternating values.",
++		[]string{"tenant"}, nil,
++	)
++	return &contestedDisplayNames{desc: desc, counts: counts}
++}
++
++type contestedDisplayNames struct {
++	desc   *prometheus.Desc
++	counts func() map[string]int
++}
++
++func (c *contestedDisplayNames) Describe(ch chan<- *prometheus.Desc) {
++	ch <- c.desc
++}
++
++func (c *contestedDisplayNames) Collect(ch chan<- prometheus.Metric) {
++	if c.counts == nil {
++		return
++	}
++	for tenant, n := range c.counts() {
++		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, float64(n), tenant)
++	}
++}
+diff --git a/internal/metrics/contested_test.go b/internal/metrics/contested_test.go
+new file mode 100644
+index 0000000..c134c2f
+--- /dev/null
++++ b/internal/metrics/contested_test.go
+@@ -0,0 +1,54 @@
++package metrics
++
++import (
++	"net/http"
++	"strings"
++	"testing"
++)
++
++func TestNewContestedDisplayNamesAllTenants(t *testing.T) {
++	counts := func() map[string]int {
++		return map[string]int{"t1": 2, "t2": 0}
++	}
++	h := ScopedHandler(func(*http.Request) (string, bool) { return "", true },
++		NewCollector(fakeGraph{}, fakeStore{}, "1.2.3", "abc123"),
++		NewContestedDisplayNames(counts),
++	)
++	body := scrape(t, h)
++	for _, line := range []string{
++		`toise_entities_display_name_contested{tenant="t1"} 2`,
++		`toise_entities_display_name_contested{tenant="t2"} 0`,
++	} {
++		if !strings.Contains(body, line) {
++			t.Errorf("missing %q in scrape output:\n%s", line, body)
++		}
++	}
++}
++
++func TestNewContestedDisplayNamesScopedTenant(t *testing.T) {
++	counts := func() map[string]int {
++		return map[string]int{"t1": 2, "t2": 0}
++	}
++	h := ScopedHandler(func(*http.Request) (string, bool) { return "t1", false },
++		NewCollector(fakeGraph{}, fakeStore{}, "1.2.3", "abc123"),
++		NewContestedDisplayNames(counts),
++	)
++	body := scrape(t, h)
++	if strings.Contains(body, `tenant="t2"`) {
++		t.Errorf("scrape output contains t2 series:\n%s", body)
++	}
++	if !strings.Contains(body, `toise_entities_display_name_contested{tenant="t1"} 2`) {
++		t.Errorf("missing t1 series in scrape output:\n%s", body)
++	}
++}
++
++func TestNewContestedDisplayNamesNilCounts(t *testing.T) {
++	h := ScopedHandler(func(*http.Request) (string, bool) { return "", true },
++		NewCollector(fakeGraph{}, fakeStore{}, "1.2.3", "abc123"),
++		NewContestedDisplayNames(nil),
++	)
++	body := scrape(t, h)
++	if strings.Contains(body, "toise_entities_display_name_contested") {
++		t.Errorf("scrape output contains contested series:\n%s", body)
++	}
++}

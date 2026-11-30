@@ -213,6 +213,11 @@ producer error shows. Reserved values (`snap`, `flatpak`, `winget`) each have a
 series, anything else is `other`, and all four are published at zero beside the
 population `toise_host_software_entities{tenant}`. Alert on `other > 0`.
 
+`toise_entities_display_name_contested{tenant}` counts live entities whose
+display name alternates: two real resources resolve to one identity and each
+producer rewrites it in turn. `get_entity` names the values in its
+`contested_name` block. Alert on any value above zero.
+
 ## Retention — bounding on-disk growth
 
 Two mechanisms keep the Pebble event log from growing without bound, both run on

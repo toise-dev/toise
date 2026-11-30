@@ -441,6 +441,15 @@ zero can be told apart from a tenant with no software collected. Alert on
 contract has not frozen yet. Filtered by tenant like the other per-tenant
 series.
 
+`toise_entities_display_name_contested{tenant}` counts the live entities whose
+display name took a value again after a different one within their own
+liveness window. A rename changes the name once; an alternation means two real
+resources resolve to one identity (two devices with a shared MAC, a cloned
+agent) and each producer rewrites the entity in turn, so its attributes
+describe either resource depending on the moment. `get_entity` names the
+alternating values in a `contested_name` block. Alert on any value above zero.
+Filtered by tenant like the other per-tenant series.
+
 !!! warning "Authentication is not yet bound to a tenant"
     A valid bearer token may set any `X-Scope-OrgID`. Isolation therefore relies on
     the upstream OTel Collector authenticating each client and stamping its tenant;
