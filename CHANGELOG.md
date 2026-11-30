@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`host.software` and `installed_on` are registered in the engine.** One
+  installed package per host, keyed `{host.id, artifact.type,
+  senhub.software.id}`, displayed by `artifact.name`, linked to its host by
+  `installed_on` (structural; a host failing reaches what is installed on it,
+  never the reverse). The identity row, the frozen `artifact.type` values and
+  the collection rules are in the agent contract. Requires `pkg/emit`
+  v0.17.0. A producer may enable software collection once a Toise carrying
+  this change runs; before that, every such record is refused.
 - **Tenants can be added without a restart (#638).** On `SIGHUP` the server
   re-reads its configuration file, validates it with the boot rules and applies
   `tenant_allowlist`, `max_tenants`, `tenant_names`,
