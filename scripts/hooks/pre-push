@@ -1,12 +1,59 @@
 #!/bin/sh
-# Versioned pre-push hook: runs the full check suite before anything leaves
-# the machine. Install it with `make hooks`.
+# Pre-push hook, installed by `make hooks` (git config core.hooksPath
+# scripts/hooks). Copy it to scripts/hooks/pre-push. Never bypass it with
+# --no-verify.
+#
+# Run `make check` before `git push`: git opens the connection to the
+# remote before this hook runs, and the -race tests may wait minutes for
+# the machine-wide lock, long enough for the server to drop the
+# connection. When make check already passed on exactly the trees being
+# pushed (recorded by scripts/check-stamp.sh), it is not re-run here.
+#
+# 1. `make check` must pass, unless every pushed tree has a stamp.
+# 2. Then every executable in the optional directory of local checks runs,
+#    in name order, with the hook's arguments and standard input (the refs
+#    being pushed). Any failure stops the push. The directory is
+#    $PRE_PUSH_D, else `git config --get hooks.prePushDir`, else
+#    ~/.config/git/pre-push.d; it lives outside the repository and may be
+#    absent.
+set -e
+cd "$(git rev-parse --show-toplevel)"
 
-root=$(git rev-parse --show-toplevel) || exit 1
-cd "$root" || exit 1
+# Read the refs once, before the possibly long checks, so the local
+# checks below can still be fed them.
+refs="$(cat)"
 
-echo "pre-push: running make check"
-if ! make check; then
-	echo "pre-push: make check failed, push aborted. Fix the reported problem and push again." >&2
-	exit 1
+zeros=0000000000000000000000000000000000000000
+shas=
+while read -r _local lsha _remote _rsha _extra; do
+	if [ -n "$lsha" ] && [ "$lsha" != "$zeros" ]; then
+		shas="$shas $lsha"
+	fi
+done <<EOF
+$refs
+EOF
+
+skip=0
+# $shas is split on purpose: one argument per pushed commit (hex only).
+# shellcheck disable=SC2086
+if [ -n "$shas" ] && [ -x scripts/check-stamp.sh ] \
+	&& scripts/check-stamp.sh fresh $shas; then
+	echo "pre-push: make check already passed on this tree" >&2
+	skip=1
 fi
+if [ "$skip" -eq 0 ]; then
+	make check
+fi
+
+dir="${PRE_PUSH_D:-}"
+[ -n "$dir" ] || dir="$(git config --get hooks.prePushDir 2>/dev/null || true)"
+[ -n "$dir" ] || dir="${XDG_CONFIG_HOME:-$HOME/.config}/git/pre-push.d"
+[ -d "$dir" ] || exit 0
+
+for check in "$dir"/*; do
+	[ -f "$check" ] && [ -x "$check" ] || continue
+	printf '%s\n' "$refs" | "$check" "$@" || {
+		echo "pre-push: $(basename "$check") refused the push" >&2
+		exit 1
+	}
+done
