@@ -112,13 +112,14 @@ func TestEveryRegisteredTypeHasADocumentedIdentity(t *testing.T) {
 // was wrong, and a producer following the wrong one builds a graph that reports
 // a topology change every poll.
 var identityForms = map[string]string{
-	"host.id":                                         "host",
-	"service.instance.id":                             "service.instance",
-	"db.instance.id":                                  "db",
-	"container.id":                                    "container",
-	"k8s.node.uid":                                    "k8s.node — the cluster's view of a machine, joined to its host by a same_as belief",
-	"azure.resource.id":                               "cloud.resource — a resource as the cloud control plane holds it, keyed on the ARM id in LOWER CASE; the join key cloud.resource_id keeps the API's casing and never identifies",
-	"host.id,host.service.name":                       "host.service, scoped to its machine — a service name is unique only within one host, and the name carries its full supervisor suffix",
+	"host.id":                   "host",
+	"service.instance.id":       "service.instance",
+	"db.instance.id":            "db",
+	"container.id":              "container",
+	"k8s.node.uid":              "k8s.node — the cluster's view of a machine, joined to its host by a same_as belief",
+	"azure.resource.id":         "cloud.resource — a resource as the cloud control plane holds it, keyed on the ARM id in LOWER CASE; the join key cloud.resource_id keeps the API's casing and never identifies",
+	"host.id,host.service.name": "host.service, scoped to its machine — a service name is unique only within one host, and the name carries its full supervisor suffix",
+	"artifact.type,host.id,senhub.software.id":        "host.software, scoped to its machine and its package manager — the manager's own handle is unique only within one manager on one host",
 	"network.device.id":                               "network.device",
 	"network.segment.id":                              "network.segment",
 	"host.id,mac":                                     "network.neighbor, scoped to the observing host",
