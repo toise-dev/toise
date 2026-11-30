@@ -33,8 +33,9 @@ jobs:
       # reflect that release. On workflow_dispatch it checks out the triggering
       # ref (e.g. main) and publishes it under the given version label.
       - name: Checkout docs source (toise)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           path: src
           fetch-depth: 0
 
@@ -42,7 +43,7 @@ jobs:
       # mike, which operates on a checkout of that repo. DOCS_DEPLOY_TOKEN must
       # have Contents:write on toise-dev/toise-dev.github.io.
       - name: Checkout deploy target (toise-dev.github.io)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: toise-dev/toise-dev.github.io
           token: ${{ secrets.DOCS_DEPLOY_TOKEN }}
@@ -50,7 +51,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
 
