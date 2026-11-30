@@ -55,7 +55,7 @@ func (c ChangeType) IsRelation() bool {
 }
 
 func (c ChangeType) toProto() toisev1.ChangeType {
-	return toisev1.ChangeType(c)
+	return toisev1.ChangeType(c) // #nosec G115 -- ChangeType is a small enum (a few dozen values)
 }
 
 func changeTypeFromProto(p toisev1.ChangeType) ChangeType {

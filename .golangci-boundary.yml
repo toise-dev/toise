@@ -1,0 +1,27 @@
+# Open-core boundary check, run on its own so that it can stay report-only.
+# golangci-lint exits non-zero on any finding and has no per-linter
+# "do not fail" switch, so putting depguard in .golangci.yml would make
+# `make lint` blocking. This file enables depguard alone; `make qualite` runs
+# it and records the findings without failing.
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        no-private-modules:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/senhub-io/
+              desc: Toise is public and must not import any private module
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -44,7 +44,7 @@ func NewFileSink(dir string) (*FileSink, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("logship: empty sink directory")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("logship: creating sink dir %s: %w", dir, err)
 	}
 	return &FileSink{root: dir}, nil
@@ -62,7 +62,7 @@ func (f *FileSink) Put(ctx context.Context, name string, data []byte) error {
 		return err
 	}
 	dst := f.path(name)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return fmt.Errorf("logship: mkdir for %s: %w", name, err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".seg-*")

@@ -102,6 +102,12 @@ const (
 	// Our extension of the upstream host.* namespace, on the entity.host.cpu
 	// precedent; see wire for the gap it proposes to fill.
 	TypeHostService = wire.TypeHostService
+
+	// TypeHostSoftware is one installed package on one host, keyed {host.id,
+	// artifact.type, senhub.software.id}: the package manager and its own
+	// handle, so a version change is an attribute change on an entity that keeps
+	// its identity. See wire for the full identity rule.
+	TypeHostSoftware = wire.TypeHostSoftware
 )
 
 // Phase-1 relation types. See ADR 0004.
@@ -208,6 +214,9 @@ const (
 	// ports, has_route for a device's routes — a logical network object declared
 	// by its owner. A segment is emitted with this edge or not at all.
 	RelHasSegment = wire.RelTypeHasSegment
+	// RelInstalledOn links an installed package to its host, FROM the package.
+	// A package does not run, so it is not runs_on.
+	RelInstalledOn = wire.RelTypeInstalledOn
 
 	// Legacy device-level edges — superseded under topology-as-entities (ADR 0022)
 	// and NOT to be emitted by producers: routes_via is replaced by network.route +
@@ -276,6 +285,7 @@ var entityTypes = map[string]struct{}{
 	TypeServiceListener:  {},
 	TypeK8sNode:          {},
 	TypeHostService:      {},
+	TypeHostSoftware:     {},
 	TypeCloudResource:    {},
 	// producer vocabulary
 	TypeServiceInstance: {},
@@ -381,6 +391,9 @@ var relationTypes = map[string]RelationTypeDef{
 	// "X has_segment Y": the cluster failing drops the segments it declares —
 	// same shape and direction as has_interface and has_route.
 	RelHasSegment: {Type: RelHasSegment, From: TypeServiceInstance, To: TypeNetworkSegment, Structural: true, Impact: ImpactFromTo},
+	// "X installed_on Y": the host failing takes what is installed on it out of
+	// reach; a package never takes its host down.
+	RelInstalledOn: {Type: RelInstalledOn, From: TypeHostSoftware, To: TypeHost, Structural: true, Impact: ImpactToFrom},
 	// legacy device-level edges (superseded; not emitted — see the const block)
 	RelRoutesVia:  {Type: RelRoutesVia, From: TypeNetworkDevice, To: TypeNetworkDevice, Structural: true, Impact: ImpactToFrom},
 	RelForwardsTo: {Type: RelForwardsTo, From: TypeNetworkDevice, To: TypeNetworkDevice, Structural: true, Impact: ImpactBoth},
