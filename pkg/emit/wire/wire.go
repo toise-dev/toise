@@ -132,6 +132,22 @@ const (
 	// name; until it lands, treat the spelling as proposed rather than settled.
 	TypeHostService = "host.service"
 
+	// TypeHostSoftware is one software package installed on one host, as reported
+	// by a package manager (deb, rpm) or the Windows uninstall registry (msi,
+	// exe). Identity is {host.id, artifact.type, senhub.software.id}:
+	// artifact.type names the package manager, so one name can exist once per
+	// manager on a machine; senhub.software.id is the manager's own unique handle
+	// (dpkg name:arch, rpm name.arch or the full NEVRA for install-only packages
+	// such as kernels, Windows registry view plus Uninstall key), always present,
+	// so identity never changes when a second architecture or a second kernel
+	// appears. artifact.name and artifact.version are descriptive: an upgrade is
+	// an attribute change on an entity that keeps its identity, never a
+	// disappearance and a new appearance. Attribute names reuse the upstream
+	// artifact.* namespace (development stage); the entity type itself extends the
+	// host.* namespace on the host.service precedent — nothing upstream defines
+	// installed software as an entity.
+	TypeHostSoftware = "host.software"
+
 	// TypeServiceListener is a listening socket, keyed by service.endpoint.
 	TypeServiceListener = "service.listener"
 	// TypeServiceInstance is an OTel service instance: the producer itself, or a
@@ -346,6 +362,12 @@ const (
 	// A segment is emitted with this edge or not at all: a segment nobody can say
 	// whose it is has no business in the graph.
 	RelTypeHasSegment = "has_segment"
+
+	// RelTypeInstalledOn links an installed software package to the host it is
+	// installed on, FROM the package. A package does not run, so it is not
+	// runs_on. The host failing affects what is installed on it, never the
+	// reverse.
+	RelTypeInstalledOn = "installed_on"
 )
 
 // Legacy relation types, superseded under topology-as-entities (ADR 0022) and
@@ -380,7 +402,7 @@ func EntityTypes() []string {
 		TypeNetworkRoute, TypeServiceListener, TypeServiceInstance, TypeDatabase,
 		TypeNetworkDevice, TypeNetworkEndpoint, TypeComputeVM, TypeContainer,
 		TypePod, TypeK8sNode, TypeNetworkSegment, TypeNetworkNeighbor,
-		TypeHostService, TypeCloudResource,
+		TypeHostService, TypeCloudResource, TypeHostSoftware,
 	}
 }
 
@@ -392,7 +414,7 @@ func RelationTypes() []string {
 		RelTypeRunsOn, RelTypeHasInterface, RelTypeBoundTo, RelTypeNextHopVia,
 		RelTypeListensOn, RelTypeMonitors, RelTypeHasRoute, RelTypeConnectedTo,
 		RelTypeDependsOn, RelTypeSameAs, RelTypeResolvesTo, RelTypeAggregatedInto,
-		RelTypeAttachedTo, RelTypeHasSegment,
+		RelTypeAttachedTo, RelTypeHasSegment, RelTypeInstalledOn,
 		RelTypeNeighborOf,
 		RelTypeRoutesVia, RelTypeForwardsTo, RelTypeAdjacentTo,
 	}
