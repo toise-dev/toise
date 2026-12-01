@@ -86,6 +86,21 @@ Every `log_shipping_base_interval`, right after a successful ship, Toise writes 
 - The default `0` keeps today's behavior: no base is written and nothing is ever deleted.
 - **Never add a lifecycle or expiry rule on the bucket.** A restore refuses a gap, so an object removed behind Toise's back breaks the chain. Let Toise do the deleting.
 
+### Watching the shipper
+
+A shipping failure is logged and never interrupts serving, so a shipper can stop without anything else noticing. These series say whether segments actually leave, per tenant:
+
+| Metric | Meaning |
+|---|---|
+| `toise_logship_segments_total{tenant}` | segments written to the target; one per pass that found new events |
+| `toise_logship_events_total{tenant}` | events carried by those segments |
+| `toise_logship_last_shipped_timestamp_seconds{tenant}` | when the last segment was written, on this replica's clock |
+| `toise_maintenance_runs_total{op="logship",outcome,tenant}` | every pass, `ok` or `error` |
+
+Alert on `time() - toise_logship_last_shipped_timestamp_seconds` above a few `log_shipping_interval`, and on any increase of `toise_maintenance_runs_total{op="logship",outcome="error"}`. A pass with nothing new does not move the timestamp, so the age alert also fires when every producer of a tenant has gone quiet: then nothing new needs shipping, and the silence is worth knowing about for its own sake.
+
+The `toise_logship_*` series exist only on a replica that ships, and only once a tenant has shipped a segment since start. A shipper that never ships anything after a restart therefore leaves no series for the age alert to read: on the replica that ships, also alert on `absent(toise_logship_last_shipped_timestamp_seconds)` held for a few intervals.
+
 Shipping and the cold/scheduled checkpoint are complementary: the checkpoint is a coarse, instantly-openable full copy; the segments are a fine-grained, append-only tail. Keep both for a small RPO **and** a fast restore.
 
 ## Restore (runbook)

@@ -46,3 +46,6 @@ dist/
 # Local environment
 .env
 .env.local
+
+# Outreach drafts live outside the repository.
+docs/outreach/

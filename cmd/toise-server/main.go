@@ -374,6 +374,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 
 	ingestMetrics := ingest.NewMetrics()
 	maint := metrics.NewMaintenance()
+	logShipping := metrics.NewLogShipping()
 	authFailures := metrics.NewAuthFailures()
 	authn.OnFailure(authFailures.Inc)
 	queryMetrics := metrics.NewQueryMetrics() // per-MCP-tool call/duration, shared across tenants
@@ -522,6 +523,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 	metricsExtra := append(ingestMetrics.Collectors(), authFailures, quarantined, openTenants,
 		metrics.NewProducerLastSeen(producerLastSeen(reg)))
 	metricsExtra = append(metricsExtra, maint.Collectors()...)
+	metricsExtra = append(metricsExtra, logShipping.Collectors()...)
 	metricsExtra = append(metricsExtra, exposure.Collectors()...)
 	metricsExtra = append(metricsExtra, promises.Collectors()...)
 	metricsExtra = append(metricsExtra, discards.Collectors()...)
@@ -851,6 +853,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 							n, err := shipper.Ship(ctx, st.Tenant, st.Store)
 							if err == nil && n > 0 {
 								logger.Info("log segment shipped", "tenant", st.Tenant, "events", n)
+								logShipping.Shipped(st.Tenant, n, time.Now())
 							}
 							return err
 						}); err != nil {

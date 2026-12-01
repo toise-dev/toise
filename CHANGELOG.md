@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`toise_logship_segments_total`, `toise_logship_events_total` and
+  `toise_logship_last_shipped_timestamp_seconds`, per tenant, say whether
+  shipped segments actually leave.** Failed passes were already counted, but
+  a pass that succeeded while shipping nothing looked like a healthy one, and
+  the only trace of a real shipment was a log line. The timestamp moves only
+  when a segment is written, so an alert on its age catches a silent shipper.
 - **`log_shipping_s3_annotations_prefix` lets replicas that ship under one
   prefix each still share operator annotations.** Annotations were synced
   under the segment prefix, so the only way for two replicas to share them
