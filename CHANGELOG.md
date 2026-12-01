@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-01
+
 ### Changed
 
 - **The OpenTelemetry convention types are checked, not only listed.** An
@@ -36,6 +38,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attached. A consumer that compares a type to `pod` or reads one of these keys
   by its old name must accept the new one. The table is in the user guide
   (Key names) and in `describe_schema` as `key_aliases`.
+- **`restore-log` fetches 32 segments ahead, set with `--fetches`.** It read one segment
+  at a time, so a restore straight from S3 ran at the speed of one request:
+  about 220 KiB/s, some 55 hours for a 44 GiB log, which made a direct
+  restore unusable in an incident. Segments are now downloaded and decoded
+  concurrently, 32 in flight by default and up to 256 with `--fetches`, and
+  applied strictly in sequence order; memory stays bounded by that window.
+  Segments are small, so the restore is bound by request latency: eight in
+  flight held a real restore from a remote bucket near 1.2 MB/s, where 32
+  parallel requests reached 47 MiB/s. The whole chain is checked from
+  the segment names before anything is applied, so a missing segment now
+  fails the restore before the first event rather than halfway through. A
+  fetch, decode or write error stops the remaining downloads and names the
+  segment.
 
 ### Added
 
@@ -87,22 +102,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted each on its own and everything else as `other`; no raw value
   becomes a label. `toise_host_software_entities{tenant}` gives the
   population. Counted from the graph without copying entities.
-
-### Changed
-
-- **`restore-log` fetches 32 segments ahead, set with `--fetches`.** It read one segment
-  at a time, so a restore straight from S3 ran at the speed of one request:
-  about 220 KiB/s, some 55 hours for a 44 GiB log, which made a direct
-  restore unusable in an incident. Segments are now downloaded and decoded
-  concurrently, 32 in flight by default and up to 256 with `--fetches`, and
-  applied strictly in sequence order; memory stays bounded by that window.
-  Segments are small, so the restore is bound by request latency: eight in
-  flight held a real restore from a remote bucket near 1.2 MB/s, where 32
-  parallel requests reached 47 MiB/s. The whole chain is checked from
-  the segment names before anything is applied, so a missing segment now
-  fails the restore before the first event rather than halfway through. A
-  fetch, decode or write error stops the remaining downloads and names the
-  segment.
 
 ## [0.26.1] - 2026-12-01
 
