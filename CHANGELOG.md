@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Keys that carried no namespace get one, and `pod` answers as `k8s.pod`.**
+  On `network.interface`: `oper_state`, `admin_state`, `mtu`, `speed` and `mac`
+  become `network.interface.operational_state`, `.admin_state`, `.mtu`,
+  `.bandwidth` and `.physical_address`, the names proposed in OpenTelemetry,
+  and `duplex` becomes `toise.duplex`. `mac` on a `network.neighbor`, `vmid`,
+  `sys.name`, `confidence` and `basis` become `toise.mac`, `toise.vmid`,
+  `toise.sys.name`, `toise.relationship.confidence` and
+  `toise.relationship.basis`. The entity type `pod` answers as `k8s.pod`, its
+  OpenTelemetry name. Producers may send either spelling; answers use the new
+  one; filters and handles accept both. Stored history, identities and
+  fingerprints are unchanged, so nothing is re-minted and annotations stay
+  attached. A consumer that compares a type to `pod` or reads one of these keys
+  by its old name must accept the new one. The table is in the user guide
+  (Key names) and in `describe_schema` as `key_aliases`.
+
 ### Added
 
 - **OpenTelemetry entity types are accepted as they are.** The registry holds

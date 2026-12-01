@@ -226,7 +226,7 @@ func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in Gr
 	for _, f := range changed.folds {
 		keys := make([]string, 0, len(f.changedKeys))
 		for k := range f.changedKeys {
-			keys = append(keys, k)
+			keys = append(keys, model.PublicKey(f.ent.Type, k))
 		}
 		sort.Strings(keys)
 		out.EntitiesChanged = append(out.EntitiesChanged, EntityDiff{

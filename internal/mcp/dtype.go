@@ -85,6 +85,7 @@ func (s *Server) describeType(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	if err != nil {
 		return nil, DescribeTypeOutput{}, err
 	}
+	in.Type = model.StoredType(in.Type)
 
 	if rels := g.ListRelations(in.Type, "", ""); len(rels) > 0 || isRegisteredRelation(in.Type) {
 		out := describeRelationType(g, in.Type, rels)
@@ -106,7 +107,7 @@ func isRegisteredRelation(t string) bool {
 }
 
 func describeEntityType(g Graph, typ string, ents []model.Entity) DescribeTypeOutput {
-	out := DescribeTypeOutput{Kind: "entity", Type: typ, Registered: model.IsKnownEntityType(typ), Count: len(ents)}
+	out := DescribeTypeOutput{Kind: "entity", Type: model.PublicType(typ), Registered: model.IsKnownEntityType(typ), Count: len(ents)}
 	if reason, declared := model.DisplayNameAbsentReason(typ); declared {
 		out.DisplayNameAbsent = "this type deliberately has no display_name: " + reason +
 			". An entity of this type returning none is that decision, not a missing value — do not compose a name for it, and do not treat the absence as a gap."
@@ -122,7 +123,7 @@ func describeEntityType(g Graph, typ string, ents []model.Entity) DescribeTypeOu
 			u := m[kv.Key]
 			if u == nil {
 				val, _ := valueString(kv.Value)
-				u = &AttributeUsage{Key: kv.Key, Example: val}
+				u = &AttributeUsage{Key: model.PublicKey(typ, kv.Key), Example: val}
 				m[kv.Key] = u
 			}
 			u.Seen++
@@ -170,7 +171,7 @@ func describeEntityType(g Graph, typ string, ents []model.Entity) DescribeTypeOu
 			total += n
 		}
 		out.Relations = append(out.Relations, RelationParticipation{
-			RelationType: k.rel, Direction: k.dir, Count: total, PeerTypes: sortedCounts(peers),
+			RelationType: k.rel, Direction: k.dir, Count: total, PeerTypes: publicTypeCounts(sortedCounts(peers)),
 		})
 	}
 	sort.Slice(out.Relations, func(i, j int) bool {
@@ -231,7 +232,7 @@ func describeRelationType(g Graph, typ string, rels []model.Relation) DescribeTy
 		if !fok || !tok {
 			continue
 		}
-		shapes[[2]string{fromEnt.Type, toEnt.Type}]++
+		shapes[[2]string{model.PublicType(fromEnt.Type), model.PublicType(toEnt.Type)}]++
 	}
 	for pair, n := range shapes {
 		out.EndpointShapes = append(out.EndpointShapes, EndpointShape{FromType: pair[0], ToType: pair[1], Count: n})
@@ -281,4 +282,13 @@ func joinUsageKeys(us []AttributeUsage) string {
 		keys = append(keys, u.Key)
 	}
 	return strings.Join(keys, " + ")
+}
+
+func publicTypeCounts(tc []TypeCount) []TypeCount {
+	out := make([]TypeCount, len(tc))
+	for i := range tc {
+		out[i] = tc[i]
+		out[i].Type = model.PublicType(tc[i].Type)
+	}
+	return out
 }

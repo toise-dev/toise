@@ -861,15 +861,16 @@ func (g *Graph) ResolveHandle(handle string) (model.EntityID, bool) {
 	case !hasColon:
 		return model.EntityID(handle), true
 	case !strings.Contains(rest, "="):
-		return g.ResolveFingerprint(handle)
+		return g.ResolveFingerprint(model.StoredType(typ) + ":" + rest)
 	}
+	typ = model.StoredType(typ)
 	identity := make(map[string]string)
 	for _, pair := range strings.Split(rest, ",") {
 		k, v, ok := strings.Cut(pair, "=")
 		if !ok || k == "" {
 			return "", false
 		}
-		identity[k] = v
+		identity[model.StoredKey(typ, k)] = v
 	}
 	return g.ResolveIdentity(typ, identity)
 }
