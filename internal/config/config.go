@@ -275,13 +275,17 @@ type Config struct {
 	// against AWS S3 and any compatible store (MinIO/Ceph/R2/…) — one config shape.
 	// The access/secret keys are secrets: env-only (TOISE_LOG_SHIPPING_S3_ACCESS_KEY
 	// / _SECRET_KEY), never a flag or the config file.
-	LogShipS3Endpoint  string `yaml:"log_shipping_s3_endpoint"`
-	LogShipS3Bucket    string `yaml:"log_shipping_s3_bucket"`
-	LogShipS3Region    string `yaml:"log_shipping_s3_region"`
-	LogShipS3Prefix    string `yaml:"log_shipping_s3_prefix"`
-	LogShipS3UseSSL    bool   `yaml:"log_shipping_s3_use_ssl"`
-	LogShipS3AccessKey string `yaml:"-"`
-	LogShipS3SecretKey string `yaml:"-"`
+	LogShipS3Endpoint string `yaml:"log_shipping_s3_endpoint"`
+	LogShipS3Bucket   string `yaml:"log_shipping_s3_bucket"`
+	LogShipS3Region   string `yaml:"log_shipping_s3_region"`
+	LogShipS3Prefix   string `yaml:"log_shipping_s3_prefix"`
+	// LogShipS3AnnotationsPrefix, when set, lets replicas that ship segments
+	// under one prefix each still share operator annotations through this one.
+	// Empty keeps annotations under the segment prefix.
+	LogShipS3AnnotationsPrefix string `yaml:"log_shipping_s3_annotations_prefix"`
+	LogShipS3UseSSL            bool   `yaml:"log_shipping_s3_use_ssl"`
+	LogShipS3AccessKey         string `yaml:"-"`
+	LogShipS3SecretKey         string `yaml:"-"`
 	// OIDC* enable verifying OIDC/JWT bearers on the read surfaces (ADR 0028).
 	// OIDCIssuer empty = OIDC off (the default). Not secrets — the issuer/audience
 	// and claim names are configuration. OIDCTenantClaim defaults to "tenant";
@@ -337,6 +341,9 @@ func (c Config) Validate() error {
 	}
 	if c.LogShipDir != "" && c.LogShipInterval.D() <= 0 {
 		return fmt.Errorf("log_shipping_dir is set but log_shipping_interval is 0: no segment would ever be shipped")
+	}
+	if c.LogShipS3AnnotationsPrefix != "" && !c.LogShipS3Enabled() {
+		return fmt.Errorf("log_shipping_s3_annotations_prefix is set but log_shipping_s3_bucket is empty: annotations sync only through an S3 target")
 	}
 	if c.LogShipS3Enabled() {
 		if c.LogShipDir != "" {
@@ -738,6 +745,9 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 	}
 	if v := getenv("TOISE_LOG_SHIPPING_S3_PREFIX"); v != "" {
 		c.LogShipS3Prefix = v
+	}
+	if v := getenv("TOISE_LOG_SHIPPING_S3_ANNOTATIONS_PREFIX"); v != "" {
+		c.LogShipS3AnnotationsPrefix = v
 	}
 	if v := getenv("TOISE_LOG_SHIPPING_S3_USE_SSL"); v != "" {
 		b, err := strconv.ParseBool(v)

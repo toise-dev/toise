@@ -41,6 +41,7 @@ for the rationale.
 | `log_shipping_s3_endpoint` | `TOISE_LOG_SHIPPING_S3_ENDPOINT` | — | (empty) | S3 endpoint `host[:port]`, no scheme (e.g. `s3.amazonaws.com`, `minio.internal:9000`) |
 | `log_shipping_s3_region` | `TOISE_LOG_SHIPPING_S3_REGION` | — | (empty) | optional S3 region; ignored by many compatible stores |
 | `log_shipping_s3_prefix` | `TOISE_LOG_SHIPPING_S3_PREFIX` | — | (empty) | optional key prefix under the bucket |
+| `log_shipping_s3_annotations_prefix` | `TOISE_LOG_SHIPPING_S3_ANNOTATIONS_PREFIX` | — | (empty) | key prefix, in the same bucket, through which replicas share operator annotations; empty keeps them under `log_shipping_s3_prefix`. Set it to the same value on every replica when each ships segments under its own prefix (see [high availability](operations/backups.md#shipping-from-every-replica)) |
 | `log_shipping_s3_use_ssl` | `TOISE_LOG_SHIPPING_S3_USE_SSL` | — | `true` | use HTTPS to the endpoint |
 | (secret) | `TOISE_LOG_SHIPPING_S3_ACCESS_KEY` | — | (empty) | S3 access key — env-only (never config file or flag) |
 | (secret) | `TOISE_LOG_SHIPPING_S3_SECRET_KEY` | — | (empty) | S3 secret key — env-only |

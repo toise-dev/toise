@@ -832,6 +832,10 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			target = "s3://" + cfg.LogShipS3Bucket
 		}
 		shipper := logship.New(sink)
+		annSink, aerr := annotationSyncTarget(cfg, sink)
+		if aerr != nil {
+			return fmt.Errorf("annotation sync target: %w", aerr)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -867,7 +871,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 						// annotation backup.
 						if st.Annotations != nil {
 							if err := maint.Observe("annsync", st.Tenant, func() error {
-								pushed, pulled, serr := annotations.SyncOnce(ctx, st.Annotations, sink, "annotations/"+st.Tenant)
+								pushed, pulled, serr := annotations.SyncOnce(ctx, st.Annotations, annSink, "annotations/"+st.Tenant)
 								if serr == nil && pushed+pulled > 0 {
 									logger.Info("annotations synced", "tenant", st.Tenant, "pushed", pushed, "pulled", pulled)
 								}
@@ -1253,6 +1257,35 @@ func buildLogSink(cfg config.Config) (logship.Sink, error) {
 		})
 	}
 	return logship.NewFileSink(cfg.LogShipDir)
+}
+
+// annotationS3Config derives the S3 config used for the shared annotations
+// sync target from the segment S3 settings, replacing the prefix with the
+// dedicated annotations prefix. It reports false when that target is not
+// applicable (no annotations prefix or S3 not selected).
+func annotationS3Config(cfg config.Config) (logship.S3Config, bool) {
+	if cfg.LogShipS3AnnotationsPrefix == "" || !cfg.LogShipS3Enabled() {
+		return logship.S3Config{}, false
+	}
+	return logship.S3Config{
+		Endpoint:  cfg.LogShipS3Endpoint,
+		Bucket:    cfg.LogShipS3Bucket,
+		Region:    cfg.LogShipS3Region,
+		Prefix:    cfg.LogShipS3AnnotationsPrefix,
+		AccessKey: cfg.LogShipS3AccessKey,
+		SecretKey: cfg.LogShipS3SecretKey,
+		UseSSL:    cfg.LogShipS3UseSSL,
+	}, true
+}
+
+// annotationSyncTarget is where annotations are synced: the segment sink, or a
+// sink of their own when log_shipping_s3_annotations_prefix is set.
+func annotationSyncTarget(cfg config.Config, segments logship.Sink) (logship.Sink, error) {
+	annCfg, ok := annotationS3Config(cfg)
+	if !ok {
+		return segments, nil
+	}
+	return logship.NewS3Sink(annCfg)
 }
 
 // versionRequested reports whether the first argument asks for the version.
