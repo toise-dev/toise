@@ -107,8 +107,9 @@ message EntityEvent {
   string event_id = 1;
   ChangeType change_type = 2;
   Entity entity = 3;
-  // event_time_unix_nano is when the fact became true in the real world,
-  // provided by the producer.
+  // event_time_unix_nano is when the producer observed the fact, provided by
+  // the producer; the fact became true at some point before it, within the
+  // producer's collection interval.
   int64 event_time_unix_nano = 4;
   // recorded_at_unix_nano is when Toise recorded the event, set at ingestion.
   int64 recorded_at_unix_nano = 5;

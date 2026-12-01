@@ -349,8 +349,8 @@ func (e Event) validateEnvelope(vocabulary bool) error {
 	}
 }
 
-// Times returns the event's bi-temporal pair: when the fact became true
-// (event time) and when Toise recorded it (ADR 0005). The zero Event yields
+// Times returns the event's bi-temporal pair: when a producer observed the
+// fact (event time) and when Toise recorded it (ADR 0005). The zero Event yields
 // zero times. Shared by every read surface so the pair is extracted one way.
 func (e Event) Times() (eventTime, recordedAt time.Time) {
 	switch {
