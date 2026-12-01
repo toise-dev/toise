@@ -94,6 +94,9 @@ func TestEveryDeclaredTypeIsListed(t *testing.T) {
 		}
 	}
 
+	// The OpenTelemetry semantic-conventions types are listed by value: a
+	// producer names them by the convention, so they carry no constant here.
+	declared += len(SemconvEntityTypes)
 	if declared != len(EntityTypes())+len(RelationTypes()) {
 		t.Errorf("found %d declared type constants but the lists hold %d — one side gained an entry the other did not",
 			declared, len(EntityTypes())+len(RelationTypes()))

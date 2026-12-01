@@ -18,6 +18,9 @@ import (
 type frozenVocabulary struct {
 	// key is the attribute key, matched inside entity.description.
 	key string
+	// aliases are other spellings of the same key, checked against the same
+	// set; Toise 0.27 reads both.
+	aliases []string
 	// values is the frozen set.
 	values []string
 	// refuse is false for a vocabulary reported as advisory rather than failing
@@ -41,9 +44,10 @@ type frozenVocabulary struct {
 // is the other half, and TestFrozenVocabulariesMatchTheContract compares them.
 var frozenVocabularies = []frozenVocabulary{
 	{
-		key:    "oper_state",
-		values: []string{"up", "down", "testing", "unknown", "dormant", "not_present", "lower_layer_down"},
-		refuse: true,
+		key:     "oper_state",
+		aliases: []string{"network.interface.operational_state"},
+		values:  []string{"up", "down", "testing", "unknown", "dormant", "not_present", "lower_layer_down"},
+		refuse:  true,
 		why: "an interface carries traffic if and only if oper_state is up, so a consumer deciding whether a hop is cut " +
 			"compares this value against the frozen set. A value outside it matches no comparison: the interface reads as " +
 			"neither up nor down, and a filter written against the contract returns a clean empty list that reads as an " +
@@ -52,9 +56,10 @@ var frozenVocabularies = []frozenVocabulary{
 			"omit anything outside 1..7 or the sysfs strings, and the mapping was accepted on the release candidate",
 	},
 	{
-		key:    "admin_state",
-		values: []string{"up", "down", "testing"},
-		refuse: true,
+		key:     "admin_state",
+		aliases: []string{"network.interface.admin_state"},
+		values:  []string{"up", "down", "testing"},
+		refuse:  true,
 		why: "oper_state forbids the administrative fallback precisely because a reader has admin_state in view; a value " +
 			"outside the set withdraws that, and the reader is left inferring an administrative state from an operational " +
 			"one, which is the conflation the two keys exist to separate",
@@ -63,9 +68,10 @@ var frozenVocabularies = []frozenVocabulary{
 			"falls outside the set",
 	},
 	{
-		key:    "duplex",
-		values: []string{"full", "half", "unknown"},
-		refuse: true,
+		key:     "duplex",
+		aliases: []string{"toise.duplex"},
+		values:  []string{"full", "half", "unknown"},
+		refuse:  true,
 		why: "duplex is renegotiable, so it is read as a current setting and compared between the two ends of a link. A " +
 			"third spelling makes two ends that agree look like two ends that differ",
 		verified: "both reference probes close the mapping to these three and omit otherwise (duplexName on the SNMP side, " +
@@ -129,35 +135,39 @@ var frozenVocabularies = []frozenVocabulary{
 // cases out of three.
 func checkValueVocabularies(out *[]Problem, where, field string, m pcommon.Map) {
 	for _, v := range frozenVocabularies {
-		got, ok := m.Get(v.key)
-		if !ok {
-			continue
+		// Every spelling present is checked: a record carrying both must not
+		// let a bad value through on the one not looked at first.
+		for _, key := range append([]string{v.key}, v.aliases...) {
+			got, ok := m.Get(key)
+			if !ok {
+				continue
+			}
+			add := func(issue string) {
+				*out = append(*out, Problem{Record: where, Advisory: !v.refuse, Issue: issue})
+			}
+			// A non-string is not reported anywhere else: entity.description carries
+			// the full AnyValue since 0.9.0, so an int leaf is perfectly legal there
+			// in general. Under a frozen key it is the raw enumeration — ifOperStatus
+			// 7 instead of lower_layer_down — which is the exact defect the frozen
+			// vocabulary exists to stop, and it would otherwise pass in silence.
+			if got.Type() != pcommon.ValueTypeStr {
+				add(fmt.Sprintf("%s.%s is %s, not a string; the contract's vocabulary is a set of NAMES (%s). A raw source "+
+					"enumeration passed through matches no comparison a consumer can write, and entity.description accepts "+
+					"any scalar, so nothing else refuses it. %s", field, key, got.Type(), v.list(), v.why))
+				continue
+			}
+			if got.Str() == "" {
+				add(fmt.Sprintf("%s.%s is present and empty; the contract says a measurement not taken is OMITTED, and that "+
+					"an empty string reads as an answer. This is not a missing mapping — it is an attribute emitted where "+
+					"the contract asks for absence, and the two have different fixes", field, key))
+				continue
+			}
+			if v.contains(got.Str()) {
+				continue
+			}
+			add(fmt.Sprintf("%s.%s is %q, which the contract's frozen vocabulary does not contain (%s). %s",
+				field, key, got.Str(), v.list(), v.why))
 		}
-		add := func(issue string) {
-			*out = append(*out, Problem{Record: where, Advisory: !v.refuse, Issue: issue})
-		}
-		// A non-string is not reported anywhere else: entity.description carries
-		// the full AnyValue since 0.9.0, so an int leaf is perfectly legal there
-		// in general. Under a frozen key it is the raw enumeration — ifOperStatus
-		// 7 instead of lower_layer_down — which is the exact defect the frozen
-		// vocabulary exists to stop, and it would otherwise pass in silence.
-		if got.Type() != pcommon.ValueTypeStr {
-			add(fmt.Sprintf("%s.%s is %s, not a string; the contract's vocabulary is a set of NAMES (%s). A raw source "+
-				"enumeration passed through matches no comparison a consumer can write, and entity.description accepts "+
-				"any scalar, so nothing else refuses it. %s", field, v.key, got.Type(), v.list(), v.why))
-			continue
-		}
-		if got.Str() == "" {
-			add(fmt.Sprintf("%s.%s is present and empty; the contract says a measurement not taken is OMITTED, and that "+
-				"an empty string reads as an answer. This is not a missing mapping — it is an attribute emitted where "+
-				"the contract asks for absence, and the two have different fixes", field, v.key))
-			continue
-		}
-		if v.contains(got.Str()) {
-			continue
-		}
-		add(fmt.Sprintf("%s.%s is %q, which the contract's frozen vocabulary does not contain (%s). %s",
-			field, v.key, got.Str(), v.list(), v.why))
 	}
 }
 

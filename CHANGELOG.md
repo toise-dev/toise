@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`pkg/emit` names the 0.27 vocabulary.** `wire` lists the OpenTelemetry
+  semantic-conventions v1.45.0 entity types that carry an identity
+  (`SemconvEntityTypes`), the `part_of` and `scheduled_on` relations, and the
+  new key spellings: `network.interface.operational_state`, `.admin_state`,
+  `.mtu`, `.bandwidth` and `.physical_address`, `toise.duplex`, `toise.mac`,
+  `toise.vmid`, `toise.sys.name`, `toise.relationship.confidence` and
+  `toise.relationship.basis`, plus `k8s.pod` as the convention name of `pod`.
+  The conformance kit applies the same checks to either spelling of a key. The
+  SDK itself keeps emitting the historic spellings, so producers built on it
+  work with every server version.
 - **`toise_logship_segments_total`, `toise_logship_events_total` and
   `toise_logship_last_shipped_timestamp_seconds`, per tenant, say whether
   shipped segments actually leave.** Failed passes were already counted, but
