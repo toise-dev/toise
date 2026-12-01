@@ -639,8 +639,9 @@ type EntityEvent struct {
 	EventId    string     `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
 	ChangeType ChangeType `protobuf:"varint,2,opt,name=change_type,json=changeType,proto3,enum=toise.v1.ChangeType" json:"change_type,omitempty"`
 	Entity     *Entity    `protobuf:"bytes,3,opt,name=entity,proto3" json:"entity,omitempty"`
-	// event_time_unix_nano is when the fact became true in the real world,
-	// provided by the producer.
+	// event_time_unix_nano is when the producer observed the fact, provided by
+	// the producer; the fact became true at some point before it, within the
+	// producer's collection interval.
 	EventTimeUnixNano int64 `protobuf:"varint,4,opt,name=event_time_unix_nano,json=eventTimeUnixNano,proto3" json:"event_time_unix_nano,omitempty"`
 	// recorded_at_unix_nano is when Toise recorded the event, set at ingestion.
 	RecordedAtUnixNano int64 `protobuf:"varint,5,opt,name=recorded_at_unix_nano,json=recordedAtUnixNano,proto3" json:"recorded_at_unix_nano,omitempty"`
