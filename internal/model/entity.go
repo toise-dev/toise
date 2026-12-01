@@ -116,6 +116,9 @@ func (e Entity) validate(vocabulary bool) error {
 		return ErrEmptyType
 	}
 	if vocabulary && !IsKnownEntityType(e.Type) {
+		if _, noIdentity := semconvTypesWithoutIdentity[e.Type]; noIdentity {
+			return fmt.Errorf("%w: %q: the OpenTelemetry conventions define no identity for this type", ErrUnknownType, e.Type)
+		}
 		return fmt.Errorf("%w: %q", ErrUnknownType, e.Type)
 	}
 	if len(e.Identity) == 0 {

@@ -1053,6 +1053,7 @@ func (s *Server) describeSchema(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 
 // KeyAliasInfo is one row of the alias table.
 type KeyAliasInfo struct {
+	Kind       string `json:"kind" jsonschema:"entity_type, attribute or relation_attribute"`
 	EntityType string `json:"entity_type,omitempty"`
 	Public     string `json:"public"`
 	Stored     string `json:"stored"`
@@ -1060,9 +1061,16 @@ type KeyAliasInfo struct {
 
 func keyAliasInfo() []KeyAliasInfo {
 	src := model.KeyAliases()
-	out := make([]KeyAliasInfo, len(src))
-	for i, a := range src {
-		out[i] = KeyAliasInfo{EntityType: model.PublicType(a.EntityType), Public: a.Public, Stored: a.Stored}
+	out := make([]KeyAliasInfo, 0, len(src)+1)
+	for _, ta := range model.TypeAliases() {
+		out = append(out, KeyAliasInfo{Kind: "entity_type", Stored: ta[0], Public: ta[1]})
+	}
+	for _, a := range src {
+		kind := "attribute"
+		if a.EntityType == "" {
+			kind = "relation_attribute"
+		}
+		out = append(out, KeyAliasInfo{Kind: kind, EntityType: model.PublicType(a.EntityType), Public: a.Public, Stored: a.Stored})
 	}
 	return out
 }

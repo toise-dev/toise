@@ -888,7 +888,8 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 				}
 			}
 		}()
-		logger.Info("log shipping enabled", "target", target, "interval", cfg.LogShipInterval.D())
+		logger.Info("log shipping enabled", "target", target, "interval", cfg.LogShipInterval.D(),
+			"retention", cfg.LogShipRetention.D(), "base_interval", cfg.LogShipBaseInterval.D())
 	}
 
 	fmt.Printf("Toise %s — the living map of your infrastructure\n", version.String())
@@ -1202,6 +1203,15 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 		return fmt.Errorf("checking the restore target %s: %w", dir, statErr)
 	}
 	existed := statErr == nil
+	if existed {
+		entries, derr := os.ReadDir(dir)
+		if derr != nil {
+			return fmt.Errorf("reading the restore target %s: %w", dir, derr)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("destination %s already holds files; restore into an empty data dir", dir)
+		}
+	}
 
 	// A restore reconstructs previously-accepted events; it does not re-police
 	// vocabulary, so relax the type check (the events passed it once already).
@@ -1209,10 +1219,7 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 	scfg.AcceptUnknownTypes = true
 	st, err := store.Open(dir, scfg)
 	if err != nil {
-		if !existed {
-			_ = os.RemoveAll(dir)
-		}
-		return err
+		return errors.Join(err, discardPartialRestore(dir, existed))
 	}
 	closed := false
 	defer func() {
@@ -1225,10 +1232,8 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 	fail := func(err error) error {
 		closed = true
 		_ = st.Close()
-		if !existed {
-			if rerr := os.RemoveAll(dir); rerr != nil {
-				err = errors.Join(err, fmt.Errorf("removing the partial restore at %s: %w", dir, rerr))
-			}
+		if rerr := discardPartialRestore(dir, existed); rerr != nil {
+			err = errors.Join(err, rerr)
 		}
 		return err
 	}
@@ -1283,6 +1288,29 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 		fmt.Printf("restored tenant %s -> %s (history empty)\n", id, dir)
 	}
 	return nil
+}
+
+// discardPartialRestore removes what a failed restore built: the whole
+// directory when the restore created it, only its contents when the directory
+// was already there (and empty).
+func discardPartialRestore(dir string, existed bool) error {
+	if !existed {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("removing the partial restore at %s: %w", dir, err)
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("cleaning the partial restore at %s: %w", dir, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		if rerr := os.RemoveAll(filepath.Join(dir, e.Name())); rerr != nil {
+			errs = append(errs, rerr)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // buildLogSink picks the log-shipping sink from config: an S3-compatible store

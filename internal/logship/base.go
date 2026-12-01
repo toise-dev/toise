@@ -319,6 +319,7 @@ func (sh *Shipper) Compact(ctx context.Context, tenant string, src EventSource, 
 			if err := sh.sink.Delete(ctx, baseName(tenant, seq)); err != nil {
 				return fmt.Errorf("logship: delete %s: %w", baseName(tenant, seq), err)
 			}
+			sh.logger.Info("log shipping base deleted", "tenant", tenant, "seq", seq)
 		}
 	}
 	return nil
