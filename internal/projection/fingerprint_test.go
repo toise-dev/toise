@@ -185,3 +185,22 @@ func TestResolveIdentityNonStringValue(t *testing.T) {
 		t.Errorf("non-string identity = %q, %v; want %q, true", got, ok, id)
 	}
 }
+
+func TestResolveHandleAcceptsPublicTypeAndKeySpellings(t *testing.T) {
+	g := New()
+	podID, nbID := model.NewEntityID(), model.NewEntityID()
+	g.Apply(entityCreated(podID, "pod", kv("k8s.pod.uid", "p1")))
+	g.Apply(entityCreated(nbID, "network.neighbor", kv("mac", "aa:bb")))
+	podFP := model.Entity{Type: "pod", Identity: []model.KeyValue{kv("k8s.pod.uid", "p1")}}.IdentityHash()
+
+	for _, h := range []string{"pod:k8s.pod.uid=p1", "k8s.pod:k8s.pod.uid=p1", "k8s.pod" + podFP[len("pod"):]} {
+		if got, ok := g.ResolveHandle(h); !ok || got != podID {
+			t.Errorf("ResolveHandle(%q) = %q, %v; want the pod", h, got, ok)
+		}
+	}
+	for _, h := range []string{"network.neighbor:mac=aa:bb", "network.neighbor:toise.mac=aa:bb"} {
+		if got, ok := g.ResolveHandle(h); !ok || got != nbID {
+			t.Errorf("ResolveHandle(%q) = %q, %v; want the neighbor", h, got, ok)
+		}
+	}
+}

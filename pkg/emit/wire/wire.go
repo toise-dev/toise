@@ -390,20 +390,47 @@ const (
 	// Deprecated: superseded by port-to-port connected_to. Still accepted at the
 	// boundary, scheduled for removal in 1.0. No known producer emits it.
 	RelTypeAdjacentTo = "adjacent_to"
+	// RelTypePartOf: a service.instance is part_of a service; no impact.
+	RelTypePartOf = "part_of"
+	// RelTypeScheduledOn: a pod is scheduled_on a k8s.node; the node failing takes the pod down.
+	RelTypeScheduledOn = "scheduled_on"
 )
+
+// SemconvEntityTypes lists the OpenTelemetry semantic-conventions v1.45.0
+// entity types that carry an identity, registered by Toise 0.27; identities
+// are the convention's own.
+var SemconvEntityTypes = []string{
+	"app", "aws.ecs.task", "aws.ecs.cluster", "aws.ecs.container",
+	"browser.document", "cicd.pipeline", "cicd.pipeline.run", "cicd.worker",
+	"cloudfoundry.system", "cloudfoundry.system.instance", "cloudfoundry.app",
+	"cloudfoundry.space", "cloudfoundry.org", "cloudfoundry.process",
+	"container.image", "container.runtime", "deployment",
+	"gcp.apphub.application", "gcp.apphub.service", "gcp.apphub.workload",
+	"gcp.cloud_run.job.task", "gcp.gce.instance",
+	"gcp.gce.instance_group_manager", "host.cpu",
+	"k8s.cluster", "k8s.node.system_container", "k8s.namespace",
+	"k8s.container", "k8s.replicaset", "k8s.deployment", "k8s.statefulset",
+	"k8s.daemonset", "k8s.job", "k8s.cronjob", "k8s.replicationcontroller",
+	"k8s.hpa", "k8s.resourcequota", "k8s.service", "k8s.persistentvolume",
+	"k8s.persistentvolumeclaim", "openshift.clusterquota", "process.runtime",
+	"process.executable", "service", "service.namespace", "telemetry.sdk",
+	"telemetry.distro", "vcs.repository", "vcs.ref", "webengine",
+}
 
 // EntityTypes returns every registered entity type. A producer can use it to
 // validate a type before emitting; Toise's own cross-check test uses it to prove
 // this list and the engine registry are the same set, so neither can gain a type
 // the other does not know.
 func EntityTypes() []string {
-	return []string{
+	types := make([]string, 0, 19+len(SemconvEntityTypes))
+	types = append(types,
 		TypeHost, TypeProcess, TypeNetworkInterface, TypeNetworkAddress,
 		TypeNetworkRoute, TypeServiceListener, TypeServiceInstance, TypeDatabase,
 		TypeNetworkDevice, TypeNetworkEndpoint, TypeComputeVM, TypeContainer,
 		TypePod, TypeK8sNode, TypeNetworkSegment, TypeNetworkNeighbor,
 		TypeHostService, TypeCloudResource, TypeHostSoftware,
-	}
+	)
+	return append(types, SemconvEntityTypes...)
 }
 
 // RelationTypes returns every registered relation type, legacy ones included:
@@ -417,6 +444,7 @@ func RelationTypes() []string {
 		RelTypeAttachedTo, RelTypeHasSegment, RelTypeInstalledOn,
 		RelTypeNeighborOf,
 		RelTypeRoutesVia, RelTypeForwardsTo, RelTypeAdjacentTo,
+		RelTypePartOf, RelTypeScheduledOn,
 	}
 }
 
@@ -454,6 +482,36 @@ const IdentityHostID = "host.id"
 // entities under exact identity, the join silently finds nothing, and the
 // duplicate surfaces months later.
 const IdentityMAC = "mac"
+
+// Toise 0.27 key spellings. Each replaces a historic key; Toise 0.27 reads both.
+
+const (
+	// InterfaceOperationalState replaces oper_state; Toise 0.27 reads both.
+	InterfaceOperationalState = "network.interface.operational_state"
+	// InterfaceAdminState replaces admin_state; Toise 0.27 reads both.
+	InterfaceAdminState = "network.interface.admin_state"
+	// InterfaceMTU replaces mtu; Toise 0.27 reads both.
+	InterfaceMTU = "network.interface.mtu"
+	// InterfaceBandwidth replaces speed (bits per second); Toise 0.27 reads both.
+	InterfaceBandwidth = "network.interface.bandwidth"
+	// InterfacePhysicalAddress replaces mac on a network.interface; Toise 0.27 reads both.
+	InterfacePhysicalAddress = "network.interface.physical_address"
+	// InterfaceDuplex replaces duplex; Toise 0.27 reads both.
+	InterfaceDuplex = "toise.duplex"
+	// IdentityToiseMAC replaces mac as the identity of a network.neighbor; Toise 0.27 reads both.
+	IdentityToiseMAC = "toise.mac"
+	// IdentityToiseVMID replaces vmid as the identity of a compute.vm seen from its hypervisor; Toise 0.27 reads both.
+	IdentityToiseVMID = "toise.vmid"
+	// DeviceSysName replaces sys.name; Toise 0.27 reads both.
+	DeviceSysName = "toise.sys.name"
+	// RelToiseConfidence replaces confidence; Toise 0.27 reads both.
+	RelToiseConfidence = "toise.relationship.confidence"
+	// RelToiseBasis replaces basis; Toise 0.27 reads both.
+	RelToiseBasis = "toise.relationship.basis"
+	// PodOTelName is the OpenTelemetry name of TypePod. Toise 0.27 accepts both
+	// names and answers with this one; it is an alias, not a further type.
+	PodOTelName = "k8s.pod"
+)
 
 // IdentityNetworkDeviceID is the single subtype-prefixed identity of a polled
 // network device. Its "mac:" rung carries an LLDP chassis-id, rendered per

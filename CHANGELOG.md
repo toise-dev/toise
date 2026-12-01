@@ -7,8 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Keys that carried no namespace get one, and `pod` answers as `k8s.pod`.**
+  On `network.interface`: `oper_state`, `admin_state`, `mtu`, `speed` and `mac`
+  become `network.interface.operational_state`, `.admin_state`, `.mtu`,
+  `.bandwidth` and `.physical_address`, the names proposed in OpenTelemetry,
+  and `duplex` becomes `toise.duplex`. `mac` on a `network.neighbor`, `vmid`,
+  `sys.name`, `confidence` and `basis` become `toise.mac`, `toise.vmid`,
+  `toise.sys.name`, `toise.relationship.confidence` and
+  `toise.relationship.basis`. The entity type `pod` answers as `k8s.pod`, its
+  OpenTelemetry name. Producers may send either spelling; answers use the new
+  one; filters and handles accept both. Stored history, identities and
+  fingerprints are unchanged, so nothing is re-minted and annotations stay
+  attached. A consumer that compares a type to `pod` or reads one of these keys
+  by its old name must accept the new one. The table is in the user guide
+  (Key names) and in `describe_schema` as `key_aliases`.
+
 ### Added
 
+- **OpenTelemetry entity types are accepted as they are.** The registry holds
+  the semantic-conventions v1.45.0 entity types that define an identity
+  (`k8s.deployment`, `k8s.namespace`, `service`, `cicd.pipeline`, and the
+  rest), each with its display name, and the `part_of` and `scheduled_on`
+  relations of the entity-events specification. A producer following the
+  conventions no longer needs `accept_unknown_types` for them. Requires
+  `pkg/emit` v0.18.0.
+- **`pkg/emit` names the 0.27 vocabulary.** `wire` lists the OpenTelemetry
+  semantic-conventions v1.45.0 entity types that carry an identity
+  (`SemconvEntityTypes`), the `part_of` and `scheduled_on` relations, and the
+  new key spellings: `network.interface.operational_state`, `.admin_state`,
+  `.mtu`, `.bandwidth` and `.physical_address`, `toise.duplex`, `toise.mac`,
+  `toise.vmid`, `toise.sys.name`, `toise.relationship.confidence` and
+  `toise.relationship.basis`, plus `k8s.pod` as the convention name of `pod`.
+  The conformance kit applies the same checks to either spelling of a key. The
+  SDK itself keeps emitting the historic spellings, so producers built on it
+  work with every server version.
 - **A restore detects a lost end of chain.** The shipper writes a head marker
   (`<tenant>/head`) with the last sequence it shipped, and `restore-log` fails,
   naming the missing range, when the segments stop before it. Each tenant's

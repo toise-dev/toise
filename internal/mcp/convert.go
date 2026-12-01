@@ -168,11 +168,23 @@ func valueString(v model.Value) (str, typ string) {
 	}
 }
 
-func attrsOut(kvs []model.KeyValue) []Attribute {
+func entityAttrsOut(entityType string, kvs []model.KeyValue) []Attribute {
+	return attrsOutWith(kvs, func(k string) string { return model.PublicKey(entityType, k) })
+}
+
+func attrsOutWith(kvs []model.KeyValue, rename func(string) string) []Attribute {
 	out := make([]Attribute, len(kvs))
 	for i, kv := range kvs {
 		val, typ := valueString(kv.Value)
-		out[i] = Attribute{Key: kv.Key, Value: val, Type: typ}
+		out[i] = Attribute{Key: rename(kv.Key), Value: val, Type: typ}
+	}
+	return out
+}
+
+func publicKeys(keys []string, rename func(string) string) []string {
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = rename(k)
 	}
 	return out
 }
@@ -211,7 +223,7 @@ func entityOutV(e model.Entity, deleted, compact bool) Entity {
 	out := Entity{
 		ID:                  string(e.ID),
 		IdentityFingerprint: e.IdentityHash(),
-		Type:                e.Type,
+		Type:                model.PublicType(e.Type),
 		DisplayName:         model.DisplayName(e),
 		Label:               label(e),
 		Deleted:             deleted,
@@ -221,8 +233,8 @@ func entityOutV(e model.Entity, deleted, compact bool) Entity {
 	// fact and not a gap. Compact leaves both nil, which renders null: the field
 	// is present either way, and its value says which of the two answers it is.
 	if !compact {
-		out.Identity = attrsOut(e.Identity)
-		out.Attributes = attrsOut(e.Attributes)
+		out.Identity = entityAttrsOut(e.Type, e.Identity)
+		out.Attributes = entityAttrsOut(e.Type, e.Attributes)
 	}
 	return out
 }
@@ -253,7 +265,7 @@ func relationOut(r model.Relation) Relation {
 		FromID:     string(r.From),
 		ToID:       string(r.To),
 		Structural: r.Structural,
-		Attributes: attrsOut(r.Attributes),
+		Attributes: attrsOutWith(r.Attributes, model.PublicRelationKey),
 	}
 }
 
@@ -269,7 +281,7 @@ func changeOut(ev model.Event) Change {
 		c.EventTime = formatTime(ee.EventTime)
 		c.RecordedAt = formatTime(ee.RecordedAt)
 		if ee.ChangedKeys != nil {
-			c.ChangedKeys = ee.ChangedKeys
+			c.ChangedKeys = publicKeys(ee.ChangedKeys, func(k string) string { return model.PublicKey(ee.Entity.Type, k) })
 		}
 		c.DeleteReason = ee.DeleteReason
 		c.DeleteSource = string(ee.DeleteSource)
@@ -285,7 +297,7 @@ func changeOut(ev model.Event) Change {
 		c.EventTime = formatTime(re.EventTime)
 		c.RecordedAt = formatTime(re.RecordedAt)
 		if re.ChangedKeys != nil {
-			c.ChangedKeys = re.ChangedKeys
+			c.ChangedKeys = publicKeys(re.ChangedKeys, model.PublicRelationKey)
 		}
 		c.DeleteSource = string(re.DeleteSource)
 		c.Disappearance = disappearanceGloss(re.DeleteSource, "")
@@ -306,7 +318,7 @@ func formatTime(t time.Time) string {
 // attribute) in the entity's identity or attributes. The shared predicate lives
 // on the model so the GraphQL entities query filters identically.
 func matches(e model.Entity, want map[string]string) bool {
-	return e.MatchAll(want)
+	return e.MatchAllAliased(want)
 }
 
 // GraphMeta is the provenance block every read answer carries: what the

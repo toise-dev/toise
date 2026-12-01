@@ -256,7 +256,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 					lr := recs.At(k)
 					ok, drop, err := routeRecordVocab(b, lr, producer, !s.acceptUnknown)
 					if ok && s.acceptUnknown && err == nil {
-						if typ, tok := strAttr(lr.Attributes(), attrEntityType); tok && !model.IsKnownEntityType(typ) {
+						if typ, tok := strAttr(lr.Attributes(), attrEntityType); tok && !model.IsKnownEntityType(model.StoredType(typ)) {
 							s.metrics.unknownTypeAccepted(tenantID)
 						}
 					}

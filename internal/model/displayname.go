@@ -54,6 +54,45 @@ var displayNameKeys = map[string][]string{
 	// (verified in its own contract, not assumed), and it is the only key here
 	// rather than a precedence list because no producer emits a second one.
 	TypeCloudResource: {"azure.resource.name"},
+
+	"cicd.pipeline":                  {"cicd.pipeline.name"},
+	"cicd.worker":                    {"cicd.worker.name"},
+	"cloudfoundry.app":               {"cloudfoundry.app.name"},
+	"cloudfoundry.space":             {"cloudfoundry.space.name"},
+	"cloudfoundry.org":               {"cloudfoundry.org.name"},
+	"container.image":                {"container.image.name"},
+	"container.runtime":              {"container.runtime.name"},
+	"gcp.gce.instance":               {"gcp.gce.instance.name"},
+	"gcp.gce.instance_group_manager": {"gcp.gce.instance_group_manager.name"},
+	"host.cpu":                       {"host.cpu.model.name"},
+	"k8s.cluster":                    {"k8s.cluster.name"},
+	"k8s.node.system_container":      {"k8s.node.system_container.name"},
+	"k8s.namespace":                  {"k8s.namespace.name"},
+	"k8s.container":                  {"k8s.container.name"},
+	"k8s.replicaset":                 {"k8s.replicaset.name"},
+	"k8s.deployment":                 {"k8s.deployment.name"},
+	"k8s.statefulset":                {"k8s.statefulset.name"},
+	"k8s.daemonset":                  {"k8s.daemonset.name"},
+	"k8s.job":                        {"k8s.job.name"},
+	"k8s.cronjob":                    {"k8s.cronjob.name"},
+	"k8s.replicationcontroller":      {"k8s.replicationcontroller.name"},
+	"k8s.hpa":                        {"k8s.hpa.name"},
+	"k8s.resourcequota":              {"k8s.resourcequota.name"},
+	"k8s.service":                    {"k8s.service.name"},
+	"k8s.persistentvolume":           {"k8s.persistentvolume.name"},
+	"k8s.persistentvolumeclaim":      {"k8s.persistentvolumeclaim.name"},
+	"openshift.clusterquota":         {"openshift.clusterquota.name"},
+	"process.runtime":                {"process.runtime.name"},
+	"process.executable":             {"process.executable.name"},
+	"service":                        {"service.name"},
+	"telemetry.sdk":                  {"telemetry.sdk.name"},
+	"telemetry.distro":               {"telemetry.distro.name"},
+	"vcs.repository":                 {"vcs.repository.name"},
+	"vcs.ref":                        {"vcs.ref.head.name"},
+	"webengine":                      {"webengine.name"},
+	"deployment":                     {"deployment.environment.name"},
+	"service.namespace":              {"service.namespace"},
+	"browser.document":               {"browser.document.url.full"},
 }
 
 // displayNameNone holds the types that deliberately have no display name, with
@@ -65,6 +104,19 @@ var displayNameNone = map[string]string{
 	// which a human reads fluently. No producer emits one yet, so there is no
 	// observed attribute to compose from either. Revisit with real segments.
 	TypeNetworkSegment: "its id is an assigned opaque value and no producer emits a name",
+
+	"app":                          "the convention defines no readable name; its identity is an opaque id",
+	"aws.ecs.task":                 "the convention defines no readable name; its identity is an opaque id",
+	"aws.ecs.cluster":              "the convention defines no readable name; its identity is an opaque id",
+	"aws.ecs.container":            "the convention defines no readable name; its identity is an opaque id",
+	"cicd.pipeline.run":            "the convention defines no readable name; its identity is an opaque id",
+	"cloudfoundry.system":          "the convention defines no readable name; its identity is an opaque id",
+	"cloudfoundry.system.instance": "the convention defines no readable name; its identity is an opaque id",
+	"cloudfoundry.process":         "the convention defines no readable name; its identity is an opaque id",
+	"gcp.apphub.application":       "the convention defines no readable name; its identity is an opaque id",
+	"gcp.apphub.service":           "the convention defines no readable name; its identity is an opaque id",
+	"gcp.apphub.workload":          "the convention defines no readable name; its identity is an opaque id",
+	"gcp.cloud_run.job.task":       "the convention defines no readable name; its identity is an opaque id",
 }
 
 // DisplayNameAbsentReason reports why a type deliberately has no display name,

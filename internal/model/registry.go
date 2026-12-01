@@ -229,9 +229,11 @@ const (
 	// legitimate caller: the boundary must keep accepting these until 1.0, and
 	// spelling the strings by hand here instead would break the cross-check that
 	// proves the wire vocabulary and this registry are the same set.
-	RelRoutesVia  = wire.RelTypeRoutesVia  //nolint:staticcheck // legacy, still accepted at the boundary: use network.route + has_route + next_hop_via
-	RelForwardsTo = wire.RelTypeForwardsTo //nolint:staticcheck // legacy, still accepted at the boundary: use connected_to to the learned port
-	RelAdjacentTo = wire.RelTypeAdjacentTo //nolint:staticcheck // legacy, still accepted at the boundary: use port-to-port connected_to
+	RelRoutesVia   = wire.RelTypeRoutesVia  //nolint:staticcheck // legacy, still accepted at the boundary: use network.route + has_route + next_hop_via
+	RelForwardsTo  = wire.RelTypeForwardsTo //nolint:staticcheck // legacy, still accepted at the boundary: use connected_to to the learned port
+	RelAdjacentTo  = wire.RelTypeAdjacentTo //nolint:staticcheck // legacy, still accepted at the boundary: use port-to-port connected_to
+	RelPartOf      = "part_of"              // a member (service.instance) is part of a service
+	RelScheduledOn = "scheduled_on"         // a pod is scheduled on a node
 )
 
 // ImpactFlow says in which direction a failure propagates across a relation
@@ -297,6 +299,58 @@ var entityTypes = map[string]struct{}{
 	TypePod:             {},
 	TypeNetworkSegment:  {},
 	TypeNetworkNeighbor: {},
+
+	// OpenTelemetry semantic-conventions v1.45.0 entity types that carry an identity (see docs/data-model/otel-semconv-types.md).
+	"app":                            {},
+	"aws.ecs.task":                   {},
+	"aws.ecs.cluster":                {},
+	"aws.ecs.container":              {},
+	"browser.document":               {},
+	"cicd.pipeline":                  {},
+	"cicd.pipeline.run":              {},
+	"cicd.worker":                    {},
+	"cloudfoundry.system":            {},
+	"cloudfoundry.system.instance":   {},
+	"cloudfoundry.app":               {},
+	"cloudfoundry.space":             {},
+	"cloudfoundry.org":               {},
+	"cloudfoundry.process":           {},
+	"container.image":                {},
+	"container.runtime":              {},
+	"deployment":                     {},
+	"gcp.apphub.application":         {},
+	"gcp.apphub.service":             {},
+	"gcp.apphub.workload":            {},
+	"gcp.cloud_run.job.task":         {},
+	"gcp.gce.instance":               {},
+	"gcp.gce.instance_group_manager": {},
+	"host.cpu":                       {},
+	"k8s.cluster":                    {},
+	"k8s.node.system_container":      {},
+	"k8s.namespace":                  {},
+	"k8s.container":                  {},
+	"k8s.replicaset":                 {},
+	"k8s.deployment":                 {},
+	"k8s.statefulset":                {},
+	"k8s.daemonset":                  {},
+	"k8s.job":                        {},
+	"k8s.cronjob":                    {},
+	"k8s.replicationcontroller":      {},
+	"k8s.hpa":                        {},
+	"k8s.resourcequota":              {},
+	"k8s.service":                    {},
+	"k8s.persistentvolume":           {},
+	"k8s.persistentvolumeclaim":      {},
+	"openshift.clusterquota":         {},
+	"process.runtime":                {},
+	"process.executable":             {},
+	"service":                        {},
+	"service.namespace":              {},
+	"telemetry.sdk":                  {},
+	"telemetry.distro":               {},
+	"vcs.repository":                 {},
+	"vcs.ref":                        {},
+	"webengine":                      {},
 }
 
 var relationTypes = map[string]RelationTypeDef{
@@ -398,6 +452,10 @@ var relationTypes = map[string]RelationTypeDef{
 	RelRoutesVia:  {Type: RelRoutesVia, From: TypeNetworkDevice, To: TypeNetworkDevice, Structural: true, Impact: ImpactToFrom},
 	RelForwardsTo: {Type: RelForwardsTo, From: TypeNetworkDevice, To: TypeNetworkDevice, Structural: true, Impact: ImpactBoth},
 	RelAdjacentTo: {Type: RelAdjacentTo, From: TypeNetworkDevice, To: TypeNetworkDevice, Structural: true, Impact: ImpactBoth},
+	// A member failing does not take the service down, as with aggregated_into.
+	RelPartOf: {Type: RelPartOf, From: TypeServiceInstance, To: "service", Structural: true, Impact: ImpactNone},
+	// The node failing takes the pod down.
+	RelScheduledOn: {Type: RelScheduledOn, From: TypePod, To: TypeK8sNode, Structural: true, Impact: ImpactToFrom},
 }
 
 // ImpactFlowOf returns the failure-propagation direction for a relation type.
