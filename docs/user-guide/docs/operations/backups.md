@@ -127,6 +127,16 @@ It replays each tenant's contiguous segments and re-appends the events into a ne
 
 Segments are fetched **32 at a time** and applied in order; the whole chain is checked from the segment names before the first event, so a missing segment fails the restore at once. Segments are small, so a restore from an object store is bound by request latency rather than bandwidth: raise `--fetches` (up to 256) for a distant bucket. Each slot may hold one decoded segment in memory.
 
+!!! warning "Restore with 0.26 or later once 0.26 has shipped to the target"
+    From 0.26 on, segments are written compressed (`.seg.zst`) and the target
+    may hold base segments. A server **older than 0.26** reads neither: on a
+    target that holds only those, it finds no segments; on a target where an
+    older version shipped first and 0.26 continued, it restores the older,
+    uncompressed part of the log, stops where 0.26 took over, and **reports
+    success**. Always run `restore-log` with 0.26 or later on such a target,
+    and check the restored event count against `toise_events_total` of the
+    source.
+
 ## High availability
 
 Toise is single-writer and the live graph is **derivable** (producers re-assert every heartbeat), so read HA needs no clustering: run **N identical instances** behind a load balancer, each ingesting the same OTLP fan-out and rebuilding its own projection (the "run two Prometheus" pattern). Point live queries at any replica; point **history/time-travel** queries at a node backed by the durable log. No Raft, no ring (ADR 0029).
