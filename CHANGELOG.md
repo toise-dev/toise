@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **OpenTelemetry entity types are accepted as they are.** The registry holds
+  the semantic-conventions v1.45.0 entity types that define an identity
+  (`k8s.deployment`, `k8s.namespace`, `service`, `cicd.pipeline`, and the
+  rest), each with its display name, and the `part_of` and `scheduled_on`
+  relations of the entity-events specification. A producer following the
+  conventions no longer needs `accept_unknown_types` for them. Requires
+  `pkg/emit` v0.18.0.
 - **`pkg/emit` names the 0.27 vocabulary.** `wire` lists the OpenTelemetry
   semantic-conventions v1.45.0 entity types that carry an identity
   (`SemconvEntityTypes`), the `part_of` and `scheduled_on` relations, and the
