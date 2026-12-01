@@ -1,8 +1,6 @@
 module github.com/toise-dev/toise/pkg/emit
 
-go 1.26.9
-
-toolchain go1.26.11
+go 1.27.4
 
 require (
 	go.opentelemetry.io/collector/pdata v1.59.0

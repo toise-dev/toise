@@ -1,8 +1,6 @@
 module github.com/toise-dev/toise
 
-go 1.26.9
-
-toolchain go1.26.11
+go 1.27.4
 
 require (
 	github.com/99designs/gqlgen v0.17.90

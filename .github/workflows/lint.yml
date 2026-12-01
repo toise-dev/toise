@@ -36,7 +36,7 @@ jobs:
 
       - name: Report the toolchain that actually builds
         # setup-go@v5 reads only the `go` directive from go.mod, so the step
-        # above installs and prints 1.26.9 while the build switches to the
+        # above installs and prints the `go` directive version while the build uses the
         # `toolchain` version. Without this line the log contradicts the
         # toolchain the binaries are built with (GO-2026-6809).
         run: |
@@ -49,10 +49,10 @@ jobs:
           # Build golangci-lint from source with the runner's Go toolchain
           # (install-mode: goinstall) instead of downloading the prebuilt
           # binary. The prebuilt v2.12.2 is compiled with go1.25 and refuses
-          # to lint a module targeting go 1.26 ("the Go language version used
+          # to lint a module targeting a newer Go ("the Go language version used
           # to build golangci-lint is lower than the targeted Go version"),
           # failing at config load before analysing any code. Compiling from
-          # source here makes build version == target (1.26), so it loads.
+          # source here makes build version == target, so it loads.
           # Keep the version pinned for reproducibility.
           version: v2.12.2
           install-mode: goinstall
