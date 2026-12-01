@@ -586,8 +586,11 @@ func TestShipResumesFromBaseSequence(t *testing.T) {
 	if !has(names, segmentName("acme", 3, 5)) {
 		t.Fatalf("segment (3,5] missing: %v", names)
 	}
-	if got := len(names); got != 2 {
-		t.Fatalf("got %d objects, want 2 (base + segment): %v", got, names)
+	if !has(names, headName("acme")) {
+		t.Fatalf("head marker missing: %v", names)
+	}
+	if got := len(names); got != 3 {
+		t.Fatalf("got %d objects, want 3 (base + segment + head): %v", got, names)
 	}
 }
 

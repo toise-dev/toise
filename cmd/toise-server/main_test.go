@@ -954,3 +954,58 @@ func TestRestoreLogSetsPruneHorizonFromBase(t *testing.T) {
 		t.Fatalf("restored sequence = %d, want 2", rs.Sequence())
 	}
 }
+
+// TestRestoreFailureLeavesNoTenantStore pins that a failed restore takes back
+// the tenant store it created, so a retry does not meet an empty leftover.
+func TestRestoreFailureLeavesNoTenantStore(t *testing.T) {
+	when := time.Unix(1_700_000_000, 0).UTC()
+	mk := func(id string) model.Event {
+		return model.Event{Entity: &model.EntityEvent{
+			EventID: id, ChangeType: model.EntityCreated,
+			Entity: model.Entity{Type: model.TypeHost,
+				Identity: []model.KeyValue{{Key: "host.id", Value: model.StringValue(id)}}},
+			EventTime: when, RecordedAt: when, SchemaVersion: model.SchemaVersion,
+		}}
+	}
+	src := filepath.Join(t.TempDir(), "acme")
+	st, err := store.Open(src, store.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	segDir := t.TempDir()
+	sink := mustSink(t, segDir)
+	sh := logship.New(sink)
+	if aerr := st.Append(mk("e1"), mk("e2")); aerr != nil {
+		t.Fatal(aerr)
+	}
+	if _, serr := sh.Ship(context.Background(), "acme", st); serr != nil {
+		t.Fatal(serr)
+	}
+	if aerr := st.Append(mk("e3")); aerr != nil {
+		t.Fatal(aerr)
+	}
+	if _, serr := sh.Ship(context.Background(), "acme", st); serr != nil {
+		t.Fatal(serr)
+	}
+	_ = st.Close()
+	// Lose the first segment: the chain no longer starts at 0.
+	names, err := sink.List(context.Background(), "acme/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if strings.HasPrefix(n, "acme/0000000000000000-") {
+			if derr := sink.Delete(context.Background(), n); derr != nil {
+				t.Fatal(derr)
+			}
+		}
+	}
+
+	dst := t.TempDir()
+	if rerr := runRestoreLog([]string{"--from", segDir, "--data-dir", dst}, func(string) string { return "" }); rerr == nil {
+		t.Fatal("restore of a broken chain must error")
+	}
+	if _, serr := os.Stat(filepath.Join(dst, "acme")); !os.IsNotExist(serr) {
+		t.Errorf("a failed restore left %s behind (stat err %v)", filepath.Join(dst, "acme"), serr)
+	}
+}

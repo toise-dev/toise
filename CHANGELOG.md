@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A restore detects a lost end of chain.** The shipper writes a head marker
+  (`<tenant>/head`) with the last sequence it shipped, and `restore-log` fails,
+  naming the missing range, when the segments stop before it. Each tenant's
+  restore states the history it holds, a failed restore removes the tenant
+  directory it created, and compaction logs every base it writes and every
+  deletion it makes.
 - **`toise_logship_segments_total`, `toise_logship_events_total` and
   `toise_logship_last_shipped_timestamp_seconds`, per tenant, say whether
   shipped segments actually leave.** Failed passes were already counted, but

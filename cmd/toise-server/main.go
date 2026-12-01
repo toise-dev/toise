@@ -834,6 +834,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			target = "s3://" + cfg.LogShipS3Bucket
 		}
 		shipper := logship.New(sink)
+		shipper.SetLogger(logger)
 		annSink, aerr := annotationSyncTarget(cfg, sink)
 		if aerr != nil {
 			return fmt.Errorf("annotation sync target: %w", aerr)
@@ -1193,15 +1194,44 @@ func runRestoreLog(args []string, getenv func(string) string) error {
 }
 
 func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id string) error {
+	dir := filepath.Join(dataDir, id)
+	// A directory we created must never be left behind half-built, but one
+	// that existed before is never removed.
+	_, statErr := os.Stat(dir)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return fmt.Errorf("checking the restore target %s: %w", dir, statErr)
+	}
+	existed := statErr == nil
+
 	// A restore reconstructs previously-accepted events; it does not re-police
 	// vocabulary, so relax the type check (the events passed it once already).
 	scfg := store.DefaultConfig()
 	scfg.AcceptUnknownTypes = true
-	st, err := store.Open(filepath.Join(dataDir, id), scfg)
+	st, err := store.Open(dir, scfg)
 	if err != nil {
+		if !existed {
+			_ = os.RemoveAll(dir)
+		}
 		return err
 	}
-	defer func() { _ = st.Close() }()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = st.Close()
+		}
+	}()
+	// fail closes the store and removes the tenant directory only when this
+	// restore created it.
+	fail := func(err error) error {
+		closed = true
+		_ = st.Close()
+		if !existed {
+			if rerr := os.RemoveAll(dir); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("removing the partial restore at %s: %w", dir, rerr))
+			}
+		}
+		return err
+	}
 	if st.Sequence() > 0 {
 		return fmt.Errorf("destination store already holds %d events; restore into an empty data dir", st.Sequence())
 	}
@@ -1209,6 +1239,7 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 	const batchSize = 1000
 	batch := make([]model.Event, 0, batchSize)
 	count := 0
+	var firstAt time.Time
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -1219,7 +1250,11 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 		batch = batch[:0]
 		return nil
 	}
-	horizon, rerr := shipper.ReplayWithHorizon(ctx, id, func(ev model.Event) error {
+	report, rerr := shipper.ReplayChecked(ctx, id, func(ev model.Event) error {
+		if firstAt.IsZero() {
+			_, rec := ev.Times()
+			firstAt = rec
+		}
 		batch = append(batch, ev)
 		count++
 		if len(batch) >= batchSize {
@@ -1228,18 +1263,24 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 		return nil
 	})
 	if rerr != nil {
-		return rerr
+		return fail(rerr)
 	}
 	if ferr := flush(); ferr != nil {
-		return ferr
+		return fail(ferr)
 	}
-	if herr := st.RestorePruneHorizon(horizon); herr != nil {
-		return fmt.Errorf("setting prune horizon of tenant %s: %w", id, herr)
+	if herr := st.RestorePruneHorizon(report.Horizon); herr != nil {
+		return fail(fmt.Errorf("setting prune horizon of tenant %s: %w", id, herr))
 	}
-	if !horizon.IsZero() {
-		fmt.Printf("restored tenant %s -> %s (%d events, history from %s)\n", id, filepath.Join(dataDir, id), count, horizon.Format(time.RFC3339))
-	} else {
-		fmt.Printf("restored tenant %s -> %s (%d events)\n", id, filepath.Join(dataDir, id), count)
+	if !report.HeadChecked {
+		fmt.Printf("warning: tenant %s has no head marker (target written before 0.27): a lost end of chain cannot be detected\n", id)
+	}
+	switch {
+	case !report.Horizon.IsZero():
+		fmt.Printf("restored tenant %s -> %s (%d events, history from %s: the source had pruned what came before)\n", id, dir, count, report.Horizon.Format(time.RFC3339))
+	case !firstAt.IsZero():
+		fmt.Printf("restored tenant %s -> %s (%d events, history complete from %s)\n", id, dir, count, firstAt.Format(time.RFC3339))
+	default:
+		fmt.Printf("restored tenant %s -> %s (history empty)\n", id, dir)
 	}
 	return nil
 }
