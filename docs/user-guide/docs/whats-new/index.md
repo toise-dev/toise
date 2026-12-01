@@ -12,6 +12,24 @@ below. See the [API stability policy](../api-stability.md).
 
 ## Releases
 
+- [**0.26.0**](0.26.0.md) — 2026-11-16 — **the release that lets you decide how much history each tenant keeps, and who may write unlabeled data**.
+
+- [**0.25.0**](0.25.0.md) — 2026-11-13 — **the release that explains itself**.
+
+- [**0.24.0**](0.24.0.md) — 2026-11-09 — **the release that pages through a fleet without paying for the fleet**.
+
+- [**0.23.0**](0.23.0.md) — 2026-11-05 — **the release that puts a wall around writes and says what the server is doing**.
+
+- [**0.22.0**](0.22.0.md) — 2026-10-16 — **the release that makes the surface carry what the graph knows**.
+
+- [**0.21.0**](0.21.0.md) — 2026-10-14 — **the release that says where every edge came from**.
+
+- [**0.20.0**](0.20.0.md) — 2026-10-12 — **the release that lets a read surface enumerate**.
+
+- [**0.19.0**](0.19.0.md) — 2026-10-05 — **the release that puts a readable name on every entity and an owner on every ingest rejection**.
+
+- [**0.18.0**](0.18.0.md) — 2026-09-30 — **the release that makes the graph legible**.
+
 - [**0.17.0**](0.17.0.md) — 2026-09-21 — **the release that says what its
   answers are worth**: every entity carries an `identity_fingerprint` that is
   the same on every replica and survives a re-mint, and every read surface
