@@ -25,9 +25,13 @@ BASE=toise_${VERSION}_${OSARCH}.tar.gz
 
 curl -fsSLO https://github.com/toise-dev/toise/releases/download/${VERSION}/${BASE}
 curl -fsSLO https://github.com/toise-dev/toise/releases/download/${VERSION}/${BASE}.sha256
-sha256sum -c ${BASE}.sha256
+sha256sum -c ${BASE}.sha256    # on macOS: shasum -a 256 -c ${BASE}.sha256
 tar -xzf ${BASE}
 ```
+
+Up to v0.26.1 the `.sha256` file separates hash and name with a single space,
+which `shasum -c` on macOS refuses; compare the hash by hand there
+(`shasum -a 256 ${BASE}` against the file's first field).
 
 Each tarball contains `toise-server` and `toise-probe` (plus README, LICENSE, and
 CHANGELOG). Check what you extracted, then run it:
