@@ -48,13 +48,13 @@ jobs:
         with:
           # Build golangci-lint from source with the runner's Go toolchain
           # (install-mode: goinstall) instead of downloading the prebuilt
-          # binary. The prebuilt v2.12.2 is compiled with go1.25 and refuses
+          # binary. A prebuilt release may be compiled with an older Go and refuse
           # to lint a module targeting a newer Go ("the Go language version used
           # to build golangci-lint is lower than the targeted Go version"),
           # failing at config load before analysing any code. Compiling from
           # source here makes build version == target, so it loads.
           # Keep the version pinned for reproducibility.
-          version: v2.12.2
+          version: v2.14.0
           install-mode: goinstall
 
       # pkg/emit is a nested module (ADR 0027): the root run does not reach
@@ -63,6 +63,6 @@ jobs:
       - name: Run golangci-lint (pkg/emit module)
         uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8
         with:
-          version: v2.12.2
+          version: v2.14.0
           install-mode: goinstall
           working-directory: pkg/emit
