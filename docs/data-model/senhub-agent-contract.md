@@ -1578,7 +1578,14 @@ emitted**. One identity and a half is not two.
   set only when `sysDescr` alone leaves no doubt and absent otherwise; nothing is
   guessed. Expect it to be absent most of the time: a Windows SNMP service reports a
   build number that a server and a workstation release can share, and net-snmp on
-  Linux says nothing about the role. Omit the role when the evidence is ambiguous.
+  Linux says nothing about the role. A `host` also carries **`os.description`**,
+  holding `sysDescr` verbatim: that is what the machine says about its system, and
+  the OpenTelemetry key a reader already knows. **`os.type`** (OpenTelemetry values:
+  `linux`, `windows`, …) is set only when it is certain, for instance from a
+  `sysObjectID` under the Windows or net-snmp Linux branch, and absent otherwise.
+  On any other role neither is set: a switch's `sysDescr` describes firmware, not an
+  operating system, and stays in `sys.descr`. Omit the role when the evidence is
+  ambiguous.
   The full set rides beside it in **`senhub.network.device.capabilities`**, a list
   sorted byte-wise and deduplicated, over the LLDP (IEEE 802.1AB) capability vocabulary
   in lowercase: `other`, `repeater`, `bridge`, `wlan_access_point`, `router`,
