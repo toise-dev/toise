@@ -408,7 +408,7 @@ func (sh *Shipper) replayChecked(ctx context.Context, tenant string, apply func(
 	}
 	if headOK {
 		if chainEnd < head.Seq {
-			return ReplayReport{}, fmt.Errorf("logship: tenant %s: the shipped chain ends at %d but the head marker records %d; segments covering (%d, %d] are missing", tenant, chainEnd, head.Seq, chainEnd, head.Seq)
+			return ReplayReport{}, fmt.Errorf("logship: tenant %s: the shipped chain ends at %016x but the head marker records %016x; segments covering (%016x, %016x] are missing", tenant, chainEnd, head.Seq, chainEnd, head.Seq)
 		}
 		report.HeadChecked = true
 	}

@@ -677,6 +677,7 @@ tool describe_schema
     tenant_name string
   key_aliases []object
     entity_type string
+    kind string
     public string
     stored string
   relation_types []object

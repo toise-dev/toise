@@ -148,6 +148,9 @@ func entityObs(attrs pcommon.Map, when time.Time, strictVocab bool) (change.Enti
 	if verr != nil {
 		return change.EntityObservation{}, dropped, fmt.Errorf("%w: %w", errInvalidRecord, verr)
 	}
+	if kerr := model.CheckIdentityKeys(typ, ident); kerr != nil {
+		return change.EntityObservation{}, dropped, fmt.Errorf("%w: %w", errInvalidRecord, kerr)
+	}
 	var interval time.Duration
 	if v, present := attrs.Get(attrEntityInterval); present {
 		if v.Type() == pcommon.ValueTypeInt {

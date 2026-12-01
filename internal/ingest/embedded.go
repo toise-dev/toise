@@ -223,6 +223,12 @@ func embeddedRelations(attrs pcommon.Map, source change.EndpointRef, producer st
 				continue
 			}
 		}
+		if eerr := model.CheckRelationEndpoints(relType, source.Type, model.StoredType(toType)); eerr != nil {
+			if err == nil {
+				err = fmt.Errorf("%w: %w", errInvalidRecord, eerr)
+			}
+			continue
+		}
 		toID, idDropped := kvsFromMap(idv.Map(), key+"."+relDescEntityID, false)
 		dropped = append(dropped, idDropped...)
 		if len(toID) == 0 {

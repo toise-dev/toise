@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The OpenTelemetry convention types are checked, not only listed.** An
+  entity of one of these types whose identity keys are not the convention's is
+  refused, with the expected keys in the reason; `part_of` and `scheduled_on`
+  refuse an edge between the wrong types. A type the conventions define without
+  an identity is refused with that reason rather than as unknown. Labels and
+  `describe_type` use the public names, and `key_aliases` gains a `kind` field
+  and the `pod` to `k8s.pod` row.
+- **A refused or failed restore writes nothing it did not create.** A target
+  that already holds a store is refused before anything is opened, and a
+  failure in a pre-existing empty directory removes only what the restore
+  wrote. The missing range is printed in the hexadecimal of the segment names;
+  compaction logs base deletions, and the server logs its retention settings at
+  start.
 - **Keys that carried no namespace get one, and `pod` answers as `k8s.pod`.**
   On `network.interface`: `oper_state`, `admin_state`, `mtu`, `speed` and `mac`
   become `network.interface.operational_state`, `.admin_state`, `.mtu`,

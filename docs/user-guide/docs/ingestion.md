@@ -104,6 +104,17 @@ An edge whose endpoint will *never* arrive — a `same_as` naming an identity th
 no longer exists, for instance — costs one `Warn` per edge once the hold expires
 and nothing else: no event, no ingest error, nothing returned to the producer.
 
+The export that carried such an edge has already been acknowledged as a
+success, so **the producer is not told**. The drop is counted in
+`toise_discarded_relations_total{tenant, relation_type, from_type, to_type}`,
+which names the pair of types involved; alert on it per tenant, against its
+usual level. The commonest cause is an endpoint sent under other identity keys
+than the edge names: it never matches. For the OpenTelemetry convention types,
+an entity sent with identity keys other than the convention's is refused at
+ingest with the expected keys in the reason, and `part_of` and `scheduled_on`
+refuse an edge between the wrong types, so those mistakes surface to the
+producer instead of being dropped later.
+
 ## Liveness — explicit delete, interval backstop
 
 Liveness uses two mechanisms:

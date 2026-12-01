@@ -134,6 +134,17 @@ func KeyAliases() []KeyAlias {
 	return out
 }
 
+// TypeAliases returns the entity type names that exist under two spellings, as
+// stored to public pairs.
+func TypeAliases() [][2]string {
+	out := make([][2]string, 0, len(publicTypeAlias))
+	for stored, public := range publicTypeAlias {
+		out = append(out, [2]string{stored, public})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
+}
+
 // NormalizeKVs renames public key spellings to their stored spellings for the
 // given entity type, which may be given in either spelling (it is normalized
 // with StoredType first). When both spellings of one key are present, the

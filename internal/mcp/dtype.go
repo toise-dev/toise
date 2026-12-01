@@ -189,7 +189,7 @@ func describeEntityType(g Graph, typ string, ents []model.Entity) DescribeTypeOu
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%q is an entity type", typ)
+	fmt.Fprintf(&b, "%q is an entity type", out.Type)
 	if !out.Registered {
 		b.WriteString(" (not in the built-in registry)")
 	}

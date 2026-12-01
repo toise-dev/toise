@@ -196,7 +196,7 @@ func publicKeys(keys []string, rename func(string) string) []string {
 // digest; the identity stays in full because the name is not a key (#378).
 func label(e model.Entity) string {
 	var b strings.Builder
-	b.WriteString(e.Type)
+	b.WriteString(model.PublicType(e.Type))
 	if name := model.LabelName(e); name != "" {
 		b.WriteByte(' ')
 		b.WriteString(name)
@@ -204,7 +204,7 @@ func label(e model.Entity) string {
 	for _, kv := range e.Identity {
 		val, _ := valueString(kv.Value)
 		b.WriteByte(' ')
-		b.WriteString(kv.Key)
+		b.WriteString(model.PublicKey(e.Type, kv.Key))
 		b.WriteByte('=')
 		b.WriteString(val)
 	}
