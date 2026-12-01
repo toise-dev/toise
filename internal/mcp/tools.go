@@ -64,6 +64,7 @@ func (s *Server) findEntities(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	if err != nil {
 		return nil, FindEntitiesOutput{}, err
 	}
+	in.Type = model.StoredType(in.Type)
 	limit := clampLimit(in.Limit)
 	// Without an attribute filter the projection pages for us and materializes
 	// only the page. With one, every candidate must be examined before the page
@@ -141,7 +142,7 @@ func noMatchReason(g Graph, typ string, match map[string]string) string {
 	var b strings.Builder
 	counts := g.CountByType()
 	if typ != "" {
-		b.WriteString("nothing matched among the " + strconv.Itoa(counts[typ]) + " live " + typ + " entities")
+		b.WriteString("nothing matched among the " + strconv.Itoa(counts[typ]) + " live " + model.PublicType(typ) + " entities")
 		if counts[typ] == 0 {
 			b.WriteString(" (this graph holds none of that type at all)")
 		}
@@ -169,9 +170,9 @@ func noMatchReason(g Graph, typ string, match map[string]string) string {
 		case len(carriers) == 0:
 			b.WriteString(". No entity type in this graph carries " + k + " at all")
 		case typ != "" && len(carriers) == 1 && carriers[0] == typ:
-			b.WriteString(". " + k + " exists on " + typ + ", so the key is right and the value is not present")
+			b.WriteString(". " + k + " exists on " + model.PublicType(typ) + ", so the key is right and the value is not present")
 		default:
-			b.WriteString(". " + k + " is carried by " + strings.Join(carriers, ", ") + " — ask describe_type on those before concluding the fact is absent")
+			b.WriteString(". " + k + " is carried by " + strings.Join(publicTypes(carriers), ", ") + " — ask describe_type on those before concluding the fact is absent")
 		}
 	}
 	b.WriteString(". ")
@@ -202,7 +203,16 @@ func typesCarryingKey(g Graph, key string) []string {
 	return out
 }
 
+func publicTypes(types []string) []string {
+	out := make([]string, len(types))
+	for i, t := range types {
+		out[i] = model.PublicType(t)
+	}
+	return out
+}
+
 func hasKey(e model.Entity, key string) bool {
+	key = model.StoredKey(e.Type, key)
 	for _, kv := range e.Identity {
 		if kv.Key == key {
 			return true
@@ -826,7 +836,7 @@ func (f changeFilter) keepScope(ev model.Event) bool {
 		if ev.Entity == nil {
 			return false
 		}
-		if !ev.Entity.Entity.MatchAll(f.match) {
+		if !ev.Entity.Entity.MatchAllAliased(f.match) {
 			return false
 		}
 	}
@@ -1009,6 +1019,7 @@ type DescribeSchemaOutput struct {
 	// criticality, location, lifecycle) that may decorate any entity; it is
 	// constant, not derived from the graph, so the consumer learns what it can
 	// filter on even before any producer emits these keys.
+	KeyAliases           []KeyAliasInfo            `json:"key_aliases" jsonschema:"attribute keys that exist under two spellings: stored is the historic one, public is the one every answer shows. Filters accept both. An empty entity_type means a relation attribute"`
 	GovernanceAttributes []GovernanceAttributeInfo `json:"governance_attributes" jsonschema:"operator-supplied descriptive attributes that may appear on any entity and can be filtered via find_entities (advisory; an entity carries them only if its producer emits them)"`
 }
 
@@ -1025,6 +1036,7 @@ func (s *Server) describeSchema(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 			entTypes[i].DisplayNameAbsent = true
 		}
 	}
+	entTypes = publicTypeCounts(entTypes)
 	relTypes := sortedCounts(relationCounts(g.ListRelations("", "", "")))
 	out := DescribeSchemaOutput{
 		EntityTypes:          entTypes,
@@ -1032,10 +1044,27 @@ func (s *Server) describeSchema(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 		TotalEntities:        g.EntityCount(),
 		TotalRelations:       g.RelationCount(),
 		GovernanceAttributes: governanceVocabulary(),
+		KeyAliases:           keyAliasInfo(),
 	}
 	out.Description = describe(out)
 	out.Graph = s.graphMeta(g, in.AsOf)
 	return nil, out, nil
+}
+
+// KeyAliasInfo is one row of the alias table.
+type KeyAliasInfo struct {
+	EntityType string `json:"entity_type,omitempty"`
+	Public     string `json:"public"`
+	Stored     string `json:"stored"`
+}
+
+func keyAliasInfo() []KeyAliasInfo {
+	src := model.KeyAliases()
+	out := make([]KeyAliasInfo, len(src))
+	for i, a := range src {
+		out[i] = KeyAliasInfo{EntityType: model.PublicType(a.EntityType), Public: a.Public, Stored: a.Stored}
+	}
+	return out
 }
 
 // governanceVocabulary maps the model's advisory governance registry to the

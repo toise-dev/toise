@@ -40,23 +40,32 @@ func valueToGQL(v model.Value) (string, generated.ValueType) {
 	}
 }
 
-func attrsToGQL(kvs []model.KeyValue) []generated.Attribute {
+func attrsToGQLWith(kvs []model.KeyValue, rename func(string) string) []generated.Attribute {
 	out := make([]generated.Attribute, len(kvs))
 	for i, kv := range kvs {
 		val, vt := valueToGQL(kv.Value)
-		out[i] = generated.Attribute{Key: kv.Key, Value: val, Type: vt}
+		out[i] = generated.Attribute{Key: rename(kv.Key), Value: val, Type: vt}
+	}
+	return out
+}
+
+func publicKeys(keys []string, rename func(string) string) []string {
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = rename(k)
 	}
 	return out
 }
 
 func entityToGQL(e model.Entity, deleted bool) *generated.Entity {
+	rename := func(k string) string { return model.PublicKey(e.Type, k) }
 	return &generated.Entity{
 		ID:                  string(e.ID),
 		IdentityFingerprint: e.IdentityHash(),
 		DisplayName:         model.DisplayName(e),
-		Type:                e.Type,
-		Identity:            attrsToGQL(e.Identity),
-		Attributes:          attrsToGQL(e.Attributes),
+		Type:                model.PublicType(e.Type),
+		Identity:            attrsToGQLWith(e.Identity, rename),
+		Attributes:          attrsToGQLWith(e.Attributes, rename),
 		SchemaURL:           e.SchemaURL,
 		Deleted:             deleted,
 	}
@@ -68,7 +77,7 @@ func relationToGQL(r model.Relation) *generated.Relation {
 		Type:       r.Type,
 		FromID:     string(r.From),
 		ToID:       string(r.To),
-		Attributes: attrsToGQL(r.Attributes),
+		Attributes: attrsToGQLWith(r.Attributes, model.PublicRelationKey),
 		Structural: r.Structural,
 	}
 }
@@ -86,7 +95,7 @@ func eventToChangeGQL(ev model.Event) *generated.ChangeEvent {
 		ce.Scope = strPtrOrNil(ee.Scope)
 		ce.SchemaVersion = ee.SchemaVersion
 		if ee.ChangedKeys != nil {
-			ce.ChangedKeys = ee.ChangedKeys
+			ce.ChangedKeys = publicKeys(ee.ChangedKeys, func(k string) string { return model.PublicKey(ee.Entity.Type, k) })
 		}
 		if ee.DeleteReason != "" {
 			r := ee.DeleteReason
@@ -107,7 +116,7 @@ func eventToChangeGQL(ev model.Event) *generated.ChangeEvent {
 		ce.Scope = strPtrOrNil(re.Scope)
 		ce.SchemaVersion = re.SchemaVersion
 		if re.ChangedKeys != nil {
-			ce.ChangedKeys = re.ChangedKeys
+			ce.ChangedKeys = publicKeys(re.ChangedKeys, model.PublicRelationKey)
 		}
 		if re.DeleteSource != model.DeleteSourceUnknown {
 			src := string(re.DeleteSource)

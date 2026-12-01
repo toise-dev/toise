@@ -192,7 +192,7 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 	}
 	typ := ""
 	if filter != nil && filter.Type != nil {
-		typ = *filter.Type
+		typ = model.StoredType(*filter.Type)
 	}
 	if filter == nil || len(filter.Match) == 0 {
 		var afterFP string
@@ -229,7 +229,7 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 	}
 	kept := make([]model.Entity, 0, len(all))
 	for _, e := range all {
-		if e.MatchAll(want) {
+		if e.MatchAllAliased(want) {
 			kept = append(kept, e)
 		}
 	}
@@ -497,7 +497,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 				}
 				ev, resolved = rev, true
 			}
-			if ev.Entity == nil || !ev.Entity.Entity.MatchAll(want) {
+			if ev.Entity == nil || !ev.Entity.Entity.MatchAllAliased(want) {
 				return nil
 			}
 		}
@@ -599,7 +599,7 @@ func (r *subscriptionResolver) EntityChanged(ctx context.Context, filter *genera
 		if filter == nil {
 			return true
 		}
-		if filter.EntityType != nil && ev.Entity.Entity.Type != *filter.EntityType {
+		if filter.EntityType != nil && ev.Entity.Entity.Type != model.StoredType(*filter.EntityType) {
 			return false
 		}
 		if filter.ChangeType != nil && changeTypeGQL[ev.Entity.ChangeType] != *filter.ChangeType {

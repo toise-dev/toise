@@ -947,7 +947,7 @@ net.on('doubleClick',p=>{ if(!folded || !p.nodes || !p.nodes.length) return;
 const LAYERS=[
   ['network',   ['network.device','network.interface','network.segment']],
   ['machines',  ['host','compute.vm']],
-  ['workloads', ['service.instance','service.listener','container','pod','db','process']],
+  ['workloads', ['service.instance','service.listener','container','pod','k8s.pod','db','process']],
   ['addressing',['network.address','network.route','network.endpoint']],
 ];
 function layerTypes(name){ const l=LAYERS.find(x=>x[0]===name); return l?l[1]:[]; }
