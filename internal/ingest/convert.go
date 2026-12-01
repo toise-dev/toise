@@ -122,6 +122,7 @@ func entityObs(attrs pcommon.Map, when time.Time, strictVocab bool) (change.Enti
 	if !ok {
 		return change.EntityObservation{}, nil, fmt.Errorf("%w: missing %s", errInvalidRecord, attrEntityType)
 	}
+	typ = model.StoredType(typ)
 	// Identity stays scalar by contract (ADR 0018): a nested value in entity.id is
 	// dropped and surfaced, never hashed. The description carries the full AnyValue.
 	ident, identDropped, ok := mapAttr(attrs, attrEntityID, false)
@@ -129,6 +130,8 @@ func entityObs(attrs pcommon.Map, when time.Time, strictVocab bool) (change.Enti
 		return change.EntityObservation{}, identDropped, fmt.Errorf("%w: missing or empty %s", errInvalidRecord, attrEntityID)
 	}
 	descriptive, descDropped, _ := mapAttr(attrs, attrEntityDesc, true)
+	ident = model.NormalizeKVs(typ, ident)
+	descriptive = model.NormalizeKVs(typ, descriptive)
 	dropped := make([]string, 0, len(identDropped)+len(descDropped))
 	dropped = append(dropped, identDropped...)
 	dropped = append(dropped, descDropped...)

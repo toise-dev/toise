@@ -675,6 +675,10 @@ tool describe_schema
     relations int
     tenant string
     tenant_name string
+  key_aliases []object
+    entity_type string
+    public string
+    stored string
   relation_types []object
     count int
     display_name_absent bool

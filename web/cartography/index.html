@@ -273,7 +273,7 @@ const PALETTE=["#a8c2ff","#e9efff","#fbf4dd","#ffdf8f","#ffb46a","#ff8d6d","#8fa
 // Internal type names are the model's vocabulary, not a reader's. A fallback to the
 // raw name keeps an unknown type visible rather than silently unlabelled.
 const TYPE_LABEL={
-  host:'Host', 'compute.vm':'Virtual machine', container:'Container', pod:'Pod',
+  host:'Host', 'compute.vm':'Virtual machine', container:'Container', pod:'Pod', 'k8s.pod':'Pod',
   'service.instance':'Service', 'service.listener':'Listening port', 'host.service':'System unit',
   db:'Database', 'network.interface':'Interface', 'network.address':'IP address',
   'network.segment':'Network', 'network.device':'Network device', 'network.endpoint':'Endpoint',
@@ -1065,7 +1065,7 @@ askQ.addEventListener('keydown',e=>{ if((e.ctrlKey||e.metaKey)&&e.key==='Enter')
 // rebuild(), so the set of known types is taken from the entities themselves.
 const VIEWS={
   vNet:['network.interface','network.address','network.segment','network.device','network.endpoint','network.route','network.neighbor'],
-  vHosts:['host','compute.vm','container','pod'],
+  vHosts:['host','compute.vm','container','pod','k8s.pod'],
   vApps:['service.instance','service.listener','db','cloud.resource'],
 };
 // The chosen view is remembered and re-applied on every redraw, not filled once at
@@ -1159,7 +1159,7 @@ net.on('doubleClick',p=>{ if(!folded || !p.nodes || !p.nodes.length) return;
 const LAYERS=[
   ['network',   ['network.device','network.interface','network.segment']],
   ['machines',  ['host','compute.vm']],
-  ['workloads', ['service.instance','service.listener','container','pod','db','process']],
+  ['workloads', ['service.instance','service.listener','container','pod','k8s.pod','db','process']],
   ['addressing',['network.address','network.route','network.endpoint']],
 ];
 function layerTypes(name){ const l=LAYERS.find(x=>x[0]===name); return l?l[1]:[]; }

@@ -102,6 +102,7 @@ nav:
       - MCP for AI assistants: querying/mcp.md
       - Debug UI: querying/debug-ui.md
   - Data model: data-model.md
+  - Key names: key-names.md
   - API stability: api-stability.md
   - Operations:
       - Deployment tiers & SaaS: operations/saas.md
