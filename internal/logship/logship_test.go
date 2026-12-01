@@ -127,7 +127,13 @@ func TestReplayDetectsGapAndOverlap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		names, _ := sink.List(ctx, "acme/")
+		var names []string
+		all, _ := sink.List(ctx, "acme/")
+		for _, n := range all {
+			if isSegmentName(n) {
+				names = append(names, n)
+			}
+		}
 		if len(names) != 3 {
 			t.Fatalf("want 3 segments, got %d", len(names))
 		}

@@ -3,6 +3,7 @@ package logship
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestShipWritesCompressedSegment(t *testing.T) {
 			found = append(found, n)
 		}
 	}
-	if len(found) != 1 || len(names) != 1 {
+	if len(found) != 1 || len(names) != 2 || !slices.Contains(names, headName("t")) {
 		t.Fatalf("sink holds %v, want exactly one .seg.zst name", names)
 	}
 
