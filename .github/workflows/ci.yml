@@ -36,7 +36,7 @@ jobs:
 
       - name: Report the toolchain that actually builds
         # setup-go@v5 reads only the `go` directive from go.mod, so the step
-        # above installs and prints 1.26.9 while the build switches to the
+        # above installs and prints the `go` directive version while the build uses the
         # `toolchain` version. Without this line the log contradicts the
         # toolchain the binaries are built with (GO-2026-6809).
         run: |
@@ -47,9 +47,11 @@ jobs:
         # The golang image sets GOTOOLCHAIN=local, so it would build with its own
         # Go and the image binary would differ from the release archive.
         run: |
-          want=$(sed -n "s/^toolchain go//p" go.mod)
+          # go mod tidy drops a toolchain line equal to the go directive, so
+          # resolve it the way make check does: toolchain line, else directive.
+          want=$(sh scripts/go-toolchain.sh)
           got=$(sed -n "s/^FROM golang:\([0-9.]*\) AS build/\1/p" Dockerfile)
-          test "$want" = "$got" || { echo "Dockerfile golang:$got, go.mod toolchain go$want" >&2; exit 1; }
+          test -n "$want" && test "$want" = "go$got" || { echo "Dockerfile golang:$got, go.mod toolchain $want" >&2; exit 1; }
 
       - name: Download dependencies
         run: go mod download

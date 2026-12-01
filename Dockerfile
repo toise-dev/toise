@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- build stage -------------------------------------------------------------
-FROM golang:1.26.11 AS build
+FROM golang:1.27.4 AS build
 WORKDIR /src
 
 # Cache modules first. The main module requires the published pkg/emit tag
