@@ -26,8 +26,14 @@ question here is what time each event carries.
 
 Every event carries **two timestamps**, and they are not interchangeable.
 
-- **`event_time`** — when the fact became true in the real world. Supplied by
-  the producer (e.g. senhub-agent, or any OTel producer) from its source.
+- **`event_time`** — when the producer observed the fact. Supplied by the
+  producer (e.g. senhub-agent, or any OTel producer) from its source. The fact
+  became true at some point before it, within the producer's collection
+  interval.
+
+  *Amended 2026-12: `event_time` is the observation time, as in the
+  OpenTelemetry entity-events specification. It was first written here as the
+  time the fact became true, which no polling producer can know.*
 - **`recorded_at`** — when Toise recorded the event. Stamped by toise-server at
   ingestion.
 

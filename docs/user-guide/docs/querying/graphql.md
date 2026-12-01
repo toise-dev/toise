@@ -93,7 +93,7 @@ type Relation {
 type ChangeEvent {
   id: ID!
   changeType: ChangeType!   # see the change taxonomy below
-  eventTime: String!        # when it became true in reality (RFC 3339)
+  eventTime: String!        # when the producer observed it (RFC 3339)
   recordedAt: String!       # when Toise recorded it (RFC 3339)
   changedKeys: [String!]!
   entity: Entity            # set for entity events
@@ -161,8 +161,9 @@ sizes: `50` for `entities`/`relations`, `100` for
 
 Every `ChangeEvent` carries two times:
 
-- **`eventTime`** — when the fact became true in the real world (from the
-  producer).
+- **`eventTime`** — when the producer observed the fact (from the producer); the
+  fact became true at some point before it, within the producer's collection
+  interval.
 - **`recordedAt`** — when Toise recorded it. The two differ for late or
   retroactive events.
 

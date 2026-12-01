@@ -401,6 +401,16 @@ standardizes no network entities, only `network.*` span/metric attributes) is:
 | `network.interface` (a port) | `{network.device.id, network.interface.name}` | `oper_state` (state key), `speed`, … | `has_interface` (device→interface) |
 | `network.route` | `{network.device.id, route.destination, next_hop.ip}` (destination as canonical CIDR) | `metric`, `route.protocol`, the egress `network.interface.name` | `has_route` (device→route) |
 
+**Divergence from semantic-conventions#4369 (open).** That proposal identifies an
+interface by a `network.interface.id` shared across observers, and an observer that
+cannot obtain one does not report the interface. Toise identifies an interface by
+its owner plus its name: `{host.id, network.interface.name}` on a host,
+`{network.device.id, network.interface.name}` on a polled device. Host agents and
+SNMP pollers read the name and the owner, and neither has a shared inventory to take
+an id from; specification#5361 proposes this kind of owner-scoped identity. If #4369
+settles on a shared id, Toise will carry it as a descriptive attribute; changing the
+identity keys would be a schema version change.
+
 **The next hop is part of a route's identity and is not repeated as an attribute.**
 RFC 2096 indexes `ipCidrRouteEntry` on the next hop and makes the interface an
 ordinary column, and without it a host with two uplinks has two `0.0.0.0/0` entries

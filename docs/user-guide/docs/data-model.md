@@ -69,16 +69,21 @@ their logical entity IDs (`from`, `to`). It carries a **`structural`** flag
 marking whether its appearance or disappearance is significant (alertable)
 rather than merely descriptive.
 
-Relations are **attribute-free on the wire**: anything that would describe *how*
-two things relate becomes an **entity** instead (a port is a `network.interface`,
+Relations are **attribute-free on the wire**, with one exception: a `same_as`
+identity belief carries `confidence` (0–1) and `basis`. These two attributes are
+a Toise extension, not OpenTelemetry semantic conventions; Toise stores them as
+sent and groups on `confidence` ≥ 0.9 for the canonical view. Anything else that
+would describe *how* two things relate becomes an **entity** instead (a port is a `network.interface`,
 a route is a `network.route`). See [Ingesting data](ingestion.md#relationships-are-embedded).
 
 ## Bi-temporality
 
 Every event carries **two timestamps**, and they are not interchangeable:
 
-- **`event_time`** — when the fact became true in the real world, supplied by the
-  producer.
+- **`event_time`** — when the producer observed the fact, supplied by the
+  producer. The fact became true at some point before it, within the producer's
+  collection interval; `get_entity` and `entity_history` give that interval as
+  `resolution`.
 - **`recorded_at`** — when Toise recorded the event, stamped at ingestion. Never
   taken from the producer.
 

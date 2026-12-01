@@ -28,8 +28,10 @@ into Toise's internal event model; everything downstream is Toise's own model.
 
 Toise classifies each `LogRecord` by its **`EventName`**: a record whose
 EventName is `entity.state` or `entity.delete` is an entity event; any other
-record is ignored. This follows the **merged** OpenTelemetry entity-events spec
-(`specification/entities/entity-events.md`, merged 2026-06-04).
+record is ignored. This follows the OpenTelemetry entity-events specification
+(`specification/entities/entity-events.md`, merged 2026-06-04), which is still at
+**Development** status upstream; see
+[API stability](api-stability.md#following-the-upstream-entity-events-spec).
 
 | Carrier | Type | Required | Meaning |
 | --- | --- | --- | --- |

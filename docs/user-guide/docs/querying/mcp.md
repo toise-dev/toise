@@ -20,7 +20,7 @@ and OTLP servers and just reads the given data directory.
 
 ## The tools
 
-The assistant sees twelve typed tools. Each carries a rich description and examples
+The assistant sees thirteen typed tools. Each carries a rich description and examples
 so the model picks the right one, and each returns **structured, name-bearing**
 results — ids carry human labels and types — so a single call answers the
 question without a second lookup.

@@ -68,8 +68,11 @@ or disappearance is significant (structural) rather than merely descriptive (see
 Every event carries **two timestamps**, and they are not interchangeable (see
 [ADR 0005](../architecture/adr/0005-bi-temporal-event-model.md)):
 
-- **`event_time`** — when the fact became true in the real world, supplied by
-  the producer (e.g. senhub-agent or any OTel producer) from its source.
+- **`event_time`** — when the producer observed the fact, supplied by the
+  producer (e.g. senhub-agent or any OTel producer) from its source. The fact
+  became true at some point before it, within the producer's collection
+  interval; `get_entity` and `entity_history` give that interval as
+  `resolution`.
 - **`recorded_at`** — when Toise recorded the event, stamped by toise-server at
   ingestion.
 

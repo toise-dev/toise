@@ -112,8 +112,8 @@ every observation is an event in a bi-temporal log.
 
 ## Two clocks
 
-Every change carries an **event time** (when it became true in the world, from
-the producer) and a **recorded-at** time (when Toise saw it). Ask "the world as
+Every change carries an **event time** (when the producer observed it; the change
+happened within its collection interval before) and a **recorded-at** time (when Toise saw it). Ask "the world as
 it was last Tuesday" with ` + "`as_of`" + ` on any reading tool; ask "what Toise
 *knew* at an instant" with ` + "`as_known_at`" + ` on entity_history.
 
