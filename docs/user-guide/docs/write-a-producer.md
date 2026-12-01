@@ -164,7 +164,8 @@ survive jitter and a missed beat.
 
 Relationships ride **embedded** on the source entity (the one that carries them
 in `Relationships`); removal is by absence on the next `State`. Embedded edges are
-**attribute-free** — anything describing *how* two things relate becomes an entity
+**attribute-free** except `same_as`, whose `confidence` and `basis` are a Toise
+extension (below) — anything describing *how* two things relate becomes an entity
 (a port is a `network.interface`, a route a `network.route`). See
 [Ingesting data](ingestion.md#relationships-are-embedded).
 

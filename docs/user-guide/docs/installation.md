@@ -19,7 +19,7 @@ per platform with a `.sha256` sidecar, named
 Download the one for your platform, verify it, and extract:
 
 ```bash
-VERSION=v0.6.0          # the release you want
+VERSION=v0.26.1         # the release you want
 OSARCH=linux_amd64      # or linux_arm64, darwin_amd64, darwin_arm64
 BASE=toise_${VERSION}_${OSARCH}.tar.gz
 
@@ -51,7 +51,7 @@ tagged with the version and `latest`:
 docker run --rm \
   -p 8080:8080 -p 4317:4317 \
   -v toise-data:/data \
-  ghcr.io/toise-dev/toise:v0.6.0      # or :latest
+  ghcr.io/toise-dev/toise:v0.26.1     # or :latest
 ```
 
 The container serves the HTTP surface (GraphQL/MCP/debug UI) on `8080` and OTLP/gRPC

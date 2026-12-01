@@ -1159,7 +1159,7 @@ attributes**. So anything a producer would have hung on an edge becomes an
   interface — spelled **`network.interface.name`**, the same key the interface
   entity is identified by — ride as descriptive attributes. `next_hop.ip` is
   identity and is **not** repeated as an attribute. `next_hop_via` (route→address)
-  and `bound_to` (interface→address) link to the shared `network.address`, subject
+  and `bound_to` (address→interface) link to the shared `network.address`, subject
   to the rule below.
 
   **The next hop is part of the identity and the egress interface is not**, and that

@@ -350,7 +350,7 @@ func (s *Server) register(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "entity_history",
 		Description: "Return the timeline of changes for one entity, oldest first. Optionally " +
-			"bound it with since/until (RFC 3339, in event-time — when changes became true). " +
+			"bound it with since/until (RFC 3339, in event-time — when a producer observed each change). " +
 			"Set as_known_at for an audit view: only what Toise had recorded by that instant. " +
 			"Heartbeats (entity.unchanged) are excluded and the result is bounded by limit " +
 			"(newest kept) unless asked otherwise; the digest reports totals per change type. " +
