@@ -39,3 +39,9 @@ keeps Toise's frozen set (`up`, `down`, `testing`, `unknown`, `dormant`,
 in a release that says so.
 
 `describe_schema` returns this table as `key_aliases`.
+
+**Metrics keep the stored names.** Prometheus labels that carry a type or a
+key (`toise_entities`, `toise_discarded_relations_total`, the ingest counters,
+and the others) use the stored spelling: a pod is counted as `pod`. Dashboards
+and alert rules keep working across the upgrade, and nothing in a metric
+changes name.
