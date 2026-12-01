@@ -33,4 +33,9 @@ The values do not change. In particular `network.interface.operational_state`
 keeps Toise's frozen set (`up`, `down`, `testing`, `unknown`, `dormant`,
 `not_present`, `lower_layer_down`).
 
+**Known divergence.** The OpenTelemetry proposal spells two of these values
+`notPresent` and `lowerLayerDown`. Toise keeps `not_present` and
+`lower_layer_down` until the specification is stable, and will align them then,
+in a release that says so.
+
 `describe_schema` returns this table as `key_aliases`.
