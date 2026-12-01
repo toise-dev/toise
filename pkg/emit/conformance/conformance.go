@@ -241,12 +241,28 @@ var beliefConfidenceByBasis = map[string]float64{
 func checkSameAsBelief(where string, m pcommon.Map) []Problem {
 	var out []Problem
 
-	basis, hasBasis := m.Get(wire.RelBasis)
+	// Toise 0.27 keeps the new spelling when both are sent and drops the
+	// historic one, so a producer sending both is told which value counts.
+	for _, pair := range [][2]string{{wire.RelToiseConfidence, wire.RelConfidence}, {wire.RelToiseBasis, wire.RelBasis}} {
+		if _, n := m.Get(pair[0]); n {
+			if _, o := m.Get(pair[1]); o {
+				out = append(out, Problem{Record: where, Issue: fmt.Sprintf("same_as carries both %s and %s; Toise keeps %s and ignores %s, so send one", pair[0], pair[1], pair[0], pair[1]), Advisory: true})
+			}
+		}
+	}
+
+	basis, hasBasis := m.Get(wire.RelToiseBasis)
+	if !hasBasis {
+		basis, hasBasis = m.Get(wire.RelBasis)
+	}
 	if !hasBasis || strings.TrimSpace(basis.Str()) == "" {
 		out = append(out, Problem{Record: where, Issue: "same_as edge has no basis; the belief is usable but a reader cannot tell what it rests on, which is the half a human or an LLM reads", Advisory: true})
 	}
 
-	v, ok := m.Get(wire.RelConfidence)
+	v, ok := m.Get(wire.RelToiseConfidence)
+	if !ok {
+		v, ok = m.Get(wire.RelConfidence)
+	}
 	if !ok {
 		return append(out, Problem{Record: where, Issue: "same_as edge has no confidence; Toise stores the edge and the canonical overlay collapses only edges with a confidence in [0,1], so this belief is inert and nothing reports it"})
 	}
@@ -283,7 +299,9 @@ func checkSameAsBelief(where string, m pcommon.Map) []Problem {
 // as provenance, and withdrawing acceptance would narrow the wire contract.
 func checkResolvesToBelief(where string, m pcommon.Map) []Problem {
 	if _, ok := m.Get(wire.RelConfidence); !ok {
-		return nil
+		if _, ok := m.Get(wire.RelToiseConfidence); !ok {
+			return nil
+		}
 	}
 	return []Problem{{Record: where, Issue: "resolves_to carries a confidence, which is accepted and stored but read by nothing: no grouping and no path decision uses it, so only the basis is of any use here", Advisory: true}}
 }
@@ -350,8 +368,10 @@ func checkMAC(out *[]Problem, where, field string, m pcommon.Map) {
 				"emitting another rendering in production must coordinate the change — it re-keys every entity whose "+
 				"identity carries a MAC", field, key, got)})
 	}
-	if v, ok := m.Get(wire.IdentityMAC); ok && v.Type() == pcommon.ValueTypeStr && !isCanonicalMAC(v.Str()) {
-		flag(wire.IdentityMAC, v.Str())
+	for _, macKey := range []string{wire.IdentityMAC, wire.IdentityToiseMAC, wire.InterfacePhysicalAddress} {
+		if v, ok := m.Get(macKey); ok && v.Type() == pcommon.ValueTypeStr && !isCanonicalMAC(v.Str()) {
+			flag(macKey, v.Str())
+		}
 	}
 	// Only the mac: rung of a device id is a MAC; the other rungs are serials,
 	// engine ids and names, and judging them against this form would be wrong.

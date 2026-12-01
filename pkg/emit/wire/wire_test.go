@@ -16,11 +16,11 @@ func TestVocabularyLists(t *testing.T) {
 		{
 			what: "entity type",
 			list: EntityTypes(),
-			want: []string{TypeHost, TypeProcess, TypeNetworkInterface, TypeNetworkAddress,
+			want: append([]string{TypeHost, TypeProcess, TypeNetworkInterface, TypeNetworkAddress,
 				TypeNetworkRoute, TypeServiceListener, TypeServiceInstance, TypeDatabase,
 				TypeNetworkDevice, TypeNetworkEndpoint, TypeComputeVM, TypeContainer,
 				TypePod, TypeK8sNode, TypeNetworkSegment, TypeNetworkNeighbor,
-				TypeHostService, TypeCloudResource, TypeHostSoftware},
+				TypeHostService, TypeCloudResource, TypeHostSoftware}, SemconvEntityTypes...),
 		},
 		{
 			what: "relation type",
@@ -29,7 +29,8 @@ func TestVocabularyLists(t *testing.T) {
 				RelTypeListensOn, RelTypeMonitors, RelTypeHasRoute, RelTypeConnectedTo,
 				RelTypeDependsOn, RelTypeSameAs, RelTypeAttachedTo, RelTypeHasSegment, RelTypeInstalledOn,
 				RelTypeNeighborOf, RelTypeResolvesTo, RelTypeAggregatedInto,
-				RelTypeRoutesVia, RelTypeForwardsTo, RelTypeAdjacentTo},
+				RelTypeRoutesVia, RelTypeForwardsTo, RelTypeAdjacentTo,
+				RelTypePartOf, RelTypeScheduledOn},
 		},
 	} {
 		seen := map[string]bool{}
