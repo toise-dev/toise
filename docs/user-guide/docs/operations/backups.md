@@ -131,6 +131,22 @@ Segments are fetched **32 at a time** and applied in order; the whole chain is c
 
 Toise is single-writer and the live graph is **derivable** (producers re-assert every heartbeat), so read HA needs no clustering: run **N identical instances** behind a load balancer, each ingesting the same OTLP fan-out and rebuilding its own projection (the "run two Prometheus" pattern). Point live queries at any replica; point **history/time-travel** queries at a node backed by the durable log. No Raft, no ring (ADR 0029).
 
+### Shipping from every replica
+
+Each replica numbers its own event log, so a segment chain belongs to one replica. **Never point two replicas at the same segment prefix**: each derives its cursor from the highest sequence already in the target, and the result is a mixed chain that a restore refuses. A replica that does not ship is not backed up at all.
+
+To back up every replica, give each its own `log_shipping_s3_prefix` in the same bucket, and restore from whichever chain is freshest. The target then holds one copy per replica; bound it with `log_shipping_retention`.
+
+Operator annotations travel through the same target, under `<prefix>/annotations/`, and replicas converge on them by meeting there. With one segment prefix per replica they would no longer meet, so set `log_shipping_s3_annotations_prefix` to one shared value on every replica:
+
+```
+# replica A                                 # replica B
+log_shipping_s3_prefix: replica-a           log_shipping_s3_prefix: replica-b
+log_shipping_s3_annotations_prefix: shared  log_shipping_s3_annotations_prefix: shared
+```
+
+Each sync pass pushes every annotation the replica holds that the shared prefix lacks, so after a switch the new prefix receives everything the syncing replicas hold. An annotation that exists only under the old prefix, because the replica that wrote it no longer syncs, is not carried over.
+
 ### What replicas agree on — and what they legitimately do not
 
 Two replicas of the same fan-out **converge on stable topology**: hosts,
