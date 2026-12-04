@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   except toward a loopback address. A replay test pins what the
   scenario emits and what impact makes of it.
 
+### Fixed
+
+- **A clean shutdown ships the log tail.** Log shipping ran only on its
+  ticker, so a planned stop left every event written since the last tick out
+  of the backup until the next start. On shutdown the server now ships each
+  tenant's tail once more, within ten seconds in all; a tenant it cannot
+  reach in time is logged by name. Events still arriving during that last
+  ship wait for the next start, as before. A ship interrupted mid-write,
+  landed or not, resumes from the sink without a gap or an overlap.
+
 ## [0.28.0] - 2026-12-04
 
 ### Added

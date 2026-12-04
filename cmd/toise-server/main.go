@@ -847,6 +847,14 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			for {
 				select {
 				case <-ctx.Done():
+					stacks := reg.Stacks()
+					targets := make([]shipTarget, 0, len(stacks))
+					for _, st := range stacks {
+						targets = append(targets, shipTarget{Tenant: st.Tenant, Source: st.Store})
+					}
+					shipFinalTails(shipper, targets, logShipFinalTimeout, logger, func(tenant string, n int) {
+						logShipping.Shipped(tenant, n, time.Now())
+					})
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
