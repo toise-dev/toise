@@ -366,19 +366,19 @@ func (s *Server) getNeighbors(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 			edges := edgesOf(g, cur, in.RelationType)
 			for i := range edges {
 				e := &edges[i]
-				if _, seen := visited[e.other]; seen {
+				if _, seen := visited[e.Other]; seen {
 					continue
 				}
-				visited[e.other] = struct{}{}
-				next = append(next, e.other)
-				ent, _, _ := g.GetEntity(e.other)
+				visited[e.Other] = struct{}{}
+				next = append(next, e.Other)
+				ent, _, _ := g.GetEntity(e.Other)
 				nb := Neighbor{
 					Entity:      entityOutV(ent, false, compact),
-					ViaRelation: e.rel.Type,
-					Direction:   e.direction,
+					ViaRelation: e.Rel.Type,
+					Direction:   e.Direction,
 					Depth:       d,
 				}
-				s.attachEdgeProvenance(&nb, e.rel.ID, in.AsOf)
+				s.attachEdgeProvenance(&nb, e.Rel.ID, in.AsOf)
 				if ent.Type == model.TypeNetworkEndpoint {
 					if resolved, ok := resolveEndpoint(g, ent); ok {
 						ro := entityOutV(resolved, false, compact)
