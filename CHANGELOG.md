@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`entity_history` no longer sends the caller back to itself.** A handle
   that no longer resolves now names what works: the entity id, taken from
   the deletion in `recent_changes` or `graph_diff`.
+- **The `graphDiff` description said its filters restrict everything.**
+  `entityType` filters entity changes only and `relationType` relation
+  changes only; the schema now says so.
 
 ## [0.28.0] - 2026-12-04
 
