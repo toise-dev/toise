@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reach in time is logged by name. Events still arriving during that last
   ship wait for the next start, as before. A ship interrupted mid-write,
   landed or not, resumes from the sink without a gap or an overlap.
+- **`entity_history` no longer sends the caller back to itself.** A handle
+  that no longer resolves now names what works: the entity id, taken from
+  the deletion in `recent_changes` or `graph_diff`.
 
 ## [0.28.0] - 2026-12-04
 

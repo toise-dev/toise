@@ -506,6 +506,20 @@ func TestEntityHistoryAsKnownAt(t *testing.T) {
 	}
 }
 
+func TestEntityHistoryUnresolvedHandlePointsToTheID(t *testing.T) {
+	s := newTestServer()
+	_, _, err := s.entityHistory(context.Background(), nil, EntityHistoryInput{EntityID: "host:host.id=gone"})
+	if err == nil {
+		t.Fatal("expected an error for a handle nothing resolves")
+	}
+	if strings.Contains(err.Error(), "entity_history still has its past") {
+		t.Fatalf("the hint sends the caller back to entity_history: %v", err)
+	}
+	if !strings.Contains(err.Error(), "pass that id here") {
+		t.Fatalf("the hint must name the id as the handle that works: %v", err)
+	}
+}
+
 func TestRecentChanges(t *testing.T) {
 	s := newTestServer()
 	ctx := context.Background()
