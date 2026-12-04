@@ -2073,8 +2073,10 @@ type Query {
   event log, so an element that disappeared and came back unchanged within
   the window is not reported. Deletions carry who authored them
   (` + "`" + `deleteSource` + "`" + `: producer, liveness_expiry, cascade — none of these means
-  a human deleted anything). ` + "`" + `entityType` + "`" + ` and ` + "`" + `relationType` + "`" + ` restrict both
-  the lists and the totals. ` + "`" + `limit` + "`" + ` caps each list (default 50, maximum 200;
+  a human deleted anything). ` + "`" + `entityType` + "`" + ` keeps only entity changes of that
+  type and ` + "`" + `relationType` + "`" + ` only relation changes of that type, each in both its
+  list and its total; neither filters the other kind, so ` + "`" + `entityType` + "`" + ` alone
+  still returns every relation change in the window. ` + "`" + `limit` + "`" + ` caps each list (default 50, maximum 200;
   asking for more is an error) while ` + "`" + `totals` + "`" + ` always count everything and
   ` + "`" + `truncated` + "`" + ` tells you a list was cut. ` + "`" + `covered` + "`" + ` is set when retention cut
   the window; in that case a small diff is not evidence that little changed.

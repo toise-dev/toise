@@ -472,13 +472,13 @@ func (s *Server) entityHistory(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		return nil, EntityHistoryOutput{}, err
 	}
 	limit := clampLimit(in.Limit)
-	// History is read from the log by id, so a fingerprint is resolved against
-	// the live graph first (ADR 0035). A fingerprint whose entity has left the
-	// projection entirely still passes through as-is and simply finds nothing,
-	// which is the same answer an evicted id gets.
+	// History is read from the log by id, so a fingerprint or an inline identity
+	// is resolved against the live graph first (ADR 0035). Once the entity has
+	// left the projection only its id still reaches the log, and the shared
+	// not-found hint would send the caller back here.
 	histID, ok := s.graph.ResolveHandle(in.EntityID)
 	if !ok {
-		return nil, EntityHistoryOutput{}, s.notFoundMsg(in.EntityID, "")
+		return nil, EntityHistoryOutput{}, fmt.Errorf("no entity in the graph resolves %q, so its history cannot be found by that handle: history is keyed by the entity id. Take the id from the deletion in recent_changes or graph_diff over the window it disappeared in, and pass that id here. If that window is past the retention horizon, the history has been pruned with it", in.EntityID)
 	}
 	evs, err := s.store.ReadByEntity(ctx, histID)
 	if err != nil {
