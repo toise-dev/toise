@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`impact` on the GraphQL API.** What a failure of an entity would reach,
+  as the MCP `impact_of` tool answers it: the same traversal, including the
+  dependencies declared toward a network endpoint that resolves onto the
+  failed listener or host (`via: "resolved_endpoint"`), counts per type, and
+  the same_as aliases folded into the origin.
+
 ## [0.27.0] - 2026-12-01
 
 ### Changed

@@ -378,6 +378,40 @@ type GraphScope struct {
 	AsOf *string `json:"asOf,omitempty"`
 }
 
+// The blast radius of one entity's failure, nearest first.
+type Impact struct {
+	// The entity whose failure is being analyzed.
+	Root *Entity `json:"root"`
+	// Impacted entities, nearest first, limited by the limit argument.
+	Impacted []ImpactedEntity `json:"impacted"`
+	// Total number of impacted entities, before any limit was applied.
+	Total int `json:"total"`
+	// True when impacted was cut short by the limit argument.
+	Truncated bool `json:"truncated"`
+	// Counts per entity type, sorted by count descending then type, counted before the limit.
+	ByType []ImpactTypeCount `json:"byType"`
+	// Number of same_as aliases folded into the origin.
+	Aliases int `json:"aliases"`
+}
+
+// How many entities of one type were impacted.
+type ImpactTypeCount struct {
+	// Entity type name.
+	Type string `json:"type"`
+	// Number of impacted entities of this type.
+	Count int `json:"count"`
+}
+
+// An entity reached by propagating the failure.
+type ImpactedEntity struct {
+	// The impacted entity.
+	Entity *Entity `json:"entity"`
+	// Number of hops from the origin.
+	Depth int `json:"depth"`
+	// Relation type of the edge that carried the impact, or resolved_endpoint.
+	Via string `json:"via"`
+}
+
 type Mutation struct {
 }
 

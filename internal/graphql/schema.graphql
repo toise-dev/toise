@@ -646,6 +646,21 @@ type Query {
   entity(id: ID!, asOf: String): Entity
 
   """
+  What a failure of this entity would reach, following each relation in the
+  direction it carries impact: a dependent fails when what it runs on fails,
+  containment carries the failure downward, and connectivity carries it both
+  ways. A dependency declared toward a network endpoint is followed onto the
+  listener or host that endpoint resolves to; such a step is reported with
+  via "resolved_endpoint". High-confidence same_as aliases of the entity
+  count as part of the origin. Accepts the identity fingerprint, an inline
+  identity (type:key=value) or a logical id; returns null when the entity
+  is unknown or deleted. maxDepth must be 1 to 10 and limit 1 to 200 (outside
+  either range is an error); totals always count everything. asOf replays the log (costly; same caveat
+  as `entity`).
+  """
+  impact(id: ID!, maxDepth: Int = 10, limit: Int = 50, asOf: String): Impact
+
+  """
   List entities (current state) in ascending id order (ULIDs are time-sortable,
   so this is oldest-first), with Relay pagination. Use `first` (default 50,
   **maximum 200**) and `after` (an `endCursor` from a previous page). Provide
@@ -774,4 +789,38 @@ type Subscription {
   entityChanged(filter: ChangeFilter): ChangeEvent!
   "Stream relation change events as they are classified."
   relationChanged(filter: ChangeFilter): ChangeEvent!
+}
+
+"""The blast radius of one entity's failure, nearest first."""
+type Impact {
+  "The entity whose failure is being analyzed."
+  root: Entity!
+  "Impacted entities, nearest first, limited by the limit argument."
+  impacted: [ImpactedEntity!]!
+  "Total number of impacted entities, before any limit was applied."
+  total: Int!
+  "True when impacted was cut short by the limit argument."
+  truncated: Boolean!
+  "Counts per entity type, sorted by count descending then type, counted before the limit."
+  byType: [ImpactTypeCount!]!
+  "Number of same_as aliases folded into the origin."
+  aliases: Int!
+}
+
+"An entity reached by propagating the failure."
+type ImpactedEntity {
+  "The impacted entity."
+  entity: Entity!
+  "Number of hops from the origin."
+  depth: Int!
+  "Relation type of the edge that carried the impact, or resolved_endpoint."
+  via: String!
+}
+
+"How many entities of one type were impacted."
+type ImpactTypeCount {
+  "Entity type name."
+  type: String!
+  "Number of impacted entities of this type."
+  count: Int!
 }
