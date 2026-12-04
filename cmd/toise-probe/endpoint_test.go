@@ -158,3 +158,29 @@ func TestPickScenarioSelection(t *testing.T) {
 		t.Errorf("narrative with hosts==1 should build the narrative topology, err=%v", err)
 	}
 }
+
+func TestCheckTokenTransport(t *testing.T) {
+	cases := []struct {
+		addr    string
+		tls     bool
+		token   string
+		wantErr bool
+	}{
+		{"toise.example:4317", false, "", false},
+		{"toise.example:4317", true, "secret", false},
+		{"127.0.0.1:4317", false, "secret", false},
+		{"[::1]:4317", false, "secret", false},
+		{"localhost:4317", false, "secret", false},
+		{"toise.example:4317", false, "secret", true},
+		{"10.0.0.5:4317", false, "secret", true},
+	}
+	for _, c := range cases {
+		err := checkTokenTransport(c.addr, c.tls, c.token)
+		if (err != nil) != c.wantErr {
+			t.Errorf("checkTokenTransport(%q, %t, token set=%t) err=%v, want error %t", c.addr, c.tls, c.token != "", err, c.wantErr)
+		}
+		if err != nil && strings.Contains(err.Error(), c.token) {
+			t.Errorf("error message leaks the token: %v", err)
+		}
+	}
+}

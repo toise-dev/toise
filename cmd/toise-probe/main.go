@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"sort"
@@ -78,7 +79,11 @@ func run() error {
 			return fmt.Errorf("tls credentials: %w", err)
 		}
 	}
-	p, err := newProducer(*addr, creds, *tenant, os.Getenv("TOISE_PROBE_TOKEN"))
+	token := os.Getenv("TOISE_PROBE_TOKEN")
+	if err := checkTokenTransport(*addr, *tls, token); err != nil {
+		return err
+	}
+	p, err := newProducer(*addr, creds, *tenant, token)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
@@ -592,4 +597,24 @@ func removeStr(s []string, v string) []string {
 		}
 	}
 	return out
+}
+
+// checkTokenTransport refuses to send a bearer token in clear text: without
+// --tls it is only allowed toward a loopback address, where nothing crosses
+// the network.
+func checkTokenTransport(addr string, useTLS bool, token string) error {
+	if token == "" || useTLS {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("parse --addr %q: %w", addr, err)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("TOISE_PROBE_TOKEN is set but --tls is off: refusing to send the token in clear text to %s", addr)
 }
