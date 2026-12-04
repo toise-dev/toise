@@ -26,11 +26,11 @@ func TestEndpointFixtureCurrent(t *testing.T) {
 	}
 
 	if *updateProbeFixture {
-		if err := os.MkdirAll(filepath.Dir(probeFixture), 0o755); err != nil {
-			t.Fatalf("create fixture directory: %v", err)
+		if mkErr := os.MkdirAll(filepath.Dir(probeFixture), 0o755); mkErr != nil {
+			t.Fatalf("create fixture directory: %v", mkErr)
 		}
-		if err := os.WriteFile(probeFixture, want, 0o644); err != nil {
-			t.Fatalf("write fixture: %v", err)
+		if wErr := os.WriteFile(probeFixture, want, 0o644); wErr != nil {
+			t.Fatalf("write fixture: %v", wErr)
 		}
 	}
 

@@ -80,8 +80,8 @@ func run() error {
 		}
 	}
 	token := os.Getenv("TOISE_PROBE_TOKEN")
-	if err := checkTokenTransport(*addr, *tls, token); err != nil {
-		return err
+	if tokErr := checkTokenTransport(*addr, *tls, token); tokErr != nil {
+		return tokErr
 	}
 	p, err := newProducer(*addr, creds, *tenant, token)
 	if err != nil {
@@ -309,7 +309,7 @@ func endpointTopology(producer string) *topo {
 
 // endpointStep is a no-op: the endpoint scenario is static, so every heartbeat
 // re-emits the same topology with no deletions and no note.
-func endpointStep(*topo, int) ([]*entity, string) { return nil, "" }
+func endpointStep(*topo, int) (deleted []*entity, note string) { return nil, "" }
 
 // --- fabric topology (multi-machine, hundreds of entities) --------------------
 
