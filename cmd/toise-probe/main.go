@@ -15,6 +15,7 @@
 //	toise-probe                       # heartbeat + evolving scenario forever
 //	toise-probe --once                # emit one batch and exit
 //	toise-probe --producer agent-b    # a second agent observing the shared host/db
+//	toise-probe --scenario endpoint   # static client -> network endpoint dependency
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"sort"
@@ -32,7 +34,9 @@ import (
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/toise-dev/toise/internal/model"
 )
@@ -46,6 +50,9 @@ func main() {
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:4317", "toise-server OTLP/gRPC address")
 	producer := flag.String("producer", "toise-probe-1", "this agent's service.instance.id (OTLP Resource)")
+	scenario := flag.String("scenario", "narrative", "scenario to play: narrative, fabric (implied by --hosts>1), or endpoint")
+	tenant := flag.String("tenant", "", "tenant id sent as x-scope-orgid gRPC metadata on every export")
+	tls := flag.Bool("tls", false, "use TLS transport credentials with the system roots instead of insecure")
 	interval := flag.Duration("interval", 30*time.Second, "entity.report.interval emitted (liveness TTL; sent as whole seconds)")
 	heartbeat := flag.Duration("heartbeat", 0, "re-emit period; default interval/3 so entities stay live")
 	once := flag.Bool("once", false, "emit one batch and exit (no heartbeat, no scenario)")
@@ -60,15 +67,32 @@ func run() error {
 		*devices = max(2, *hosts/10)
 	}
 
-	p, err := newProducer(*addr)
+	build, step, err := pickScenario(*scenario, *hosts, *devices)
+	if err != nil {
+		return err
+	}
+
+	creds := insecure.NewCredentials()
+	if *tls {
+		creds, err = credentials.NewClientTLSFromFile("", "")
+		if err != nil {
+			return fmt.Errorf("tls credentials: %w", err)
+		}
+	}
+	token := os.Getenv("TOISE_PROBE_TOKEN")
+	if tokErr := checkTokenTransport(*addr, *tls, token); tokErr != nil {
+		return tokErr
+	}
+	p, err := newProducer(*addr, creds, *tenant, token)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	defer p.close()
 
-	topo, step := initialTopology(*producer), scenarioStep
-	if *hosts > 1 {
-		topo, step = fabricTopology(*producer, *hosts, *devices), scaleStep
+	topo := build(*producer)
+
+	if *scenario == "endpoint" {
+		fmt.Fprintln(os.Stderr, "impact of service.listener service.endpoint=srv-db-1:5432/tcp: network.endpoint 10.0.2.10:5432/tcp at depth 1 via resolved_endpoint, then service.instance orders-api-1 at depth 2 via depends_on")
 	}
 
 	if *once {
@@ -100,6 +124,22 @@ func run() error {
 			return nil
 		case <-ticker.C:
 		}
+	}
+}
+
+// pickScenario resolves the --scenario flag (plus the implied fabric from
+// --hosts>1) to a topology builder and its per-tick step function.
+func pickScenario(name string, hosts, devices int) (build func(string) *topo, step func(*topo, int) ([]*entity, string), err error) {
+	switch name {
+	case "narrative", "fabric":
+		if hosts > 1 {
+			return func(producer string) *topo { return fabricTopology(producer, hosts, devices) }, scaleStep, nil
+		}
+		return initialTopology, scenarioStep, nil
+	case "endpoint":
+		return endpointTopology, endpointStep, nil
+	default:
+		return nil, nil, fmt.Errorf("unknown --scenario %q: allowed values are narrative, fabric, endpoint", name)
 	}
 }
 
@@ -227,6 +267,50 @@ func scenarioStep(t *topo, tick int) (deleted []*entity, note string) {
 	}
 }
 
+// --- endpoint scenario (declared network-endpoint dependency) ------------------
+
+// endpointTopology builds a static client/server pair whose client workload
+// declares a depends_on relation to a network.endpoint, letting Toise's impact
+// analysis resolve the listener behind the address and reach the client.
+func endpointTopology(producer string) *topo {
+	t := &topo{ents: map[string]*entity{}, rels: map[string]relation{}}
+
+	srvHost := id("host.id", "srv-db-1")
+	eth0 := id("host.id", "srv-db-1", "interface.name", "eth0")
+	addr := id("network.address", "10.0.2.10")
+	listener := id("service.endpoint", "srv-db-1:5432/tcp")
+	clientHost := id("host.id", "srv-app-1")
+	workload := id("service.instance.id", "orders-api-1")
+	// The port is a string: this identity must match what pkg/emit's
+	// DependsOnEndpoint writes, or resolution will not join.
+	endpoint := id("server.address", "10.0.2.10", "server.port", "5432", "network.transport", "tcp")
+	agent := id("service.instance.id", producer)
+
+	t.addEntity("srv-host", &entity{model.TypeHost, srvHost, attr("host.name", "db-server-1", "os.type", "linux")})
+	t.addEntity("eth0", &entity{model.TypeNetworkInterface, eth0, attr("oper_state", "up")})
+	t.addEntity("addr", &entity{model.TypeNetworkAddress, addr, attr("prefix.length", int64(24))})
+	t.addEntity("listener", &entity{model.TypeServiceListener, listener, attr("process.executable.name", "postgres", "transport", "tcp")})
+	t.addEntity("client-host", &entity{model.TypeHost, clientHost, attr("host.name", "app-server-1", "os.type", "linux")})
+	t.addEntity("workload", &entity{model.TypeServiceInstance, workload, attr("service.name", "orders-api")})
+	t.addEntity("endpoint", &entity{model.TypeNetworkEndpoint, endpoint, nil})
+	t.addEntity("agent", &entity{model.TypeServiceInstance, agent, attr("service.name", "toise-probe")})
+
+	t.addRel("srv-eth0", relation{model.RelHasInterface, model.TypeHost, model.TypeNetworkInterface, srvHost, eth0})
+	t.addRel("addr-eth0", relation{model.RelBoundTo, model.TypeNetworkAddress, model.TypeNetworkInterface, addr, eth0})
+	t.addRel("listener-runs", relation{model.RelRunsOn, model.TypeServiceListener, model.TypeHost, listener, srvHost})
+	t.addRel("listener-eth0", relation{model.RelListensOn, model.TypeServiceListener, model.TypeNetworkInterface, listener, eth0})
+	t.addRel("workload-runs", relation{model.RelRunsOn, model.TypeServiceInstance, model.TypeHost, workload, clientHost})
+	t.addRel("workload-depends", relation{model.RelDependsOn, model.TypeServiceInstance, model.TypeNetworkEndpoint, workload, endpoint})
+	t.addRel("agent-runs", relation{model.RelRunsOn, model.TypeServiceInstance, model.TypeHost, agent, clientHost})
+	t.addRel("agent-mon-srv", relation{model.RelMonitors, model.TypeServiceInstance, model.TypeHost, agent, srvHost})
+	t.addRel("agent-mon-client", relation{model.RelMonitors, model.TypeServiceInstance, model.TypeHost, agent, clientHost})
+	return t
+}
+
+// endpointStep is a no-op: the endpoint scenario is static, so every heartbeat
+// re-emits the same topology with no deletions and no note.
+func endpointStep(*topo, int) (deleted []*entity, note string) { return nil, "" }
+
 // --- fabric topology (multi-machine, hundreds of entities) --------------------
 
 const subnetSize = 24 // hosts sharing one gateway address
@@ -346,24 +430,55 @@ func scaleStep(t *topo, tick int) (deleted []*entity, note string) {
 type producerConn struct {
 	conn   *grpc.ClientConn
 	client plogotlp.GRPCClient
+	tenant string
+	token  string
 }
 
-func newProducer(addr string) (*producerConn, error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+func newProducer(addr string, creds credentials.TransportCredentials, tenant, token string) (*producerConn, error) {
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
 	if err != nil {
 		return nil, err
 	}
-	return &producerConn{conn: conn, client: plogotlp.NewGRPCClient(conn)}, nil
+	return &producerConn{conn: conn, client: plogotlp.NewGRPCClient(conn), tenant: tenant, token: token}, nil
 }
 
 func (p *producerConn) close() { _ = p.conn.Close() }
 
+// outgoingMD builds the per-export metadata: tenant scoping and bearer auth when
+// configured. The token comes from the environment, never a flag, so it never
+// appears in process listings; it must never be logged either.
+func (p *producerConn) outgoingMD() metadata.MD {
+	md := metadata.MD{}
+	if p.tenant != "" {
+		md.Set("x-scope-orgid", p.tenant)
+	}
+	if p.token != "" {
+		md.Set("authorization", "Bearer "+p.token)
+	}
+	return md
+}
+
 func (p *producerConn) emit(producer string, t *topo, deleted []*entity, interval time.Duration) error {
+	logs := buildLogs(producer, t, deleted, interval, time.Now())
+
+	// A large fabric is a big batch; the ingest boundary commits each record with
+	// its own durable append, so give a generous deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	ctx = metadata.NewOutgoingContext(ctx, p.outgoingMD())
+	_, err := p.client.Export(ctx, plogotlp.NewExportRequestFromLogs(logs))
+	return err
+}
+
+// buildLogs renders the topology as one OTLP log batch: entity.delete records
+// for the deleted entities, then entity.state records (with relationships
+// embedded on their source entity's state event) for everything live.
+func buildLogs(producer string, t *topo, deleted []*entity, interval time.Duration, at time.Time) plog.Logs {
 	logs := plog.NewLogs()
 	rl := logs.ResourceLogs().AppendEmpty()
 	rl.Resource().Attributes().PutStr("service.instance.id", producer)
 	sl := rl.ScopeLogs().AppendEmpty()
-	now := pcommon.NewTimestampFromTime(time.Now())
+	now := pcommon.NewTimestampFromTime(at)
 	secs := int64(interval.Seconds())
 
 	rec := func() plog.LogRecord {
@@ -407,13 +522,7 @@ func (p *producerConn) emit(producer string, t *topo, deleted []*entity, interva
 			}
 		}
 	}
-
-	// A large fabric is a big batch; the ingest boundary commits each record with
-	// its own durable append, so give a generous deadline.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	_, err := p.client.Export(ctx, plogotlp.NewExportRequestFromLogs(logs))
-	return err
+	return logs
 }
 
 // --- helpers ------------------------------------------------------------------
@@ -432,8 +541,14 @@ func mkmap(kvs ...any) map[string]any {
 }
 
 func putMap(m pcommon.Map, kvs map[string]any) {
-	for k, v := range kvs {
-		switch x := v.(type) {
+	// Sorted keys keep the emitted bytes stable, which the replay fixture relies on.
+	keys := make([]string, 0, len(kvs))
+	for k := range kvs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		switch x := kvs[k].(type) {
 		case string:
 			m.PutStr(k, x)
 		case int64:
@@ -482,4 +597,24 @@ func removeStr(s []string, v string) []string {
 		}
 	}
 	return out
+}
+
+// checkTokenTransport refuses to send a bearer token in clear text: without
+// --tls it is only allowed toward a loopback address, where nothing crosses
+// the network.
+func checkTokenTransport(addr string, useTLS bool, token string) error {
+	if token == "" || useTLS {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("parse --addr %q: %w", addr, err)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("TOISE_PROBE_TOKEN is set but --tls is off: refusing to send the token in clear text to %s", addr)
 }
