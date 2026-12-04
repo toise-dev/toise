@@ -470,6 +470,18 @@ type PageInfo struct {
 	EndCursor *string `json:"endCursor,omitempty"`
 }
 
+// One producer and collection scope, and when Toise last heard it.
+type ProducerSeen struct {
+	// Identifier of the producer (its service.instance.id).
+	Producer string `json:"producer"`
+	// Collection scope in which the producer was last heard.
+	Scope string `json:"scope"`
+	// When Toise last heard the producer, RFC 3339 on Toise's clock.
+	LastSeen string `json:"lastSeen"`
+	// Whole seconds between lastSeen and the time of the answer, never negative.
+	AgeSeconds int `json:"ageSeconds"`
+}
+
 type Query struct {
 }
 

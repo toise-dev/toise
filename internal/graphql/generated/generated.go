@@ -203,6 +203,13 @@ type ComplexityRoot struct {
 		HasNextPage func(childComplexity int) int
 	}
 
+	ProducerSeen struct {
+		AgeSeconds func(childComplexity int) int
+		LastSeen   func(childComplexity int) int
+		Producer   func(childComplexity int) int
+		Scope      func(childComplexity int) int
+	}
+
 	Query struct {
 		Canonical     func(childComplexity int, id string, asOf *string) int
 		Entities      func(childComplexity int, filter *EntityFilter, first *int, after *string, asOf *string) int
@@ -211,6 +218,7 @@ type ComplexityRoot struct {
 		GraphDiff     func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int) int
 		GraphScope    func(childComplexity int, asOf *string) int
 		Impact        func(childComplexity int, id string, maxDepth *int, limit *int, asOf *string) int
+		Producers     func(childComplexity int) int
 		RecentChanges func(childComplexity int, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) int
 		Relations     func(childComplexity int, filter *RelationFilter, first *int, after *string, asOf *string) int
 	}
@@ -274,6 +282,7 @@ type QueryResolver interface {
 	EntityHistory(ctx context.Context, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
 	RecentChanges(ctx context.Context, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
 	GraphDiff(ctx context.Context, from string, to *string, entityType *string, relationType *string, limit *int) (*GraphDiff, error)
+	Producers(ctx context.Context) ([]ProducerSeen, error)
 	Canonical(ctx context.Context, id string, asOf *string) (*CanonicalGroup, error)
 }
 type RelationResolver interface {
@@ -937,6 +946,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.PageInfo.HasNextPage(childComplexity), true
 
+	case "ProducerSeen.ageSeconds":
+		if e.ComplexityRoot.ProducerSeen.AgeSeconds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.AgeSeconds(childComplexity), true
+	case "ProducerSeen.lastSeen":
+		if e.ComplexityRoot.ProducerSeen.LastSeen == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.LastSeen(childComplexity), true
+	case "ProducerSeen.producer":
+		if e.ComplexityRoot.ProducerSeen.Producer == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.Producer(childComplexity), true
+	case "ProducerSeen.scope":
+		if e.ComplexityRoot.ProducerSeen.Scope == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.Scope(childComplexity), true
+
 	case "Query.canonical":
 		if e.ComplexityRoot.Query.Canonical == nil {
 			break
@@ -1015,6 +1049,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Query.Impact(childComplexity, args["id"].(string), args["maxDepth"].(*int), args["limit"].(*int), args["asOf"].(*string)), true
 
+	case "Query.producers":
+		if e.ComplexityRoot.Query.Producers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.Producers(childComplexity), true
 	case "Query.recentChanges":
 		if e.ComplexityRoot.Query.RecentChanges == nil {
 			break
@@ -2044,6 +2084,19 @@ type Query {
   graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
 
   """
+  One row per producer (its service.instance.id) and collection scope that
+  has spoken to this tenant, with when Toise last heard it. The time is
+  Toise's clock, not the producer's. A producer that sends only changes plus
+  a periodic heartbeat is healthy as long as its age stays under its
+  heartbeat interval, not under its collection cycle. A producer is listed
+  while it still holds at least one entity or relation: one that stayed
+  silent long enough for everything it asserted to expire is no longer
+  listed, so an absent row means "nothing of it is left", not "never
+  connected". Sorted by producer then scope.
+  """
+  producers: [ProducerSeen!]!
+
+  """
   The canonical group of an entity: everything believed to be the same real
   thing as it, over ` + "`" + `same_as` + "`" + ` edges at or above the server's confidence
   threshold, transitively. Returns null when the entity is unknown or has no
@@ -2176,6 +2229,21 @@ type ChangedEntity {
   entity: Entity!
   changedKeys: [String!]!
   stateChanged: Boolean!
+}
+
+"One producer and collection scope, and when Toise last heard it."
+type ProducerSeen {
+  "Identifier of the producer (its service.instance.id)."
+  producer: String!
+
+  "Collection scope in which the producer was last heard."
+  scope: String!
+
+  "When Toise last heard the producer, RFC 3339 on Toise's clock."
+  lastSeen: String!
+
+  "Whole seconds between lastSeen and the time of the answer, never negative."
+  ageSeconds: Int!
 }
 `, BuiltIn: false},
 }
@@ -2505,6 +2573,20 @@ func (ec *executionContext) childFields_PageInfo(ctx context.Context, field grap
 		return ec.fieldContext_PageInfo_endCursor(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type PageInfo", field.Name)
+}
+
+func (ec *executionContext) childFields_ProducerSeen(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "producer":
+		return ec.fieldContext_ProducerSeen_producer(ctx, field)
+	case "scope":
+		return ec.fieldContext_ProducerSeen_scope(ctx, field)
+	case "lastSeen":
+		return ec.fieldContext_ProducerSeen_lastSeen(ctx, field)
+	case "ageSeconds":
+		return ec.fieldContext_ProducerSeen_ageSeconds(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ProducerSeen", field.Name)
 }
 
 func (ec *executionContext) childFields_Relation(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -5814,6 +5896,98 @@ func (ec *executionContext) fieldContext_PageInfo_endCursor(_ context.Context, f
 	return graphql.NewScalarFieldContext("PageInfo", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _ProducerSeen_producer(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_producer(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Producer, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_producer(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ProducerSeen_scope(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_scope(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Scope, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_scope(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ProducerSeen_lastSeen(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_lastSeen(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LastSeen, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_lastSeen(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ProducerSeen_ageSeconds(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_ageSeconds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AgeSeconds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_ageSeconds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
 func (ec *executionContext) _Query_graphScope(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -6162,6 +6336,38 @@ func (ec *executionContext) fieldContext_Query_graphDiff(ctx context.Context, fi
 	if fc.Args, err = ec.field_Query_graphDiff_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_producers(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_producers(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().Producers(ctx)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ProducerSeen) graphql.Marshaler {
+			return ec.marshalNProducerSeen2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐProducerSeenᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_producers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ProducerSeen(ctx, field)
+		},
 	}
 	return fc, nil
 }
@@ -9449,6 +9655,60 @@ func (ec *executionContext) _PageInfo(ctx context.Context, sel ast.SelectionSet,
 	return out
 }
 
+var producerSeenImplementors = []string{"ProducerSeen"}
+
+func (ec *executionContext) _ProducerSeen(ctx context.Context, sel ast.SelectionSet, obj *ProducerSeen) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, producerSeenImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProducerSeen")
+		case "producer":
+			out.Values[i] = ec._ProducerSeen_producer(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "scope":
+			out.Values[i] = ec._ProducerSeen_scope(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "lastSeen":
+			out.Values[i] = ec._ProducerSeen_lastSeen(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "ageSeconds":
+			out.Values[i] = ec._ProducerSeen_ageSeconds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var queryImplementors = []string{"Query"}
 
 func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) graphql.Marshaler {
@@ -9626,6 +9886,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_graphDiff(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "producers":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_producers(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -10803,6 +11085,26 @@ func (ec *executionContext) marshalNPageInfo2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoi
 		return graphql.Null
 	}
 	return ec._PageInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProducerSeen2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐProducerSeen(ctx context.Context, sel ast.SelectionSet, v ProducerSeen) graphql.Marshaler {
+	return ec._ProducerSeen(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProducerSeen2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐProducerSeenᚄ(ctx context.Context, sel ast.SelectionSet, v []ProducerSeen) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProducerSeen2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐProducerSeen(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalNRelation2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐRelation(ctx context.Context, sel ast.SelectionSet, v Relation) graphql.Marshaler {
