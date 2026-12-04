@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`toise-probe --scenario endpoint`.** A client that declares a dependency
+  on a network endpoint, and the server whose listener that endpoint resolves
+  onto, so the impact of the listener reaches the client through the
+  read-time endpoint resolution over the normal producer path. The probe also
+  gains `--tenant` (sent as `x-scope-orgid`), `--tls`, and a bearer token read
+  from `TOISE_PROBE_TOKEN`, never from a flag. A replay test pins what the
+  scenario emits and what impact makes of it.
+
 ## [0.28.0] - 2026-12-04
 
 ### Added
