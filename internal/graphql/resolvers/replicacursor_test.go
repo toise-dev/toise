@@ -96,7 +96,7 @@ func TestRecentChangesCursorIsJournalScoped(t *testing.T) {
 
 	window := "1h"
 	first := 5
-	page1, err := newReplicaResolver(projection.New(), fakeA, now).RecentChanges(context.Background(), &window, nil, nil, nil, nil, false, &first, nil)
+	page1, err := newReplicaResolver(projection.New(), fakeA, now).RecentChanges(context.Background(), &window, nil, nil, nil, nil, nil, false, &first, nil)
 	if err != nil {
 		t.Fatalf("page1 on A: %v", err)
 	}
@@ -106,12 +106,12 @@ func TestRecentChangesCursorIsJournalScoped(t *testing.T) {
 	cursor := *page1.PageInfo.EndCursor
 
 	// Replaying A's cursor on B must fail with "another replica".
-	if _, err = newReplicaResolver(projection.New(), fakeB, now).RecentChanges(context.Background(), &window, nil, nil, nil, nil, false, &first, &cursor); err == nil || !strings.Contains(err.Error(), "another replica") {
+	if _, err = newReplicaResolver(projection.New(), fakeB, now).RecentChanges(context.Background(), &window, nil, nil, nil, nil, nil, false, &first, &cursor); err == nil || !strings.Contains(err.Error(), "another replica") {
 		t.Fatalf("cursor from A on B: err=%v, want 'another replica'", err)
 	}
 
 	// Replaying on A must succeed and must not repeat page 1 event ids.
-	page2, err := newReplicaResolver(projection.New(), fakeA, now).RecentChanges(context.Background(), &window, nil, nil, nil, nil, false, &first, &cursor)
+	page2, err := newReplicaResolver(projection.New(), fakeA, now).RecentChanges(context.Background(), &window, nil, nil, nil, nil, nil, false, &first, &cursor)
 	if err != nil {
 		t.Fatalf("page2 on A: %v", err)
 	}

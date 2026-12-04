@@ -418,7 +418,7 @@ func (r *queryResolver) changeWindow(window, from, to *string) (start, end time.
 	return now.Add(-d), now.Add(time.Nanosecond), nil
 }
 
-func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, scope *string, match []generated.AttributeMatch, includeHeartbeats bool, first *int, after *string) (*generated.ChangeConnection, error) {
+func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, scope *string, match []generated.AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) (*generated.ChangeConnection, error) {
 	start, end, err := r.changeWindow(window, from, to)
 	if err != nil {
 		return nil, err
@@ -481,6 +481,18 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 				ev, resolved = rev, true
 			}
 			if eventScopeOf(ev) != *scope {
+				return nil
+			}
+		}
+		if entityType != nil && *entityType != "" {
+			if !resolved {
+				rev, ok, rerr := r.Store.Resolve(e.Seq)
+				if rerr != nil || !ok {
+					return rerr
+				}
+				ev, resolved = rev, true
+			}
+			if !eventMatchesEntityType(ev, *entityType) {
 				return nil
 			}
 		}
