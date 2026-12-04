@@ -9,6 +9,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/traverse"
 )
 
 // --- impact_of ---
@@ -68,52 +69,11 @@ func (s *Server) impactOf(ctx context.Context, _ *mcpsdk.CallToolRequest, in Imp
 	// facet of a machine then yields the same blast radius, and the aliases
 	// themselves are origins, not downstream impact.
 	group := s.canonicalMemberIDs(g, rootID)
-	visited := make(map[model.EntityID]struct{}, len(group))
-	for _, id := range group {
-		visited[id] = struct{}{}
-	}
-	frontier := append([]model.EntityID(nil), group...)
 	out.Aliases = len(group) - 1
-	var impacted []ImpactedEntity
-	counts := map[string]int{}
-	var epIndex endpointIndex
-	for d := 1; d <= depth && len(frontier) > 0; d++ {
-		var next []model.EntityID
-		for _, cur := range frontier {
-			edges := edgesOf(g, cur, "")
-			for i := range edges {
-				e := &edges[i]
-				if !impactPropagates(e, cur) {
-					continue
-				}
-				if _, seen := visited[e.other]; seen {
-					continue
-				}
-				visited[e.other] = struct{}{}
-				next = append(next, e.other)
-				ent, _, _ := g.GetEntity(e.other)
-				impacted = append(impacted, ImpactedEntity{
-					Entity: entityOut(ent, false), Depth: d, Via: e.rel.Type,
-				})
-				counts[ent.Type]++
-			}
-			// Endpoints that resolve onto cur are not stored as related to it, so
-			// bridge them here; their stored depends_on edges then reach the
-			// dependents on the next level.
-			curEnt, _, _ := g.GetEntity(cur)
-			for _, ep := range epIndex.endpointsFor(g, curEnt) {
-				if _, seen := visited[ep.ID]; seen {
-					continue
-				}
-				visited[ep.ID] = struct{}{}
-				next = append(next, ep.ID)
-				impacted = append(impacted, ImpactedEntity{
-					Entity: entityOut(ep, false), Depth: d, Via: viaResolvedEndpoint,
-				})
-				counts[ep.Type]++
-			}
-		}
-		frontier = next
+	found, counts := traverse.Impact(g, group, depth)
+	impacted := make([]ImpactedEntity, 0, len(found))
+	for _, f := range found {
+		impacted = append(impacted, ImpactedEntity{Entity: entityOut(f.Entity, false), Depth: f.Depth, Via: f.Via})
 	}
 
 	sortImpacted(impacted)
@@ -127,23 +87,6 @@ func (s *Server) impactOf(ctx context.Context, _ *mcpsdk.CallToolRequest, in Imp
 	out.Summary = impactSummary(root, out)
 	out.Graph = s.graphMeta(g, in.AsOf)
 	return nil, out, nil
-}
-
-// impactPropagates says whether a failure at the entity `failed` crosses edge e
-// to reach e.other, per the relation type's registered flow direction:
-// dependency edges (runs_on) carry impact from To to From, containment edges
-// (has_interface) from From to To, connectivity both ways (#136).
-func impactPropagates(e *edge, failed model.EntityID) bool {
-	switch model.ImpactFlowOf(e.rel.Type) {
-	case model.ImpactToFrom:
-		return e.rel.To == failed
-	case model.ImpactFromTo:
-		return e.rel.From == failed
-	case model.ImpactNone:
-		return false // identity belief (same_as), not a failure path
-	default: // ImpactBoth
-		return true
-	}
 }
 
 func impactSummary(root model.Entity, out ImpactOfOutput) string {

@@ -129,8 +129,8 @@ func (h *hostResolver) neighbors(id model.EntityID) []model.EntityID {
 	out := make([]model.EntityID, 0, len(h.extra[id]))
 	edges := edgesOf(h.g, id, "")
 	for i := range edges {
-		if hostAttachmentRelations[edges[i].rel.Type] {
-			out = append(out, edges[i].other)
+		if hostAttachmentRelations[edges[i].Rel.Type] {
+			out = append(out, edges[i].Other)
 		}
 	}
 	out = append(out, h.extra[id]...)

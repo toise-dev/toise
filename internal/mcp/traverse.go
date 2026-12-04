@@ -9,6 +9,7 @@ import (
 
 	"github.com/toise-dev/toise/internal/canonical"
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/traverse"
 )
 
 // maxPathDepth caps find_path traversal: longer paths exist but stop being
@@ -16,34 +17,10 @@ import (
 // is a first-class answer, not an error.
 const maxPathDepth = 10
 
-// edge is one traversable step from an entity, in either direction.
-type edge struct {
-	rel       model.Relation
-	other     model.EntityID
-	direction string // "outgoing" when the edge leaves the current entity
-}
+type edge = traverse.Edge
 
-// edgesOf lists the traversable edges of id on g, deterministically ordered,
-// with deleted endpoints already excluded. Taking the graph as a parameter
-// lets every traversal run against an as-of fold as well as the live
-// projection (#135).
 func edgesOf(g Graph, id model.EntityID, relType string) []edge {
-	// One indexed lookup over id's incident edges (sorted by rel id) instead of
-	// two full ListRelations scans of every relation in the graph.
-	rels := g.RelationsTouching(id, relType)
-	out := make([]edge, 0, len(rels))
-	for i := range rels {
-		r := rels[i]
-		other, direction := r.To, "outgoing"
-		if r.To == id && r.From != id { // incoming; a self-loop stays outgoing
-			other, direction = r.From, "incoming"
-		}
-		if _, ok, deleted := g.GetEntity(other); !ok || deleted {
-			continue
-		}
-		out = append(out, edge{rel: r, other: other, direction: direction})
-	}
-	return out
+	return traverse.EdgesOf(g, id, relType)
 }
 
 // --- find_path ---
@@ -128,14 +105,14 @@ func (s *Server) walkPaths(g Graph, start, goal model.EntityID, relType string, 
 						terminal = true
 					}
 					if model.CrossingNeedsADifferentRelation(ent.Type) {
-						arrivedBy = w.parents[cur].via.rel.Type
+						arrivedBy = w.parents[cur].via.Rel.Type
 					}
 				}
 			}
 			edges := edgesOf(g, cur, relType)
 			for i := range edges {
 				e := &edges[i]
-				if terminal && e.direction != "outgoing" {
+				if terminal && e.Direction != "outgoing" {
 					w.terminals[cur] = struct{}{}
 					continue
 				}
@@ -144,27 +121,27 @@ func (s *Server) walkPaths(g Graph, start, goal model.EntityID, relType string, 
 				// traffic does not cross from one bond member to another. Recorded as
 				// a terminal so the caller is given the convergence rather than a bare
 				// "not reachable", exactly as for an endpoint.
-				if arrivedBy != "" && e.rel.Type == arrivedBy {
+				if arrivedBy != "" && e.Rel.Type == arrivedBy {
 					w.terminals[cur] = struct{}{}
 					continue
 				}
 				// Alias-aware (ADR 0020 Lot B): a same_as belief connects a path only
 				// at/above the confidence threshold — a weak alias must not create a
 				// spurious route. A strong one does, and shows as a same_as hop.
-				if e.rel.Type == model.RelSameAs {
-					if c, ok := canonical.Confidence(e.rel); !ok || c < s.idThr {
+				if e.Rel.Type == model.RelSameAs {
+					if c, ok := canonical.Confidence(e.Rel); !ok || c < s.idThr {
 						continue
 					}
 				}
-				if _, seen := w.parents[e.other]; seen {
+				if _, seen := w.parents[e.Other]; seen {
 					continue
 				}
-				w.parents[e.other] = cameFrom{prev: cur, via: *e}
-				if e.other == goal {
+				w.parents[e.Other] = cameFrom{prev: cur, via: *e}
+				if e.Other == goal {
 					w.found = true
 					break
 				}
-				next = append(next, e.other)
+				next = append(next, e.Other)
 			}
 			if w.found {
 				break
@@ -239,8 +216,8 @@ func (s *Server) findPath(ctx context.Context, _ *mcpsdk.CallToolRequest, in Fin
 		ent, _, _ := g.GetEntity(cur)
 		hop := PathHop{Entity: entityOut(ent, false)}
 		if cur != from {
-			hop.ViaRelation = p.via.rel.Type
-			hop.Direction = p.via.direction
+			hop.ViaRelation = p.via.Rel.Type
+			hop.Direction = p.via.Direction
 		}
 		hops = append(hops, hop)
 		if cur == from {
