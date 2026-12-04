@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependencies declared toward a network endpoint that resolves onto the
   failed listener or host (`via: "resolved_endpoint"`), counts per type, and
   the same_as aliases folded into the origin.
+- **`graphDiff` on the GraphQL API.** The net difference between two instants,
+  as the MCP `graph_diff` tool serves it: created, deleted (with who authored
+  each disappearance), changed and transient entities and relations, totals
+  that always count everything, an optional entity or relation type, and the
+  retention caveat when the window reaches past the horizon.
+- **`recentChanges(entityType:)`** keeps only changes to one type of entity,
+  filtered before the page bound.
 
 ## [0.27.0] - 2026-12-01
 

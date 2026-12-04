@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/netdiff"
 )
 
 // Attribute is a single typed attribute rendered for an LLM: the key, its value
@@ -541,19 +542,7 @@ func (s *Server) horizonWarning(from, to time.Time) string {
 	if s.store == nil {
 		return ""
 	}
-	h := s.store.PruneHorizon()
-	if h.IsZero() || !from.Before(h) {
-		return ""
-	}
-	if !to.After(h) {
-		return "EMPTY BY RETENTION, not by absence: the whole window you asked for (" +
-			formatTime(from) + " to " + formatTime(to) + ") lies before the retention horizon " +
-			formatTime(h) + ". Those events were pruned and cannot be counted. A zero here is NOT evidence that nothing happened."
-	}
-	return "PARTIAL BY RETENTION: your window starts at " + formatTime(from) +
-		", before the retention horizon " + formatTime(h) +
-		". Events older than the horizon were pruned, so this answer can only cover " +
-		formatTime(h) + " to " + formatTime(to) + ". Counts below are for that shorter period, not for the window you asked for."
+	return netdiff.HorizonWarning(s.store.PruneHorizon(), from, to)
 }
 
 // Resolution states how finely an answer's timestamps may be read. Toise's

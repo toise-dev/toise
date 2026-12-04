@@ -234,6 +234,20 @@ type ChangeFilter struct {
 	StructuralOnly *bool `json:"structuralOnly,omitempty"`
 }
 
+// An entity whose attributes or state differ between the two instants.
+type ChangedEntity struct {
+	Entity       *Entity  `json:"entity"`
+	ChangedKeys  []string `json:"changedKeys"`
+	StateChanged bool     `json:"stateChanged"`
+}
+
+// An entity that is gone at `to`; who removed it is recorded but never implies a human acted.
+type DeletedEntity struct {
+	Entity       *Entity `json:"entity"`
+	DeleteSource *string `json:"deleteSource,omitempty"`
+	DeleteReason *string `json:"deleteReason,omitempty"`
+}
+
 // An infrastructure entity (a host, process, network interface, address, route,
 // or service listener) aligned with the OpenTelemetry entity data model. It
 // carries two handles: `identityFingerprint`, which names the entity itself and
@@ -347,6 +361,39 @@ type EntityFilter struct {
 	// the MCP `find_entities` match — use it to filter on governance attributes such
 	// as `service.criticality` or `entity.owner.team`.
 	Match []AttributeMatch `json:"match,omitempty"`
+}
+
+// Net difference between the graph at two instants.
+type GraphDiff struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Summary string `json:"summary"`
+	// Set when retention cut the window; a small diff is then not evidence that little changed.
+	Covered *string `json:"covered,omitempty"`
+	// True when any list was cut by the requested limit.
+	Truncated       bool             `json:"truncated"`
+	Totals          *GraphDiffTotals `json:"totals"`
+	EntitiesCreated []Entity         `json:"entitiesCreated"`
+	EntitiesDeleted []DeletedEntity  `json:"entitiesDeleted"`
+	EntitiesChanged []ChangedEntity  `json:"entitiesChanged"`
+	// Entities that appeared and disappeared within the window.
+	EntitiesTransient  []DeletedEntity `json:"entitiesTransient"`
+	RelationsAdded     []Relation      `json:"relationsAdded"`
+	RelationsRemoved   []Relation      `json:"relationsRemoved"`
+	RelationsChanged   []Relation      `json:"relationsChanged"`
+	RelationsTransient []Relation      `json:"relationsTransient"`
+}
+
+// Counts over the whole window, regardless of list limits.
+type GraphDiffTotals struct {
+	EntitiesCreated    int `json:"entitiesCreated"`
+	EntitiesDeleted    int `json:"entitiesDeleted"`
+	EntitiesChanged    int `json:"entitiesChanged"`
+	EntitiesTransient  int `json:"entitiesTransient"`
+	RelationsAdded     int `json:"relationsAdded"`
+	RelationsRemoved   int `json:"relationsRemoved"`
+	RelationsChanged   int `json:"relationsChanged"`
+	RelationsTransient int `json:"relationsTransient"`
 }
 
 // What this answer was built from: which tenant, how much it holds, how fresh it
