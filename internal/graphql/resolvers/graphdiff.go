@@ -9,7 +9,7 @@ import (
 	"github.com/toise-dev/toise/internal/netdiff"
 )
 
-func (r *queryResolver) GraphDiff(ctx context.Context, from string, to *string, entityType *string, relationType *string, limit *int) (*generated.GraphDiff, error) {
+func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityType, relationType *string, limit *int) (*generated.GraphDiff, error) {
 	start, end, err := r.changeWindow(nil, &from, to)
 	if err != nil {
 		return nil, err
@@ -63,10 +63,12 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to *string, 
 	for _, e := range res.EntitiesCreated {
 		out.EntitiesCreated = append(out.EntitiesCreated, *entityToGQL(e, false))
 	}
-	for _, d := range res.EntitiesDeleted {
+	for i := range res.EntitiesDeleted {
+		d := &res.EntitiesDeleted[i]
 		out.EntitiesDeleted = append(out.EntitiesDeleted, deletedEntityToGQL(d))
 	}
-	for _, c := range res.EntitiesChanged {
+	for i := range res.EntitiesChanged {
+		c := &res.EntitiesChanged[i]
 		keys := c.ChangedKeys
 		if keys == nil {
 			keys = []string{}
@@ -77,7 +79,8 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to *string, 
 			StateChanged: c.StateChanged,
 		})
 	}
-	for _, d := range res.EntitiesTransient {
+	for i := range res.EntitiesTransient {
+		d := &res.EntitiesTransient[i]
 		out.EntitiesTransient = append(out.EntitiesTransient, deletedEntityToGQL(d))
 	}
 	for _, rel := range res.RelationsAdded {
@@ -96,13 +99,13 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to *string, 
 	return out, nil
 }
 
-func deletedEntityToGQL(d netdiff.DeletedEntity) generated.DeletedEntity {
+func deletedEntityToGQL(d *netdiff.DeletedEntity) generated.DeletedEntity {
 	out := generated.DeletedEntity{Entity: entityToGQL(d.Entity, true)}
 	if s := string(d.DeleteSource); s != "" {
 		out.DeleteSource = &s
 	}
-	if d.DeleteReason != "" {
-		out.DeleteReason = &d.DeleteReason
+	if r := d.DeleteReason; r != "" {
+		out.DeleteReason = &r
 	}
 	return out
 }

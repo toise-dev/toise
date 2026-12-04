@@ -95,13 +95,16 @@ func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in Gr
 	for _, ent := range res.EntitiesCreated {
 		out.EntitiesCreated = append(out.EntitiesCreated, entityOut(ent, false))
 	}
-	for _, d := range res.EntitiesDeleted {
+	for i := range res.EntitiesDeleted {
+		d := &res.EntitiesDeleted[i]
 		out.EntitiesDeleted = append(out.EntitiesDeleted, DeletedEntity{Entity: entityOut(d.Entity, true), DeleteReason: d.DeleteReason, DeleteSource: string(d.DeleteSource)})
 	}
-	for _, d := range res.EntitiesTransient {
+	for i := range res.EntitiesTransient {
+		d := &res.EntitiesTransient[i]
 		out.EntitiesTransient = append(out.EntitiesTransient, DeletedEntity{Entity: entityOut(d.Entity, true), DeleteReason: d.DeleteReason, DeleteSource: string(d.DeleteSource)})
 	}
-	for _, c := range res.EntitiesChanged {
+	for i := range res.EntitiesChanged {
+		c := &res.EntitiesChanged[i]
 		out.EntitiesChanged = append(out.EntitiesChanged, EntityDiff{
 			Entity: entityOut(c.Entity, false), ChangedKeys: c.ChangedKeys, StateChanged: c.StateChanged,
 		})
