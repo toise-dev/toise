@@ -742,6 +742,19 @@ type Query {
   graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
 
   """
+  One row per producer (its service.instance.id) and collection scope that
+  has spoken to this tenant, with when Toise last heard it. The time is
+  Toise's clock, not the producer's. A producer that sends only changes plus
+  a periodic heartbeat is healthy as long as its age stays under its
+  heartbeat interval, not under its collection cycle. A producer is listed
+  while it still holds at least one entity or relation: one that stayed
+  silent long enough for everything it asserted to expire is no longer
+  listed, so an absent row means "nothing of it is left", not "never
+  connected". Sorted by producer then scope.
+  """
+  producers: [ProducerSeen!]!
+
+  """
   The canonical group of an entity: everything believed to be the same real
   thing as it, over `same_as` edges at or above the server's confidence
   threshold, transitively. Returns null when the entity is unknown or has no
@@ -840,4 +853,19 @@ type ChangedEntity {
   entity: Entity!
   changedKeys: [String!]!
   stateChanged: Boolean!
+}
+
+"One producer and collection scope, and when Toise last heard it."
+type ProducerSeen {
+  "Identifier of the producer (its service.instance.id)."
+  producer: String!
+
+  "Collection scope in which the producer was last heard."
+  scope: String!
+
+  "When Toise last heard the producer, RFC 3339 on Toise's clock."
+  lastSeen: String!
+
+  "Whole seconds between lastSeen and the time of the answer, never negative."
+  ageSeconds: Int!
 }

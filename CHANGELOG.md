@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each disappearance), changed and transient entities and relations, totals
   that always count everything, an optional entity or relation type, and the
   retention caveat when the window reaches past the horizon.
+- **`producers` on the GraphQL API.** One row per producer and collection
+  scope still holding something in the tenant, with when Toise last heard it
+  and its age in seconds.
 - **`recentChanges(entityType:)`** keeps only changes to one type of entity,
   filtered before the page bound.
 
