@@ -36,6 +36,7 @@ type S3Sink struct {
 }
 
 var _ Sink = (*S3Sink)(nil)
+var _ AfterLister = (*S3Sink)(nil)
 
 // NewS3Sink builds an S3Sink. It validates the required fields and constructs the
 // client, but does not contact the store (the first Put/List will surface
@@ -117,6 +118,25 @@ func (s *S3Sink) List(ctx context.Context, prefix string) ([]string, error) {
 	for obj := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{
 		Prefix:    s.prefix + prefix,
 		Recursive: true,
+	}) {
+		if obj.Err != nil {
+			return nil, fmt.Errorf("logship s3: listing %q: %w", prefix, obj.Err)
+		}
+		names = append(names, strings.TrimPrefix(obj.Key, s.prefix))
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// ListAfter returns the names under prefix that sort strictly after startAfter,
+// sink-relative, in lexical order, using the store's server-side start-after so
+// keys at or before startAfter are never transferred.
+func (s *S3Sink) ListAfter(ctx context.Context, prefix, startAfter string) ([]string, error) {
+	var names []string
+	for obj := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{
+		Prefix:     s.prefix + prefix,
+		StartAfter: s.prefix + startAfter,
+		Recursive:  true,
 	}) {
 		if obj.Err != nil {
 			return nil, fmt.Errorf("logship s3: listing %q: %w", prefix, obj.Err)

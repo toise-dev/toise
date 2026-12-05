@@ -38,6 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alert on `outcome="error"` fires only on real failures. Only a
   cancellation of the server's own lifetime counts: a failure that wraps
   `context.Canceled` while the server runs stays an error.
+- **The first log ship after a start no longer lists every segment.** A
+  process found where to resume by listing the tenant's whole shipping
+  prefix, which never shrinks while retention is off; on S3 that is one
+  round trip per thousand segments, and the first ship of each tenant
+  came minutes after start. The cursor now comes from the head marker,
+  plus a listing of only the keys after it, which still picks up a
+  segment that landed without its marker. A sink without start-after
+  listing, or a prefix without a marker, uses the full listing as before.
 - **The `graphDiff` description said its filters restrict everything.**
   `entityType` filters entity changes only and `relationType` relation
   changes only; the schema now says so.

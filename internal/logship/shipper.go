@@ -537,6 +537,32 @@ func (sh *Shipper) lastShipped(ctx context.Context, tenant string) (uint64, erro
 	}
 	sh.mu.Unlock()
 
+	if al, ok := sh.sink.(AfterLister); ok {
+		head, present, err := sh.ReadHead(ctx, tenant)
+		if err != nil {
+			return 0, err
+		}
+		if present {
+			// The head is written only after its segment lands, so nothing
+			// older than head.Seq can be newer than it; only segments at or
+			// past the head need scanning.
+			names, err := al.ListAfter(ctx, tenant+"/", fmt.Sprintf("%s/%016x", tenant, head.Seq))
+			if err != nil {
+				return 0, err
+			}
+			maxSeq := head.Seq
+			for _, name := range names {
+				if _, to, ok := parseSegmentName(name); ok && to > maxSeq {
+					maxSeq = to
+				}
+			}
+			sh.mu.Lock()
+			sh.cursor[tenant] = maxSeq
+			sh.mu.Unlock()
+			return maxSeq, nil
+		}
+	}
+
 	names, err := sh.segments(ctx, tenant)
 	if err != nil {
 		return 0, err
