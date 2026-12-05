@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`entity_history` no longer sends the caller back to itself.** A handle
   that no longer resolves now names what works: the entity id, taken from
   the deletion in `recent_changes` or `graph_diff`.
+- **A pass cut by shutdown no longer reads as a failure.** Maintenance
+  passes in flight when the server stops (log shipping, annotation sync,
+  compaction, snapshots) returned `context canceled` and were logged at
+  ERROR and counted as `outcome="error"`. They are now logged at INFO as
+  "interrupted by shutdown" and counted as `outcome="canceled"`, so an
+  alert on `outcome="error"` fires only on real failures. Only a
+  cancellation of the server's own lifetime counts: a failure that wraps
+  `context.Canceled` while the server runs stays an error.
 - **The `graphDiff` description said its filters restrict everything.**
   `entityType` filters entity changes only and `relationType` relation
   changes only; the schema now says so.
