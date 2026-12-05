@@ -34,6 +34,14 @@ type Sink interface {
 	Delete(ctx context.Context, name string) error
 }
 
+// AfterLister is an optional Sink extension: names under prefix that sort
+// strictly after startAfter, in lexical order. Backends with server-side
+// start-after listing implement it so a caller resuming from a known key does
+// not page through everything before it.
+type AfterLister interface {
+	ListAfter(ctx context.Context, prefix, startAfter string) ([]string, error)
+}
+
 // FileSink is a Sink backed by a local directory tree. Point it at a mounted
 // object-store bucket, an NFS export, or an rsync staging dir. It has no
 // external dependency, so it ships in the core build (ADR 0030).
@@ -155,6 +163,22 @@ func (f *FileSink) List(ctx context.Context, prefix string) ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// ListAfter returns the names under prefix that sort strictly after
+// startAfter, in lexical order, by filtering the full listing.
+func (f *FileSink) ListAfter(ctx context.Context, prefix, startAfter string) ([]string, error) {
+	names, err := f.List(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, n := range names {
+		if n > startAfter {
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }
 
 // Delete removes the object name; a missing object is not an error.

@@ -66,8 +66,9 @@ func (sh *Shipper) writeHead(ctx context.Context, tenant string, seq uint64) err
 // (Head{}, false, nil); a present but undecodable marker is an error.
 func (sh *Shipper) ReadHead(ctx context.Context, tenant string) (Head, bool, error) {
 	// The listing decides presence, the same way the segments are found, so a
-	// read failure is never mistaken for an absent marker.
-	names, err := sh.sink.List(ctx, tenant+"/")
+	// read failure is never mistaken for an absent marker. Listing the key's
+	// own prefix bounds the listing to the marker itself.
+	names, err := sh.sink.List(ctx, headName(tenant))
 	if err != nil {
 		return Head{}, false, fmt.Errorf("logship: listing %s for its head marker: %w", tenant, err)
 	}
