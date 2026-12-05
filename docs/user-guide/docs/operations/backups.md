@@ -95,7 +95,7 @@ A shipping failure is logged and never interrupts serving, so a shipper can stop
 | `toise_logship_segments_total{tenant}` | segments written to the target; one per pass that found new events |
 | `toise_logship_events_total{tenant}` | events carried by those segments |
 | `toise_logship_last_shipped_timestamp_seconds{tenant}` | when the last segment was written, on this replica's clock |
-| `toise_maintenance_runs_total{op="logship",outcome,tenant}` | every pass, `ok` or `error` |
+| `toise_maintenance_runs_total{op="logship",outcome,tenant}` | every pass, `ok`, `error`, or `canceled` when a shutdown cut it |
 
 Alert on `time() - toise_logship_last_shipped_timestamp_seconds` above a few `log_shipping_interval`, and on any increase of `toise_maintenance_runs_total{op="logship",outcome="error"}`. A pass with nothing new does not move the timestamp, so the age alert also fires when every producer of a tenant has gone quiet: then nothing new needs shipping, and the silence is worth knowing about for its own sake.
 

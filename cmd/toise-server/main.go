@@ -686,7 +686,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						_ = maint.Observe("sweep", st.Tenant, func() error {
+						_ = maint.Observe(ctx, "sweep", st.Tenant, func() error {
 							res, err := st.Engine.Sweep()
 							if res.Total() > 0 {
 								logger.Info("liveness sweep expired stale records", "tenant", st.Tenant,
@@ -715,7 +715,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("coalesce", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "coalesce", st.Tenant, func() error {
 							n, cerr := st.Store.CoalesceHeartbeats()
 							if cerr != nil {
 								return cerr
@@ -725,7 +725,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 							}
 							return nil
 						}); err != nil {
-							logger.Error("heartbeat coalescing failed", "tenant", st.Tenant, "err", err)
+							logMaintFailure(ctx, logger, "heartbeat coalescing failed", err, "tenant", st.Tenant)
 						}
 						// Retention resolves per tenant: a listed tenant is pruned
 						// to its own bound, an unlisted one to the global default —
@@ -736,7 +736,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 						}
 						if maxAge > 0 {
 							cutoff := time.Now().Add(-maxAge)
-							if err := maint.Observe("prune", st.Tenant, func() error {
+							if err := maint.Observe(ctx, "prune", st.Tenant, func() error {
 								ev, by, perr := st.Store.PruneOlderThan(cutoff)
 								if perr != nil {
 									return perr
@@ -746,7 +746,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 								}
 								return nil
 							}); err != nil {
-								logger.Error("retention pruning failed", "tenant", st.Tenant, "err", err)
+								logMaintFailure(ctx, logger, "retention pruning failed", err, "tenant", st.Tenant)
 							}
 						}
 					}
@@ -777,10 +777,10 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("snapshot", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "snapshot", st.Tenant, func() error {
 							return writeTenantSnapshot(st, logger)
 						}); err != nil {
-							logger.Error("snapshot write failed", "tenant", st.Tenant, "err", err)
+							logMaintFailure(ctx, logger, "snapshot write failed", err, "tenant", st.Tenant)
 						}
 					}
 				}
@@ -806,10 +806,10 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 				case <-ticker.C:
 					dest := filepath.Join(cfg.BackupDir, time.Now().UTC().Format("20060102T150405Z"))
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("backup", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "backup", st.Tenant, func() error {
 							return st.Store.Checkpoint(filepath.Join(dest, st.Tenant))
 						}); err != nil {
-							logger.Error("backup checkpoint failed", "tenant", st.Tenant, "dest", dest, "err", err)
+							logMaintFailure(ctx, logger, "backup checkpoint failed", err, "tenant", st.Tenant, "dest", dest)
 						}
 					}
 					logger.Info("backup written", "dest", dest, "tenants", len(reg.Stacks()))
@@ -858,7 +858,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("logship", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "logship", st.Tenant, func() error {
 							n, err := shipper.Ship(ctx, st.Tenant, st.Store)
 							if err == nil && n > 0 {
 								logger.Info("log segment shipped", "tenant", st.Tenant, "events", n)
@@ -866,13 +866,13 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 							}
 							return err
 						}); err != nil {
-							logger.Error("log shipping failed", "tenant", st.Tenant, "err", err)
+							logMaintFailure(ctx, logger, "log shipping failed", err, "tenant", st.Tenant)
 						}
 						if cfg.LogShipRetention.D() > 0 {
-							if err := maint.Observe("logcompact", st.Tenant, func() error {
+							if err := maint.Observe(ctx, "logcompact", st.Tenant, func() error {
 								return shipper.Compact(ctx, st.Tenant, st.Store, cfg.LogShipRetention.D(), cfg.LogShipBaseInterval.D())
 							}); err != nil {
-								logger.Error("log shipping compaction failed", "tenant", st.Tenant, "err", err)
+								logMaintFailure(ctx, logger, "log shipping compaction failed", err, "tenant", st.Tenant)
 							}
 						}
 						// Operator annotations ride the same store (#348): each
@@ -882,14 +882,14 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 						// other, and a single-node deployment simply gains an
 						// annotation backup.
 						if st.Annotations != nil {
-							if err := maint.Observe("annsync", st.Tenant, func() error {
+							if err := maint.Observe(ctx, "annsync", st.Tenant, func() error {
 								pushed, pulled, serr := annotations.SyncOnce(ctx, st.Annotations, annSink, "annotations/"+st.Tenant)
 								if serr == nil && pushed+pulled > 0 {
 									logger.Info("annotations synced", "tenant", st.Tenant, "pushed", pushed, "pulled", pulled)
 								}
 								return serr
 							}); err != nil {
-								logger.Error("annotation sync failed", "tenant", st.Tenant, "err", err)
+								logMaintFailure(ctx, logger, "annotation sync failed", err, "tenant", st.Tenant)
 							}
 						}
 					}
