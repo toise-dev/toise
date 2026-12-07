@@ -423,6 +423,8 @@ github.com/toise-dev/toise/pkg/emit v0.16.0 h1:BgLdl4TC/Y08MHqFmWSeQ/98434nlzmO6
 github.com/toise-dev/toise/pkg/emit v0.16.0/go.mod h1:8xMfC6lK1QfpptYgKTYcIwEEEebEDNaKDH1R15r51kQ=
 github.com/toise-dev/toise/pkg/emit v0.17.0 h1:+9k7og39tqCSDbd0aFnR2MlzCGC/mxvxXTGoyskCZZw=
 github.com/toise-dev/toise/pkg/emit v0.17.0/go.mod h1:8xMfC6lK1QfpptYgKTYcIwEEEebEDNaKDH1R15r51kQ=
+github.com/toise-dev/toise/pkg/emit v0.18.0 h1:Q0XBcHWQgTVeyaoTHFlSZHcjFBzu/v8pQMf84KRKXGE=
+github.com/toise-dev/toise/pkg/emit v0.18.0/go.mod h1:DOw4xFs6Zvv8YlicBtxAsInW1E27RMJh/RNO9i625ZU=
 github.com/tomarrell/wrapcheck/v2 v2.12.0/go.mod h1:AQhQuZd0p7b6rfW+vUwHm5OMCGgp63moQ9Qr/0BpIWo=
 github.com/tommy-muehle/go-mnd/v2 v2.5.1/go.mod h1:WsUAkMJMYww6l/ufffCD3m+P7LEvr8TnZn9lwVDlgzw=
 github.com/ugorji/go/codec v1.2.7/go.mod h1:WGN1fab3R1fzQlVQTkfxVtIBhWDRqOviHU95kRgeqEY=

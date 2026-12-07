@@ -91,12 +91,14 @@ func decompressSegment(data []byte) ([]byte, error) {
 // shipper holds no durable state and a crash never duplicates or skips a
 // segment: the next Ship re-derives where to resume.
 type Shipper struct {
-	sink Sink
+	sink   Sink
+	logger *slog.Logger
 
 	mu         sync.Mutex
 	cursor     map[string]uint64    // tenant -> last shipped seq (cache of the sink-derived value)
 	now        func() time.Time     // clock, injectable for tests
 	lastBaseAt map[string]time.Time // tenant -> write time of the newest known base
+	headSeq    map[string]uint64    // tenant -> sequence of the last head marker this process wrote
 	prefetch   int                  // segments fetched ahead of the one being applied during replay
 }
 
@@ -121,9 +123,11 @@ func (sh *Shipper) SetReplayFetches(n int) {
 func New(sink Sink) *Shipper {
 	return &Shipper{
 		sink:       sink,
+		logger:     newDiscardLogger(),
 		cursor:     map[string]uint64{},
 		now:        time.Now,
 		lastBaseAt: map[string]time.Time{},
+		headSeq:    map[string]uint64{},
 		prefetch:   DefaultReplayFetches,
 	}
 }
@@ -139,6 +143,16 @@ func (sh *Shipper) Ship(ctx context.Context, tenant string, src EventSource) (in
 	}
 	current := src.Sequence()
 	if current <= from {
+		// Nothing new: bring a head marker that lags the target up to date, so
+		// a marker whose write failed after its segment does not stay behind.
+		sh.mu.Lock()
+		written := sh.headSeq[tenant]
+		sh.mu.Unlock()
+		if from > 0 && written < from {
+			if herr := sh.writeHead(ctx, tenant, from); herr != nil {
+				return 0, fmt.Errorf("logship: writing head marker of %s: %w", tenant, herr)
+			}
+		}
 		return 0, nil
 	}
 
@@ -179,6 +193,11 @@ func (sh *Shipper) Ship(ctx context.Context, tenant string, src EventSource) (in
 	sh.mu.Lock()
 	sh.cursor[tenant] = current
 	sh.mu.Unlock()
+	// The segment is in the sink and the cursor is advanced; a failed head
+	// write is reported but does not roll the cursor back.
+	if err := sh.writeHead(ctx, tenant, current); err != nil {
+		return len(events), fmt.Errorf("logship: writing head marker of %s: %w", tenant, err)
+	}
 	return len(events), nil
 }
 
@@ -283,24 +302,29 @@ func (sh *Shipper) fetchSegment(ctx context.Context, s segInfo, ch chan<- segRes
 // sh.prefetch goroutines, applied strictly in order, with at most that many
 // decoded segments in flight or buffered at any time.
 func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.Event) error) (time.Time, error) {
+	report, err := sh.replayChecked(ctx, tenant, apply)
+	return report.Horizon, err
+}
+
+func (sh *Shipper) replayChecked(ctx context.Context, tenant string, apply func(model.Event) error) (ReplayReport, error) {
 	baseSeqs, err := sh.bases(ctx, tenant)
 	if err != nil {
-		return time.Time{}, err
+		return ReplayReport{}, err
 	}
 	names, err := sh.segments(ctx, tenant)
 	if err != nil {
-		return time.Time{}, err
+		return ReplayReport{}, err
 	}
 	segs, err := sortedSegs(tenant, names)
 	if err != nil {
-		return time.Time{}, err
+		return ReplayReport{}, err
 	}
 
 	// With no base at all, the whole chain from 0 must be verified before
 	// anything is applied.
 	if len(baseSeqs) == 0 {
 		if err := chainAfter(tenant, segs, 0); err != nil {
-			return time.Time{}, err
+			return ReplayReport{}, err
 		}
 	}
 
@@ -320,7 +344,7 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 	for i := len(baseSeqs) - 1; i >= 0; i-- {
 		seq := baseSeqs[i]
 		if err := chainAfter(tenant, segs, seq); err != nil {
-			return time.Time{}, errors.Join(append([]error{err}, skippedErrs...)...)
+			return ReplayReport{}, errors.Join(append([]error{err}, skippedErrs...)...)
 		}
 		hdr, events, readErr := sh.readBase(ctx, tenant, seq)
 		if readErr != nil {
@@ -342,10 +366,10 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 		// history lives only in the unreadable bases, and replaying nothing
 		// would be a silent empty restore.
 		if len(segs) == 0 || segs[0].from != 0 {
-			return time.Time{}, fmt.Errorf("logship: no usable starting point for tenant %s: %w", tenant, errors.Join(skippedErrs...))
+			return ReplayReport{}, fmt.Errorf("logship: no usable starting point for tenant %s: %w", tenant, errors.Join(skippedErrs...))
 		}
 		if err := chainAfter(tenant, segs, 0); err != nil {
-			return time.Time{}, fmt.Errorf("logship: no usable starting point for tenant %s: %w", tenant, errors.Join(skippedErrs...))
+			return ReplayReport{}, fmt.Errorf("logship: no usable starting point for tenant %s: %w", tenant, errors.Join(skippedErrs...))
 		}
 	}
 
@@ -363,9 +387,36 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 		}
 	}
 
+	// Before applying anything, verify against the head marker that the
+	// verified chain actually reaches the last sequence the shipper wrote.
+	var chainEnd uint64
+	for _, s := range segs {
+		if fromBase && s.to <= next {
+			// segment entirely before the base
+			continue
+		}
+		chainEnd = s.to
+	}
+	if chainEnd == 0 && fromBase {
+		// No segment follows the base; the chain ends at the base itself.
+		chainEnd = next
+	}
+	var report ReplayReport
+	head, headOK, headErr := sh.ReadHead(ctx, tenant)
+	if headErr != nil {
+		return ReplayReport{}, headErr
+	}
+	if headOK {
+		if chainEnd < head.Seq {
+			return ReplayReport{}, fmt.Errorf("logship: tenant %s: the shipped chain ends at %016x but the head marker records %016x; segments covering (%016x, %016x] are missing", tenant, chainEnd, head.Seq, chainEnd, head.Seq)
+		}
+		report.HeadChecked = true
+	}
+	report.Horizon = horizon
+
 	for i := range baseEvents {
 		if err := apply(baseEvents[i]); err != nil {
-			return time.Time{}, err
+			return ReplayReport{}, err
 		}
 	}
 
@@ -396,7 +447,7 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 		if ctx.Err() != nil {
 			cancel()
 			wg.Wait()
-			return time.Time{}, ctx.Err()
+			return ReplayReport{}, ctx.Err()
 		}
 		// Keep the window full: launch until prefetch segments beyond i are
 		// in flight (i itself is still fetched-but-not-applied).
@@ -424,7 +475,7 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 			if ctx.Err() != nil && !errors.Is(retErr, ctx.Err()) {
 				retErr = errors.Join(retErr, ctx.Err())
 			}
-			return time.Time{}, retErr
+			return ReplayReport{}, retErr
 		}
 		var applyErr error
 		for j := range res.events {
@@ -439,13 +490,13 @@ func (sh *Shipper) replay(ctx context.Context, tenant string, apply func(model.E
 			if ctx.Err() != nil && !errors.Is(applyErr, ctx.Err()) {
 				applyErr = errors.Join(applyErr, ctx.Err())
 			}
-			return time.Time{}, applyErr
+			return ReplayReport{}, applyErr
 		}
 		// Segment applied: free its slot so the next fetch may start.
 		<-sem
 	}
 	wg.Wait()
-	return horizon, nil
+	return report, nil
 }
 
 // Tenants returns the distinct tenant ids that have segments in the sink, sorted
@@ -485,6 +536,32 @@ func (sh *Shipper) lastShipped(ctx context.Context, tenant string) (uint64, erro
 		return v, nil
 	}
 	sh.mu.Unlock()
+
+	if al, ok := sh.sink.(AfterLister); ok {
+		head, present, err := sh.ReadHead(ctx, tenant)
+		if err != nil {
+			return 0, err
+		}
+		if present {
+			// The head is written only after its segment lands, so nothing
+			// older than head.Seq can be newer than it; only segments at or
+			// past the head need scanning.
+			names, err := al.ListAfter(ctx, tenant+"/", fmt.Sprintf("%s/%016x", tenant, head.Seq))
+			if err != nil {
+				return 0, err
+			}
+			maxSeq := head.Seq
+			for _, name := range names {
+				if _, to, ok := parseSegmentName(name); ok && to > maxSeq {
+					maxSeq = to
+				}
+			}
+			sh.mu.Lock()
+			sh.cursor[tenant] = maxSeq
+			sh.mu.Unlock()
+			return maxSeq, nil
+		}
+	}
 
 	names, err := sh.segments(ctx, tenant)
 	if err != nil {

@@ -71,6 +71,8 @@ func (r *embeddedReconciler) handleVocabHost(e engine, lr plog.LogRecord, produc
 		// have no source to key on, so there is nothing to reconcile.
 		return idDropped, nil, nil
 	}
+	sourceType = model.StoredType(sourceType)
+	sourceID = model.NormalizeKVs(sourceType, sourceID)
 	source := change.EndpointRef{Type: sourceType, Identity: sourceID}
 	// Keyed by COLLECTION METHOD, producer AND entity, because each of the three
 	// has been the missing half of this key once.
@@ -221,12 +223,20 @@ func embeddedRelations(attrs pcommon.Map, source change.EndpointRef, producer st
 				continue
 			}
 		}
+		if eerr := model.CheckRelationEndpoints(relType, source.Type, model.StoredType(toType)); eerr != nil {
+			if err == nil {
+				err = fmt.Errorf("%w: %w", errInvalidRecord, eerr)
+			}
+			continue
+		}
 		toID, idDropped := kvsFromMap(idv.Map(), key+"."+relDescEntityID, false)
 		dropped = append(dropped, idDropped...)
 		if len(toID) == 0 {
 			dropped = append(dropped, key+"."+relDescEntityID)
 			continue
 		}
+		toType = model.StoredType(toType)
+		toID = model.NormalizeKVs(toType, toID)
 		obs := change.RelationObservation{
 			Type:           relType,
 			From:           source,
@@ -285,7 +295,7 @@ type beliefNote struct {
 // half, and demanding a value nothing reads would be worse than saying nothing.
 func beliefAttributes(m pcommon.Map, relType string) (attrs []model.KeyValue, reason string) {
 	var out []model.KeyValue
-	v, present := m.Get(relDescConfidence)
+	v, present := beliefValue(m, relDescConfidence)
 	usable := false
 	if present {
 		switch v.Type() {
@@ -318,10 +328,19 @@ func beliefAttributes(m pcommon.Map, relType string) (attrs []model.KeyValue, re
 			reason = "relation_has_no_reader"
 		}
 	}
-	if v, ok := m.Get(relDescBasis); ok && v.Type() == pcommon.ValueTypeStr && v.Str() != "" {
+	if v, ok := beliefValue(m, relDescBasis); ok && v.Type() == pcommon.ValueTypeStr && v.Str() != "" {
 		out = append(out, model.KeyValue{Key: relDescBasis, Value: model.StringValue(v.Str())})
 	}
 	return out, reason
+}
+
+// beliefValue reads a belief attribute under either spelling; the prefixed
+// spelling wins when a producer sends both.
+func beliefValue(m pcommon.Map, key string) (pcommon.Value, bool) {
+	if v, ok := m.Get(model.PublicRelationKey(key)); ok {
+		return v, true
+	}
+	return m.Get(key)
 }
 
 func strFromMap(m pcommon.Map, key string) (string, bool) {

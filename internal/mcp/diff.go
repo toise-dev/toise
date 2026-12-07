@@ -3,14 +3,11 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"sort"
-	"strings"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/toise-dev/toise/internal/model"
-	"github.com/toise-dev/toise/internal/store"
+	"github.com/toise-dev/toise/internal/netdiff"
 )
 
 // --- graph_diff ---
@@ -82,194 +79,59 @@ type DeletedEntity struct {
 	DeleteSource string `json:"delete_source,omitempty" jsonschema:"who authored the disappearance: producer, liveness_expiry (missed heartbeat) or cascade; empty on older events"`
 }
 
-// entityFold accumulates one entity's events across the window.
-type entityFold struct {
-	createdFirst  bool             // the first event in the window was entity.created
-	lastLifecycle model.ChangeType // last created/deleted seen (0 = none)
-	changedKeys   map[string]struct{}
-	stateChanged  bool
-	ent           model.Entity       // latest payload
-	deleteReason  string             // last entity.delete.reason seen (empty if none)
-	deleteSource  model.DeleteSource // author of the last delete seen (empty = unknown)
-	seq           int                // arrival order, for stable output
-}
-
-// relationFold accumulates one relation's events across the window.
-type relationFold struct {
-	addedFirst    bool
-	lastLifecycle model.ChangeType
-	attrChanged   bool
-	rel           model.Relation
-	seq           int
-}
-
 func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in GraphDiffInput) (*mcpsdk.CallToolResult, GraphDiffOutput, error) {
 	from, to, err := s.diffBounds(in)
 	if err != nil {
 		return nil, GraphDiffOutput{}, err
 	}
 	limit := clampLimit(in.Limit)
-	// Stream the window oldest-first (the fold is order-sensitive) and skip
-	// heartbeats from the index tag alone. The fold has always dropped
-	// heartbeat-only entries as "no net difference"; resolving millions of them
-	// first was the whole cost of a windowed diff at fleet scale (#351).
-	var evs []model.Event
-	err = s.store.ScanTimeIndex(ctx, from, to, false, func(e store.TimeIndexEntry) error {
-		if e.Tagged && e.ChangeType == model.EntityUnchanged {
-			return nil
-		}
-		ev, ok, rerr := s.store.Resolve(e.Seq)
-		if rerr != nil || !ok {
-			return rerr
-		}
-		if !e.Tagged && ev.Entity != nil && ev.Entity.ChangeType == model.EntityUnchanged {
-			return nil
-		}
-		evs = append(evs, ev)
-		return nil
-	})
+	evs, err := netdiff.Collect(ctx, s.store, from, to)
 	if err != nil {
-		return nil, GraphDiffOutput{}, fmt.Errorf("reading changes: %w", err)
+		return nil, GraphDiffOutput{}, err
 	}
-
-	entities := make(map[model.EntityID]*entityFold)
-	relations := make(map[model.RelationID]*relationFold)
-	for _, ev := range evs {
-		switch {
-		case ev.Entity != nil:
-			ee := ev.Entity
-			f := entities[ee.Entity.ID]
-			if f == nil {
-				f = &entityFold{
-					createdFirst: ee.ChangeType == model.EntityCreated,
-					changedKeys:  make(map[string]struct{}),
-					seq:          len(entities),
-				}
-				entities[ee.Entity.ID] = f
-			}
-			f.ent = ee.Entity
-			switch ee.ChangeType {
-			case model.EntityCreated, model.EntityDeleted:
-				f.lastLifecycle = ee.ChangeType
-				if ee.ChangeType == model.EntityDeleted {
-					f.deleteReason = ee.DeleteReason
-					f.deleteSource = ee.DeleteSource
-				}
-			case model.EntityAttributeUpdated, model.EntityStateChanged:
-				for _, k := range ee.ChangedKeys {
-					f.changedKeys[k] = struct{}{}
-				}
-				if ee.ChangeType == model.EntityStateChanged {
-					f.stateChanged = true
-				}
-			}
-		case ev.Relation != nil:
-			re := ev.Relation
-			f := relations[re.Relation.ID]
-			if f == nil {
-				f = &relationFold{
-					addedFirst: re.ChangeType == model.RelationAdded,
-					seq:        len(relations),
-				}
-				relations[re.Relation.ID] = f
-			}
-			f.rel = re.Relation
-			switch re.ChangeType {
-			case model.RelationAdded, model.RelationRemoved:
-				f.lastLifecycle = re.ChangeType
-			case model.RelationAttributeChanged:
-				f.attrChanged = true
-			}
-		}
-	}
+	res := netdiff.Fold(evs, netdiff.Filter{}, limit)
 
 	out := GraphDiffOutput{From: formatTime(from), To: formatTime(to)}
-	type entityBucket struct {
-		folds []*entityFold
-		total *int
+	for _, ent := range res.EntitiesCreated {
+		out.EntitiesCreated = append(out.EntitiesCreated, entityOut(ent, false))
 	}
-	created := entityBucket{total: &out.Totals.EntitiesCreated}
-	deleted := entityBucket{total: &out.Totals.EntitiesDeleted}
-	changed := entityBucket{total: &out.Totals.EntitiesChanged}
-	transient := entityBucket{total: &out.Totals.EntitiesTransient}
-	for _, f := range entities {
-		presentAtEnd := f.lastLifecycle != model.EntityDeleted
-		switch {
-		case f.createdFirst && presentAtEnd:
-			created.folds = append(created.folds, f)
-		case f.createdFirst && !presentAtEnd:
-			transient.folds = append(transient.folds, f)
-		case !presentAtEnd:
-			deleted.folds = append(deleted.folds, f)
-		case len(f.changedKeys) > 0:
-			changed.folds = append(changed.folds, f)
-			// heartbeat-only folds are dropped: no net difference.
-		}
+	for i := range res.EntitiesDeleted {
+		d := &res.EntitiesDeleted[i]
+		out.EntitiesDeleted = append(out.EntitiesDeleted, DeletedEntity{Entity: entityOut(d.Entity, true), DeleteReason: d.DeleteReason, DeleteSource: string(d.DeleteSource)})
 	}
-	for _, b := range []*entityBucket{&created, &deleted, &changed, &transient} {
-		sort.Slice(b.folds, func(i, j int) bool { return b.folds[i].seq < b.folds[j].seq })
-		*b.total = len(b.folds)
-		if len(b.folds) > limit {
-			b.folds = b.folds[:limit]
-			out.Truncated = true
-		}
+	for i := range res.EntitiesTransient {
+		d := &res.EntitiesTransient[i]
+		out.EntitiesTransient = append(out.EntitiesTransient, DeletedEntity{Entity: entityOut(d.Entity, true), DeleteReason: d.DeleteReason, DeleteSource: string(d.DeleteSource)})
 	}
-	for _, f := range created.folds {
-		out.EntitiesCreated = append(out.EntitiesCreated, entityOut(f.ent, false))
-	}
-	for _, f := range deleted.folds {
-		out.EntitiesDeleted = append(out.EntitiesDeleted, DeletedEntity{Entity: entityOut(f.ent, true), DeleteReason: f.deleteReason, DeleteSource: string(f.deleteSource)})
-	}
-	for _, f := range transient.folds {
-		out.EntitiesTransient = append(out.EntitiesTransient, DeletedEntity{Entity: entityOut(f.ent, true), DeleteReason: f.deleteReason, DeleteSource: string(f.deleteSource)})
-	}
-	for _, f := range changed.folds {
-		keys := make([]string, 0, len(f.changedKeys))
-		for k := range f.changedKeys {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+	for i := range res.EntitiesChanged {
+		c := &res.EntitiesChanged[i]
 		out.EntitiesChanged = append(out.EntitiesChanged, EntityDiff{
-			Entity: entityOut(f.ent, false), ChangedKeys: keys, StateChanged: f.stateChanged,
+			Entity: entityOut(c.Entity, false), ChangedKeys: c.ChangedKeys, StateChanged: c.StateChanged,
 		})
 	}
-
-	type relationBucket struct {
-		folds []*relationFold
-		total *int
-		dst   *[]Relation
+	for _, rel := range res.RelationsAdded {
+		out.RelationsAdded = append(out.RelationsAdded, relationOut(rel))
 	}
-	relBuckets := []relationBucket{
-		{total: &out.Totals.RelationsAdded, dst: &out.RelationsAdded},
-		{total: &out.Totals.RelationsRemoved, dst: &out.RelationsRemoved},
-		{total: &out.Totals.RelationsChanged, dst: &out.RelationsChanged},
-		{total: &out.Totals.RelationsTransient, dst: &out.RelationsTransient},
+	for _, rel := range res.RelationsRemoved {
+		out.RelationsRemoved = append(out.RelationsRemoved, relationOut(rel))
 	}
-	for _, f := range relations {
-		presentAtEnd := f.lastLifecycle != model.RelationRemoved
-		switch {
-		case f.addedFirst && presentAtEnd:
-			relBuckets[0].folds = append(relBuckets[0].folds, f)
-		case f.addedFirst && !presentAtEnd:
-			relBuckets[3].folds = append(relBuckets[3].folds, f)
-		case !presentAtEnd:
-			relBuckets[1].folds = append(relBuckets[1].folds, f)
-		case f.attrChanged:
-			relBuckets[2].folds = append(relBuckets[2].folds, f)
-		}
+	for _, rel := range res.RelationsChanged {
+		out.RelationsChanged = append(out.RelationsChanged, relationOut(rel))
 	}
-	for i := range relBuckets {
-		b := &relBuckets[i]
-		sort.Slice(b.folds, func(x, y int) bool { return b.folds[x].seq < b.folds[y].seq })
-		*b.total = len(b.folds)
-		if len(b.folds) > limit {
-			b.folds = b.folds[:limit]
-			out.Truncated = true
-		}
-		for _, f := range b.folds {
-			*b.dst = append(*b.dst, relationOut(f.rel))
-		}
+	for _, rel := range res.RelationsTransient {
+		out.RelationsTransient = append(out.RelationsTransient, relationOut(rel))
 	}
+	out.Totals = DiffTotals{
+		EntitiesCreated:    res.Totals.EntitiesCreated,
+		EntitiesDeleted:    res.Totals.EntitiesDeleted,
+		EntitiesChanged:    res.Totals.EntitiesChanged,
+		EntitiesTransient:  res.Totals.EntitiesTransient,
+		RelationsAdded:     res.Totals.RelationsAdded,
+		RelationsRemoved:   res.Totals.RelationsRemoved,
+		RelationsChanged:   res.Totals.RelationsChanged,
+		RelationsTransient: res.Totals.RelationsTransient,
+	}
+	out.Truncated = res.Truncated
 
 	out.Summary = diffSummary(out)
 	if w := s.horizonWarning(from, to); w != "" {
@@ -312,24 +174,17 @@ func (s *Server) diffBounds(in GraphDiffInput) (from, to time.Time, err error) {
 	}
 }
 
+// diffSummary summarizes a diff output via the shared netdiff summary.
 func diffSummary(o GraphDiffOutput) string {
 	t := o.Totals
-	if t == (DiffTotals{}) {
-		return "No net change between the two instants."
-	}
-	var parts []string
-	add := func(n int, what string) {
-		if n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, what))
-		}
-	}
-	add(t.EntitiesCreated, "entities created")
-	add(t.EntitiesDeleted, "entities deleted")
-	add(t.EntitiesChanged, "entities changed")
-	add(t.EntitiesTransient, "entities transient (appeared and disappeared)")
-	add(t.RelationsAdded, "relations added")
-	add(t.RelationsRemoved, "relations removed")
-	add(t.RelationsChanged, "relations changed")
-	add(t.RelationsTransient, "relations transient")
-	return "Net difference: " + strings.Join(parts, ", ") + "."
+	return netdiff.Summary(netdiff.Totals{
+		EntitiesCreated:    t.EntitiesCreated,
+		EntitiesDeleted:    t.EntitiesDeleted,
+		EntitiesChanged:    t.EntitiesChanged,
+		EntitiesTransient:  t.EntitiesTransient,
+		RelationsAdded:     t.RelationsAdded,
+		RelationsRemoved:   t.RelationsRemoved,
+		RelationsChanged:   t.RelationsChanged,
+		RelationsTransient: t.RelationsTransient,
+	})
 }

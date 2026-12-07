@@ -374,6 +374,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 
 	ingestMetrics := ingest.NewMetrics()
 	maint := metrics.NewMaintenance()
+	logShipping := metrics.NewLogShipping()
 	authFailures := metrics.NewAuthFailures()
 	authn.OnFailure(authFailures.Inc)
 	queryMetrics := metrics.NewQueryMetrics() // per-MCP-tool call/duration, shared across tenants
@@ -522,6 +523,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 	metricsExtra := append(ingestMetrics.Collectors(), authFailures, quarantined, openTenants,
 		metrics.NewProducerLastSeen(producerLastSeen(reg)))
 	metricsExtra = append(metricsExtra, maint.Collectors()...)
+	metricsExtra = append(metricsExtra, logShipping.Collectors()...)
 	metricsExtra = append(metricsExtra, exposure.Collectors()...)
 	metricsExtra = append(metricsExtra, promises.Collectors()...)
 	metricsExtra = append(metricsExtra, discards.Collectors()...)
@@ -684,7 +686,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						_ = maint.Observe("sweep", st.Tenant, func() error {
+						_ = maint.Observe(ctx, "sweep", st.Tenant, func() error {
 							res, err := st.Engine.Sweep()
 							if res.Total() > 0 {
 								logger.Info("liveness sweep expired stale records", "tenant", st.Tenant,
@@ -713,7 +715,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("coalesce", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "coalesce", st.Tenant, func() error {
 							n, cerr := st.Store.CoalesceHeartbeats()
 							if cerr != nil {
 								return cerr
@@ -723,7 +725,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 							}
 							return nil
 						}); err != nil {
-							logger.Error("heartbeat coalescing failed", "tenant", st.Tenant, "err", err)
+							logMaintFailure(ctx, logger, "heartbeat coalescing failed", err, "tenant", st.Tenant)
 						}
 						// Retention resolves per tenant: a listed tenant is pruned
 						// to its own bound, an unlisted one to the global default —
@@ -734,7 +736,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 						}
 						if maxAge > 0 {
 							cutoff := time.Now().Add(-maxAge)
-							if err := maint.Observe("prune", st.Tenant, func() error {
+							if err := maint.Observe(ctx, "prune", st.Tenant, func() error {
 								ev, by, perr := st.Store.PruneOlderThan(cutoff)
 								if perr != nil {
 									return perr
@@ -744,7 +746,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 								}
 								return nil
 							}); err != nil {
-								logger.Error("retention pruning failed", "tenant", st.Tenant, "err", err)
+								logMaintFailure(ctx, logger, "retention pruning failed", err, "tenant", st.Tenant)
 							}
 						}
 					}
@@ -775,10 +777,10 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("snapshot", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "snapshot", st.Tenant, func() error {
 							return writeTenantSnapshot(st, logger)
 						}); err != nil {
-							logger.Error("snapshot write failed", "tenant", st.Tenant, "err", err)
+							logMaintFailure(ctx, logger, "snapshot write failed", err, "tenant", st.Tenant)
 						}
 					}
 				}
@@ -804,10 +806,10 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 				case <-ticker.C:
 					dest := filepath.Join(cfg.BackupDir, time.Now().UTC().Format("20060102T150405Z"))
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("backup", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "backup", st.Tenant, func() error {
 							return st.Store.Checkpoint(filepath.Join(dest, st.Tenant))
 						}); err != nil {
-							logger.Error("backup checkpoint failed", "tenant", st.Tenant, "dest", dest, "err", err)
+							logMaintFailure(ctx, logger, "backup checkpoint failed", err, "tenant", st.Tenant, "dest", dest)
 						}
 					}
 					logger.Info("backup written", "dest", dest, "tenants", len(reg.Stacks()))
@@ -832,6 +834,11 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			target = "s3://" + cfg.LogShipS3Bucket
 		}
 		shipper := logship.New(sink)
+		shipper.SetLogger(logger)
+		annSink, aerr := annotationSyncTarget(cfg, sink)
+		if aerr != nil {
+			return fmt.Errorf("annotation sync target: %w", aerr)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -840,23 +847,32 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			for {
 				select {
 				case <-ctx.Done():
+					stacks := reg.Stacks()
+					targets := make([]shipTarget, 0, len(stacks))
+					for _, st := range stacks {
+						targets = append(targets, shipTarget{Tenant: st.Tenant, Source: st.Store})
+					}
+					shipFinalTails(shipper, targets, logShipFinalTimeout, logger, func(tenant string, n int) {
+						logShipping.Shipped(tenant, n, time.Now())
+					})
 					return
 				case <-ticker.C:
 					for _, st := range reg.Stacks() {
-						if err := maint.Observe("logship", st.Tenant, func() error {
+						if err := maint.Observe(ctx, "logship", st.Tenant, func() error {
 							n, err := shipper.Ship(ctx, st.Tenant, st.Store)
 							if err == nil && n > 0 {
 								logger.Info("log segment shipped", "tenant", st.Tenant, "events", n)
+								logShipping.Shipped(st.Tenant, n, time.Now())
 							}
 							return err
 						}); err != nil {
-							logger.Error("log shipping failed", "tenant", st.Tenant, "err", err)
+							logMaintFailure(ctx, logger, "log shipping failed", err, "tenant", st.Tenant)
 						}
 						if cfg.LogShipRetention.D() > 0 {
-							if err := maint.Observe("logcompact", st.Tenant, func() error {
+							if err := maint.Observe(ctx, "logcompact", st.Tenant, func() error {
 								return shipper.Compact(ctx, st.Tenant, st.Store, cfg.LogShipRetention.D(), cfg.LogShipBaseInterval.D())
 							}); err != nil {
-								logger.Error("log shipping compaction failed", "tenant", st.Tenant, "err", err)
+								logMaintFailure(ctx, logger, "log shipping compaction failed", err, "tenant", st.Tenant)
 							}
 						}
 						// Operator annotations ride the same store (#348): each
@@ -866,21 +882,22 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 						// other, and a single-node deployment simply gains an
 						// annotation backup.
 						if st.Annotations != nil {
-							if err := maint.Observe("annsync", st.Tenant, func() error {
-								pushed, pulled, serr := annotations.SyncOnce(ctx, st.Annotations, sink, "annotations/"+st.Tenant)
+							if err := maint.Observe(ctx, "annsync", st.Tenant, func() error {
+								pushed, pulled, serr := annotations.SyncOnce(ctx, st.Annotations, annSink, "annotations/"+st.Tenant)
 								if serr == nil && pushed+pulled > 0 {
 									logger.Info("annotations synced", "tenant", st.Tenant, "pushed", pushed, "pulled", pulled)
 								}
 								return serr
 							}); err != nil {
-								logger.Error("annotation sync failed", "tenant", st.Tenant, "err", err)
+								logMaintFailure(ctx, logger, "annotation sync failed", err, "tenant", st.Tenant)
 							}
 						}
 					}
 				}
 			}
 		}()
-		logger.Info("log shipping enabled", "target", target, "interval", cfg.LogShipInterval.D())
+		logger.Info("log shipping enabled", "target", target, "interval", cfg.LogShipInterval.D(),
+			"retention", cfg.LogShipRetention.D(), "base_interval", cfg.LogShipBaseInterval.D())
 	}
 
 	fmt.Printf("Toise %s — the living map of your infrastructure\n", version.String())
@@ -1186,15 +1203,48 @@ func runRestoreLog(args []string, getenv func(string) string) error {
 }
 
 func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id string) error {
+	dir := filepath.Join(dataDir, id)
+	// A directory we created must never be left behind half-built, but one
+	// that existed before is never removed.
+	_, statErr := os.Stat(dir)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return fmt.Errorf("checking the restore target %s: %w", dir, statErr)
+	}
+	existed := statErr == nil
+	if existed {
+		entries, derr := os.ReadDir(dir)
+		if derr != nil {
+			return fmt.Errorf("reading the restore target %s: %w", dir, derr)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("destination %s already holds files; restore into an empty data dir", dir)
+		}
+	}
+
 	// A restore reconstructs previously-accepted events; it does not re-police
 	// vocabulary, so relax the type check (the events passed it once already).
 	scfg := store.DefaultConfig()
 	scfg.AcceptUnknownTypes = true
-	st, err := store.Open(filepath.Join(dataDir, id), scfg)
+	st, err := store.Open(dir, scfg)
 	if err != nil {
+		return errors.Join(err, discardPartialRestore(dir, existed))
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = st.Close()
+		}
+	}()
+	// fail closes the store and removes the tenant directory only when this
+	// restore created it.
+	fail := func(err error) error {
+		closed = true
+		_ = st.Close()
+		if rerr := discardPartialRestore(dir, existed); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
 		return err
 	}
-	defer func() { _ = st.Close() }()
 	if st.Sequence() > 0 {
 		return fmt.Errorf("destination store already holds %d events; restore into an empty data dir", st.Sequence())
 	}
@@ -1202,6 +1252,7 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 	const batchSize = 1000
 	batch := make([]model.Event, 0, batchSize)
 	count := 0
+	var firstAt time.Time
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -1212,7 +1263,11 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 		batch = batch[:0]
 		return nil
 	}
-	horizon, rerr := shipper.ReplayWithHorizon(ctx, id, func(ev model.Event) error {
+	report, rerr := shipper.ReplayChecked(ctx, id, func(ev model.Event) error {
+		if firstAt.IsZero() {
+			_, rec := ev.Times()
+			firstAt = rec
+		}
 		batch = append(batch, ev)
 		count++
 		if len(batch) >= batchSize {
@@ -1221,20 +1276,49 @@ func restoreTenantLog(ctx context.Context, shipper *logship.Shipper, dataDir, id
 		return nil
 	})
 	if rerr != nil {
-		return rerr
+		return fail(rerr)
 	}
 	if ferr := flush(); ferr != nil {
-		return ferr
+		return fail(ferr)
 	}
-	if herr := st.RestorePruneHorizon(horizon); herr != nil {
-		return fmt.Errorf("setting prune horizon of tenant %s: %w", id, herr)
+	if herr := st.RestorePruneHorizon(report.Horizon); herr != nil {
+		return fail(fmt.Errorf("setting prune horizon of tenant %s: %w", id, herr))
 	}
-	if !horizon.IsZero() {
-		fmt.Printf("restored tenant %s -> %s (%d events, history from %s)\n", id, filepath.Join(dataDir, id), count, horizon.Format(time.RFC3339))
-	} else {
-		fmt.Printf("restored tenant %s -> %s (%d events)\n", id, filepath.Join(dataDir, id), count)
+	if !report.HeadChecked {
+		fmt.Printf("warning: tenant %s has no head marker (target written before 0.27): a lost end of chain cannot be detected\n", id)
+	}
+	switch {
+	case !report.Horizon.IsZero():
+		fmt.Printf("restored tenant %s -> %s (%d events, history from %s: the source had pruned what came before)\n", id, dir, count, report.Horizon.Format(time.RFC3339))
+	case !firstAt.IsZero():
+		fmt.Printf("restored tenant %s -> %s (%d events, history complete from %s)\n", id, dir, count, firstAt.Format(time.RFC3339))
+	default:
+		fmt.Printf("restored tenant %s -> %s (history empty)\n", id, dir)
 	}
 	return nil
+}
+
+// discardPartialRestore removes what a failed restore built: the whole
+// directory when the restore created it, only its contents when the directory
+// was already there (and empty).
+func discardPartialRestore(dir string, existed bool) error {
+	if !existed {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("removing the partial restore at %s: %w", dir, err)
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("cleaning the partial restore at %s: %w", dir, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		if rerr := os.RemoveAll(filepath.Join(dir, e.Name())); rerr != nil {
+			errs = append(errs, rerr)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // buildLogSink picks the log-shipping sink from config: an S3-compatible store
@@ -1253,6 +1337,35 @@ func buildLogSink(cfg config.Config) (logship.Sink, error) {
 		})
 	}
 	return logship.NewFileSink(cfg.LogShipDir)
+}
+
+// annotationS3Config derives the S3 config used for the shared annotations
+// sync target from the segment S3 settings, replacing the prefix with the
+// dedicated annotations prefix. It reports false when that target is not
+// applicable (no annotations prefix or S3 not selected).
+func annotationS3Config(cfg config.Config) (logship.S3Config, bool) {
+	if cfg.LogShipS3AnnotationsPrefix == "" || !cfg.LogShipS3Enabled() {
+		return logship.S3Config{}, false
+	}
+	return logship.S3Config{
+		Endpoint:  cfg.LogShipS3Endpoint,
+		Bucket:    cfg.LogShipS3Bucket,
+		Region:    cfg.LogShipS3Region,
+		Prefix:    cfg.LogShipS3AnnotationsPrefix,
+		AccessKey: cfg.LogShipS3AccessKey,
+		SecretKey: cfg.LogShipS3SecretKey,
+		UseSSL:    cfg.LogShipS3UseSSL,
+	}, true
+}
+
+// annotationSyncTarget is where annotations are synced: the segment sink, or a
+// sink of their own when log_shipping_s3_annotations_prefix is set.
+func annotationSyncTarget(cfg config.Config, segments logship.Sink) (logship.Sink, error) {
+	annCfg, ok := annotationS3Config(cfg)
+	if !ok {
+		return segments, nil
+	}
+	return logship.NewS3Sink(annCfg)
 }
 
 // versionRequested reports whether the first argument asks for the version.

@@ -63,7 +63,7 @@ var conditionalJoinKeys = map[string]func(g Graph, id model.EntityID) bool{
 func hasIncomingMonitors(g Graph, id model.EntityID) bool {
 	edges := edgesOf(g, id, model.RelMonitors)
 	for i := range edges {
-		if edges[i].direction == "incoming" {
+		if edges[i].Direction == "incoming" {
 			return true
 		}
 	}
@@ -188,14 +188,14 @@ func (s *Server) telemetryKeys(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	// Only ownership hops qualify; see ownerDirection.
 	edges := edgesOf(g, entID, "")
 	for i := range edges {
-		if ownerDirection[edges[i].rel.Type] != edges[i].direction {
+		if ownerDirection[edges[i].Rel.Type] != edges[i].Direction {
 			continue
 		}
-		other, ok, deleted := g.GetEntity(edges[i].other)
+		other, ok, deleted := g.GetEntity(edges[i].Other)
 		if !ok || deleted {
 			continue
 		}
-		source := fmt.Sprintf("%s %s via %s", other.Type, edges[i].direction, edges[i].rel.Type)
+		source := fmt.Sprintf("%s %s via %s", other.Type, edges[i].Direction, edges[i].Rel.Type)
 		collect(other.Identity, source)
 		collect(other.Attributes, source)
 	}

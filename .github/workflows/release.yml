@@ -64,7 +64,9 @@ jobs:
           go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o "dist/${DIST}/toise-probe" ./cmd/toise-probe
           cp README.md LICENSE CHANGELOG.md "dist/${DIST}/"
           tar -C dist -czf "dist/${DIST}.tar.gz" "${DIST}"
-          sha256sum "dist/${DIST}.tar.gz" | sed "s| .*| ${DIST}.tar.gz|" > "dist/${DIST}.tar.gz.sha256"
+          # Two spaces between hash and name: the format both sha256sum -c and
+          # shasum -a 256 -c read; macOS refuses a single space.
+          (cd dist && sha256sum "${DIST}.tar.gz") > "dist/${DIST}.tar.gz.sha256"
 
       - name: Attach to the GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2

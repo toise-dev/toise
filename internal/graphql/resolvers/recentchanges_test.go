@@ -175,7 +175,7 @@ func TestRecentChangesEquivalence(t *testing.T) {
 	entries, events := buildMixedEvents()
 	for _, first := range []int{0, 1, 3, 50, 200} {
 		f1 := &fakeEventReader{entries: entries, events: events}
-		got, err := newTestResolver(f1).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, false, &first, nil)
+		got, err := newTestResolver(f1).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, nil, false, &first, nil)
 		if err != nil {
 			t.Fatalf("first=%d: unexpected error: %v", first, err)
 		}
@@ -195,7 +195,7 @@ func TestRecentChangesEquivalence(t *testing.T) {
 	var after *string
 	for {
 		f := &fakeEventReader{entries: entries, events: events}
-		conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, false, &page, after)
+		conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, nil, false, &page, after)
 		if err != nil {
 			t.Fatalf("pagination: unexpected error: %v", err)
 		}
@@ -237,7 +237,7 @@ func TestRecentChangesResolvesOnlyThePage(t *testing.T) {
 	}
 	f := &fakeEventReader{entries: entries, events: events}
 	first := 5
-	conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, false, &first, nil)
+	conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, nil, false, &first, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestRecentChangesUnknownCursor(t *testing.T) {
 	f := &fakeEventReader{entries: entries, events: events}
 	after := encodeCursor("evt-9999")
 	first := 10
-	conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, false, &first, &after)
+	conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, nil, false, &first, &after)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -281,7 +281,7 @@ func TestRecentChangesOverCapFirst(t *testing.T) {
 	entries, events := buildMixedEvents()
 	f := &fakeEventReader{entries: entries, events: events}
 	first := MaxPageSize + 1
-	_, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, false, &first, nil)
+	_, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, nil, nil, nil, false, &first, nil)
 	if err == nil {
 		t.Fatalf("want an error for first > MaxPageSize, got nil")
 	}
@@ -307,7 +307,7 @@ func TestRecentChangesScopeFilter(t *testing.T) {
 	f := &fakeEventReader{entries: entries, events: events}
 	scope := "a"
 	first := 10
-	conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, &scope, nil, false, &first, nil)
+	conn, err := newTestResolver(f).RecentChanges(testCtx, nil, &testFrom, &testTo, &scope, nil, nil, false, &first, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

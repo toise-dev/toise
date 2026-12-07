@@ -646,6 +646,21 @@ type Query {
   entity(id: ID!, asOf: String): Entity
 
   """
+  What a failure of this entity would reach, following each relation in the
+  direction it carries impact: a dependent fails when what it runs on fails,
+  containment carries the failure downward, and connectivity carries it both
+  ways. A dependency declared toward a network endpoint is followed onto the
+  listener or host that endpoint resolves to; such a step is reported with
+  via "resolved_endpoint". High-confidence same_as aliases of the entity
+  count as part of the origin. Accepts the identity fingerprint, an inline
+  identity (type:key=value) or a logical id; returns null when the entity
+  is unknown or deleted. maxDepth must be 1 to 10 and limit 1 to 200 (outside
+  either range is an error); totals always count everything. asOf replays the log (costly; same caveat
+  as `entity`).
+  """
+  impact(id: ID!, maxDepth: Int = 10, limit: Int = 50, asOf: String): Impact
+
+  """
   List entities (current state) in ascending id order (ULIDs are time-sortable,
   so this is oldest-first), with Relay pagination. Use `first` (default 50,
   **maximum 200**) and `after` (an `endCursor` from a previous page). Provide
@@ -719,8 +734,42 @@ type Query {
   plus `first` keeps only the NEWEST changes, so an event hours back is simply
   absent from an answer that claims to cover it; bounding the window is how you
   avoid concluding that nothing happened.
+
+  `entityType` keeps only changes to entities of that type (the public name,
+  e.g. `k8s.pod`); relation changes are excluded when it is set.
   """
-  recentChanges(window: String, from: String, to: String, scope: String, match: [AttributeMatch!], includeHeartbeats: Boolean! = false, first: Int = 100, after: String): ChangeConnection!
+  recentChanges(window: String, from: String, to: String, scope: String, match: [AttributeMatch!], entityType: String, includeHeartbeats: Boolean! = false, first: Int = 100, after: String): ChangeConnection!
+
+  """
+  Net difference between the graph as it was at `from` and as it is at `to`
+  (RFC 3339 instants; `to` defaults to now). The answer is folded from the
+  event log, so an element that disappeared and came back unchanged within
+  the window is not reported. Deletions carry who authored them
+  (`deleteSource`: producer, liveness_expiry, cascade — none of these means
+  a human deleted anything). `entityType` keeps only entity changes of that
+  type and `relationType` only relation changes of that type, each in both its
+  list and its total; neither filters the other kind, so `entityType` alone
+  still returns every relation change in the window. `limit` caps each list (default 50, maximum 200;
+  asking for more is an error) while `totals` always count everything and
+  `truncated` tells you a list was cut. `covered` is set when retention cut
+  the window; in that case a small diff is not evidence that little changed.
+  Computing the diff scans every event in the window, so a very wide window
+  is slow.
+  """
+  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
+
+  """
+  One row per producer (its service.instance.id) and collection scope that
+  has spoken to this tenant, with when Toise last heard it. The time is
+  Toise's clock, not the producer's. A producer that sends only changes plus
+  a periodic heartbeat is healthy as long as its age stays under its
+  heartbeat interval, not under its collection cycle. A producer is listed
+  while it still holds at least one entity or relation: one that stayed
+  silent long enough for everything it asserted to expire is no longer
+  listed, so an absent row means "nothing of it is left", not "never
+  connected". Sorted by producer then scope.
+  """
+  producers: [ProducerSeen!]!
 
   """
   The canonical group of an entity: everything believed to be the same real
@@ -774,4 +823,100 @@ type Subscription {
   entityChanged(filter: ChangeFilter): ChangeEvent!
   "Stream relation change events as they are classified."
   relationChanged(filter: ChangeFilter): ChangeEvent!
+}
+
+"""The blast radius of one entity's failure, nearest first."""
+type Impact {
+  "The entity whose failure is being analyzed."
+  root: Entity!
+  "Impacted entities, nearest first, limited by the limit argument."
+  impacted: [ImpactedEntity!]!
+  "Total number of impacted entities, before any limit was applied."
+  total: Int!
+  "True when impacted was cut short by the limit argument."
+  truncated: Boolean!
+  "Counts per entity type, sorted by count descending then type, counted before the limit."
+  byType: [ImpactTypeCount!]!
+  "Number of same_as aliases folded into the origin."
+  aliases: Int!
+}
+
+"An entity reached by propagating the failure."
+type ImpactedEntity {
+  "The impacted entity."
+  entity: Entity!
+  "Number of hops from the origin."
+  depth: Int!
+  "Relation type of the edge that carried the impact, or resolved_endpoint."
+  via: String!
+}
+
+"How many entities of one type were impacted."
+type ImpactTypeCount {
+  "Entity type name."
+  type: String!
+  "Number of impacted entities of this type."
+  count: Int!
+}
+
+"Net difference between the graph at two instants."
+type GraphDiff {
+  from: String!
+  to: String!
+  summary: String!
+  "Set when retention cut the window; a small diff is then not evidence that little changed."
+  covered: String
+  "True when any list was cut by the requested limit."
+  truncated: Boolean!
+  totals: GraphDiffTotals!
+  entitiesCreated: [Entity!]!
+  entitiesDeleted: [DeletedEntity!]!
+  entitiesChanged: [ChangedEntity!]!
+  "Entities that appeared and disappeared within the window."
+  entitiesTransient: [DeletedEntity!]!
+  relationsAdded: [Relation!]!
+  relationsRemoved: [Relation!]!
+  relationsChanged: [Relation!]!
+  relationsTransient: [Relation!]!
+}
+
+"Counts over the whole window, regardless of list limits."
+type GraphDiffTotals {
+  entitiesCreated: Int!
+  entitiesDeleted: Int!
+  entitiesChanged: Int!
+  entitiesTransient: Int!
+  relationsAdded: Int!
+  relationsRemoved: Int!
+  relationsChanged: Int!
+  relationsTransient: Int!
+}
+
+"An entity that is gone at `to`; who removed it is recorded but never implies a human acted."
+type DeletedEntity {
+  entity: Entity!
+  deleteSource: String
+  deleteReason: String
+}
+
+"An entity whose attributes or state differ between the two instants."
+type ChangedEntity {
+  entity: Entity!
+  changedKeys: [String!]!
+  stateChanged: Boolean!
+}
+
+"One producer and collection scope, and when Toise last heard it."
+type ProducerSeen {
+  "Identifier of the producer (its service.instance.id)."
+  producer: String!
+
+  "Collection scope in which the producer was last heard."
+  scope: String!
+
+  "When Toise last heard the producer, RFC 3339 on Toise's clock."
+  lastSeen: String!
+
+  "Whole seconds between lastSeen and the time of the answer, never negative."
+  ageSeconds: Int!
 }

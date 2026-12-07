@@ -9,6 +9,148 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`toise-probe --scenario endpoint`.** A client that declares a dependency
+  on a network endpoint, and the server whose listener that endpoint resolves
+  onto, so the impact of the listener reaches the client through the
+  read-time endpoint resolution over the normal producer path. The probe also
+  gains `--tenant` (sent as `x-scope-orgid`), `--tls`, and a bearer token read
+  from `TOISE_PROBE_TOKEN`, never from a flag, and refused without `--tls`
+  except toward a loopback address. A replay test pins what the
+  scenario emits and what impact makes of it.
+
+### Fixed
+
+- **A clean shutdown ships the log tail.** Log shipping ran only on its
+  ticker, so a planned stop left every event written since the last tick out
+  of the backup until the next start. On shutdown the server now ships each
+  tenant's tail once more, within ten seconds in all; a tenant it cannot
+  reach in time is logged by name. Events still arriving during that last
+  ship wait for the next start, as before. A ship interrupted mid-write,
+  landed or not, resumes from the sink without a gap or an overlap.
+- **`entity_history` no longer sends the caller back to itself.** A handle
+  that no longer resolves now names what works: the entity id, taken from
+  the deletion in `recent_changes` or `graph_diff`.
+- **A pass cut by shutdown no longer reads as a failure.** Maintenance
+  passes in flight when the server stops (log shipping, annotation sync,
+  compaction, snapshots) returned `context canceled` and were logged at
+  ERROR and counted as `outcome="error"`. They are now logged at INFO as
+  "interrupted by shutdown" and counted as `outcome="canceled"`, so an
+  alert on `outcome="error"` fires only on real failures. Only a
+  cancellation of the server's own lifetime counts: a failure that wraps
+  `context.Canceled` while the server runs stays an error.
+- **The first log ship after a start no longer lists every segment.** A
+  process found where to resume by listing the tenant's whole shipping
+  prefix, which never shrinks while retention is off; on S3 that is one
+  round trip per thousand segments, and the first ship of each tenant
+  came minutes after start. The cursor now comes from the head marker,
+  plus a listing of only the keys after it, which still picks up a
+  segment that landed without its marker. A sink without start-after
+  listing, or a prefix without a marker, uses the full listing as before.
+- **The `graphDiff` description said its filters restrict everything.**
+  `entityType` filters entity changes only and `relationType` relation
+  changes only; the schema now says so.
+
+## [0.28.0] - 2026-12-04
+
+### Added
+
+- **`impact` on the GraphQL API.** What a failure of an entity would reach,
+  as the MCP `impact_of` tool answers it: the same traversal, including the
+  dependencies declared toward a network endpoint that resolves onto the
+  failed listener or host (`via: "resolved_endpoint"`), counts per type, and
+  the same_as aliases folded into the origin.
+- **`graphDiff` on the GraphQL API.** The net difference between two instants,
+  as the MCP `graph_diff` tool serves it: created, deleted (with who authored
+  each disappearance), changed and transient entities and relations, totals
+  that always count everything, an optional entity or relation type, and the
+  retention caveat when the window reaches past the horizon.
+- **`producers` on the GraphQL API.** One row per producer and collection
+  scope still holding something in the tenant, with when Toise last heard it
+  and its age in seconds.
+- **`recentChanges(entityType:)`** keeps only changes to one type of entity,
+  filtered before the page bound.
+
+## [0.27.0] - 2026-12-01
+
+### Changed
+
+- **The OpenTelemetry convention types are checked, not only listed.** An
+  entity of one of these types whose identity keys are not the convention's is
+  refused, with the expected keys in the reason; `part_of` and `scheduled_on`
+  refuse an edge between the wrong types. A type the conventions define without
+  an identity is refused with that reason rather than as unknown. Labels and
+  `describe_type` use the public names, and `key_aliases` gains a `kind` field
+  and the `pod` to `k8s.pod` row.
+- **A refused or failed restore writes nothing it did not create.** A target
+  that already holds a store is refused before anything is opened, and a
+  failure in a pre-existing empty directory removes only what the restore
+  wrote. The missing range is printed in the hexadecimal of the segment names;
+  compaction logs base deletions, and the server logs its retention settings at
+  start.
+- **Keys that carried no namespace get one, and `pod` answers as `k8s.pod`.**
+  On `network.interface`: `oper_state`, `admin_state`, `mtu`, `speed` and `mac`
+  become `network.interface.operational_state`, `.admin_state`, `.mtu`,
+  `.bandwidth` and `.physical_address`, the names proposed in OpenTelemetry,
+  and `duplex` becomes `toise.duplex`. `mac` on a `network.neighbor`, `vmid`,
+  `sys.name`, `confidence` and `basis` become `toise.mac`, `toise.vmid`,
+  `toise.sys.name`, `toise.relationship.confidence` and
+  `toise.relationship.basis`. The entity type `pod` answers as `k8s.pod`, its
+  OpenTelemetry name. Producers may send either spelling; answers use the new
+  one; filters and handles accept both. Stored history, identities and
+  fingerprints are unchanged, so nothing is re-minted and annotations stay
+  attached. A consumer that compares a type to `pod` or reads one of these keys
+  by its old name must accept the new one. The table is in the user guide
+  (Key names) and in `describe_schema` as `key_aliases`.
+- **`restore-log` fetches 32 segments ahead, set with `--fetches`.** It read one segment
+  at a time, so a restore straight from S3 ran at the speed of one request:
+  about 220 KiB/s, some 55 hours for a 44 GiB log, which made a direct
+  restore unusable in an incident. Segments are now downloaded and decoded
+  concurrently, 32 in flight by default and up to 256 with `--fetches`, and
+  applied strictly in sequence order; memory stays bounded by that window.
+  Segments are small, so the restore is bound by request latency: eight in
+  flight held a real restore from a remote bucket near 1.2 MB/s, where 32
+  parallel requests reached 47 MiB/s. The whole chain is checked from
+  the segment names before anything is applied, so a missing segment now
+  fails the restore before the first event rather than halfway through. A
+  fetch, decode or write error stops the remaining downloads and names the
+  segment.
+
+### Added
+
+- **OpenTelemetry entity types are accepted as they are.** The registry holds
+  the semantic-conventions v1.45.0 entity types that define an identity
+  (`k8s.deployment`, `k8s.namespace`, `service`, `cicd.pipeline`, and the
+  rest), each with its display name, and the `part_of` and `scheduled_on`
+  relations of the entity-events specification. A producer following the
+  conventions no longer needs `accept_unknown_types` for them. Requires
+  `pkg/emit` v0.18.0.
+- **`pkg/emit` names the 0.27 vocabulary.** `wire` lists the OpenTelemetry
+  semantic-conventions v1.45.0 entity types that carry an identity
+  (`SemconvEntityTypes`), the `part_of` and `scheduled_on` relations, and the
+  new key spellings: `network.interface.operational_state`, `.admin_state`,
+  `.mtu`, `.bandwidth` and `.physical_address`, `toise.duplex`, `toise.mac`,
+  `toise.vmid`, `toise.sys.name`, `toise.relationship.confidence` and
+  `toise.relationship.basis`, plus `k8s.pod` as the convention name of `pod`.
+  The conformance kit applies the same checks to either spelling of a key. The
+  SDK itself keeps emitting the historic spellings, so producers built on it
+  work with every server version.
+- **A restore detects a lost end of chain.** The shipper writes a head marker
+  (`<tenant>/head`) with the last sequence it shipped, and `restore-log` fails,
+  naming the missing range, when the segments stop before it. Each tenant's
+  restore states the history it holds, a failed restore removes the tenant
+  directory it created, and compaction logs every base it writes and every
+  deletion it makes.
+- **`toise_logship_segments_total`, `toise_logship_events_total` and
+  `toise_logship_last_shipped_timestamp_seconds`, per tenant, say whether
+  shipped segments actually leave.** Failed passes were already counted, but
+  a pass that succeeded while shipping nothing looked like a healthy one, and
+  the only trace of a real shipment was a log line. The timestamp moves only
+  when a segment is written, so an alert on its age catches a silent shipper.
+- **`log_shipping_s3_annotations_prefix` lets replicas that ship under one
+  prefix each still share operator annotations.** Annotations were synced
+  under the segment prefix, so the only way for two replicas to share them
+  was to share a segment prefix, which mixes two chains a restore refuses.
+  Empty keeps today's layout.
 - **`toise_entities_display_name_contested{tenant}`, and a `contested_name`
   block on `get_entity`, name an identity two real resources resolve to.**
   The engine has long counted entities whose display name takes a value
@@ -23,22 +165,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counted each on its own and everything else as `other`; no raw value
   becomes a label. `toise_host_software_entities{tenant}` gives the
   population. Counted from the graph without copying entities.
-
-### Changed
-
-- **`restore-log` fetches 32 segments ahead, set with `--fetches`.** It read one segment
-  at a time, so a restore straight from S3 ran at the speed of one request:
-  about 220 KiB/s, some 55 hours for a 44 GiB log, which made a direct
-  restore unusable in an incident. Segments are now downloaded and decoded
-  concurrently, 32 in flight by default and up to 256 with `--fetches`, and
-  applied strictly in sequence order; memory stays bounded by that window.
-  Segments are small, so the restore is bound by request latency: eight in
-  flight held a real restore from a remote bucket near 1.2 MB/s, where 32
-  parallel requests reached 47 MiB/s. The whole chain is checked from
-  the segment names before anything is applied, so a missing segment now
-  fails the restore before the first event rather than halfway through. A
-  fetch, decode or write error stops the remaining downloads and names the
-  segment.
 
 ## [0.26.1] - 2026-12-01
 

@@ -234,6 +234,20 @@ type ChangeFilter struct {
 	StructuralOnly *bool `json:"structuralOnly,omitempty"`
 }
 
+// An entity whose attributes or state differ between the two instants.
+type ChangedEntity struct {
+	Entity       *Entity  `json:"entity"`
+	ChangedKeys  []string `json:"changedKeys"`
+	StateChanged bool     `json:"stateChanged"`
+}
+
+// An entity that is gone at `to`; who removed it is recorded but never implies a human acted.
+type DeletedEntity struct {
+	Entity       *Entity `json:"entity"`
+	DeleteSource *string `json:"deleteSource,omitempty"`
+	DeleteReason *string `json:"deleteReason,omitempty"`
+}
+
 // An infrastructure entity (a host, process, network interface, address, route,
 // or service listener) aligned with the OpenTelemetry entity data model. It
 // carries two handles: `identityFingerprint`, which names the entity itself and
@@ -349,6 +363,39 @@ type EntityFilter struct {
 	Match []AttributeMatch `json:"match,omitempty"`
 }
 
+// Net difference between the graph at two instants.
+type GraphDiff struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Summary string `json:"summary"`
+	// Set when retention cut the window; a small diff is then not evidence that little changed.
+	Covered *string `json:"covered,omitempty"`
+	// True when any list was cut by the requested limit.
+	Truncated       bool             `json:"truncated"`
+	Totals          *GraphDiffTotals `json:"totals"`
+	EntitiesCreated []Entity         `json:"entitiesCreated"`
+	EntitiesDeleted []DeletedEntity  `json:"entitiesDeleted"`
+	EntitiesChanged []ChangedEntity  `json:"entitiesChanged"`
+	// Entities that appeared and disappeared within the window.
+	EntitiesTransient  []DeletedEntity `json:"entitiesTransient"`
+	RelationsAdded     []Relation      `json:"relationsAdded"`
+	RelationsRemoved   []Relation      `json:"relationsRemoved"`
+	RelationsChanged   []Relation      `json:"relationsChanged"`
+	RelationsTransient []Relation      `json:"relationsTransient"`
+}
+
+// Counts over the whole window, regardless of list limits.
+type GraphDiffTotals struct {
+	EntitiesCreated    int `json:"entitiesCreated"`
+	EntitiesDeleted    int `json:"entitiesDeleted"`
+	EntitiesChanged    int `json:"entitiesChanged"`
+	EntitiesTransient  int `json:"entitiesTransient"`
+	RelationsAdded     int `json:"relationsAdded"`
+	RelationsRemoved   int `json:"relationsRemoved"`
+	RelationsChanged   int `json:"relationsChanged"`
+	RelationsTransient int `json:"relationsTransient"`
+}
+
 // What this answer was built from: which tenant, how much it holds, how fresh it
 // is, and how far back it can be asked.
 //
@@ -378,6 +425,40 @@ type GraphScope struct {
 	AsOf *string `json:"asOf,omitempty"`
 }
 
+// The blast radius of one entity's failure, nearest first.
+type Impact struct {
+	// The entity whose failure is being analyzed.
+	Root *Entity `json:"root"`
+	// Impacted entities, nearest first, limited by the limit argument.
+	Impacted []ImpactedEntity `json:"impacted"`
+	// Total number of impacted entities, before any limit was applied.
+	Total int `json:"total"`
+	// True when impacted was cut short by the limit argument.
+	Truncated bool `json:"truncated"`
+	// Counts per entity type, sorted by count descending then type, counted before the limit.
+	ByType []ImpactTypeCount `json:"byType"`
+	// Number of same_as aliases folded into the origin.
+	Aliases int `json:"aliases"`
+}
+
+// How many entities of one type were impacted.
+type ImpactTypeCount struct {
+	// Entity type name.
+	Type string `json:"type"`
+	// Number of impacted entities of this type.
+	Count int `json:"count"`
+}
+
+// An entity reached by propagating the failure.
+type ImpactedEntity struct {
+	// The impacted entity.
+	Entity *Entity `json:"entity"`
+	// Number of hops from the origin.
+	Depth int `json:"depth"`
+	// Relation type of the edge that carried the impact, or resolved_endpoint.
+	Via string `json:"via"`
+}
+
 type Mutation struct {
 }
 
@@ -387,6 +468,18 @@ type PageInfo struct {
 	HasNextPage bool `json:"hasNextPage"`
 	// Opaque cursor of the last edge; pass as `after` to fetch the next page.
 	EndCursor *string `json:"endCursor,omitempty"`
+}
+
+// One producer and collection scope, and when Toise last heard it.
+type ProducerSeen struct {
+	// Identifier of the producer (its service.instance.id).
+	Producer string `json:"producer"`
+	// Collection scope in which the producer was last heard.
+	Scope string `json:"scope"`
+	// When Toise last heard the producer, RFC 3339 on Toise's clock.
+	LastSeen string `json:"lastSeen"`
+	// Whole seconds between lastSeen and the time of the answer, never negative.
+	AgeSeconds int `json:"ageSeconds"`
 }
 
 type Query struct {

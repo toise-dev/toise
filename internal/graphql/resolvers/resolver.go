@@ -192,7 +192,7 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 	}
 	typ := ""
 	if filter != nil && filter.Type != nil {
-		typ = *filter.Type
+		typ = model.StoredType(*filter.Type)
 	}
 	if filter == nil || len(filter.Match) == 0 {
 		var afterFP string
@@ -229,7 +229,7 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 	}
 	kept := make([]model.Entity, 0, len(all))
 	for _, e := range all {
-		if e.MatchAll(want) {
+		if e.MatchAllAliased(want) {
 			kept = append(kept, e)
 		}
 	}
@@ -418,7 +418,7 @@ func (r *queryResolver) changeWindow(window, from, to *string) (start, end time.
 	return now.Add(-d), now.Add(time.Nanosecond), nil
 }
 
-func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, scope *string, match []generated.AttributeMatch, includeHeartbeats bool, first *int, after *string) (*generated.ChangeConnection, error) {
+func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, scope *string, match []generated.AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) (*generated.ChangeConnection, error) {
 	start, end, err := r.changeWindow(window, from, to)
 	if err != nil {
 		return nil, err
@@ -484,6 +484,18 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 				return nil
 			}
 		}
+		if entityType != nil && *entityType != "" {
+			if !resolved {
+				rev, ok, rerr := r.Store.Resolve(e.Seq)
+				if rerr != nil || !ok {
+					return rerr
+				}
+				ev, resolved = rev, true
+			}
+			if !eventMatchesEntityType(ev, *entityType) {
+				return nil
+			}
+		}
 		// The attribute is tested against the entity AS THE EVENT SAW IT, never
 		// against the live projection: an entity deleted during the window is
 		// gone from the projection, and its changes are the ones worth looking
@@ -497,7 +509,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 				}
 				ev, resolved = rev, true
 			}
-			if ev.Entity == nil || !ev.Entity.Entity.MatchAll(want) {
+			if ev.Entity == nil || !ev.Entity.Entity.MatchAllAliased(want) {
 				return nil
 			}
 		}
@@ -599,7 +611,7 @@ func (r *subscriptionResolver) EntityChanged(ctx context.Context, filter *genera
 		if filter == nil {
 			return true
 		}
-		if filter.EntityType != nil && ev.Entity.Entity.Type != *filter.EntityType {
+		if filter.EntityType != nil && ev.Entity.Entity.Type != model.StoredType(*filter.EntityType) {
 			return false
 		}
 		if filter.ChangeType != nil && changeTypeGQL[ev.Entity.ChangeType] != *filter.ChangeType {

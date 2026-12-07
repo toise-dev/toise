@@ -82,9 +82,24 @@ log_shipping_base_interval: 24h     # the default
 Every `log_shipping_base_interval`, right after a successful ship, Toise writes `<tenant>/base-<sequence>.seg.zst`: the tenant's local event log up to the last shipped sequence, plus the local prune horizon. It then reads the base back and decodes it in full; only after that does it delete anything. The deletion cut is the **newest base that is at least `log_shipping_retention` old**: every segment ending at or before that base's sequence, and every older base, is removed. If no base is old enough yet, nothing is deleted. Any failure along the way deletes nothing more, is logged, and never interrupts shipping.
 
 - The depth kept in the target is between `log_shipping_retention` and `log_shipping_retention` plus `log_shipping_base_interval`.
-- A restore starts from the newest base, then requires the segments to chain exactly from that base's sequence. The history it yields reaches back to the chosen base's time minus the local `retention_max_age`.
+- A restore starts from the newest base, then requires the segments to chain exactly from that base's sequence. The history it yields is whatever the source still held when the base was written: if the source had pruned events (`retention_max_age`), it starts at the source's prune horizon at that moment, which is the cut of its last pruning pass; otherwise it is complete.
 - The default `0` keeps today's behavior: no base is written and nothing is ever deleted.
 - **Never add a lifecycle or expiry rule on the bucket.** A restore refuses a gap, so an object removed behind Toise's back breaks the chain. Let Toise do the deleting.
+
+### Watching the shipper
+
+A shipping failure is logged and never interrupts serving, so a shipper can stop without anything else noticing. These series say whether segments actually leave, per tenant:
+
+| Metric | Meaning |
+|---|---|
+| `toise_logship_segments_total{tenant}` | segments written to the target; one per pass that found new events |
+| `toise_logship_events_total{tenant}` | events carried by those segments |
+| `toise_logship_last_shipped_timestamp_seconds{tenant}` | when the last segment was written, on this replica's clock |
+| `toise_maintenance_runs_total{op="logship",outcome,tenant}` | every pass, `ok`, `error`, or `canceled` when a shutdown cut it |
+
+Alert on `time() - toise_logship_last_shipped_timestamp_seconds` above a few `log_shipping_interval`, and on any increase of `toise_maintenance_runs_total{op="logship",outcome="error"}`. A pass with nothing new does not move the timestamp, so the age alert also fires when every producer of a tenant has gone quiet: then nothing new needs shipping, and the silence is worth knowing about for its own sake.
+
+The `toise_logship_*` series exist only on a replica that ships, and only once a tenant has shipped a segment since start. A shipper that never ships anything after a restart therefore leaves no series for the age alert to read: on the replica that ships, also alert on `absent(toise_logship_last_shipped_timestamp_seconds)` held for a few intervals.
 
 Shipping and the cold/scheduled checkpoint are complementary: the checkpoint is a coarse, instantly-openable full copy; the segments are a fine-grained, append-only tail. Keep both for a small RPO **and** a fast restore.
 
@@ -110,11 +125,39 @@ toise-server restore-log --from /var/lib/toise/segments --data-dir /var/lib/tois
 
 It replays each tenant's contiguous segments and re-appends the events into a new per-tenant store, faithfully reconstructing the log (the event/recorded timestamps ride on the events, so history and time-travel are preserved); the projection rebuilds on the next start. When the restore starts from a base segment, the restored store records the base's prune horizon, so an as-of read before the history it holds is refused explicitly. It **refuses to write into a data dir that already holds events**, so it never clobbers or duplicates an existing log — always restore into an empty/new directory, then point the server at it. Default restores every tenant found at the source.
 
-Segments are fetched **32 at a time** and applied in order; the whole chain is checked from the segment names before the first event, so a missing segment fails the restore at once. Segments are small, so a restore from an object store is bound by request latency rather than bandwidth: raise `--fetches` (up to 256) for a distant bucket. Each slot may hold one decoded segment in memory.
+Segments are fetched **32 at a time** and applied in order; the whole chain is checked from the segment names before the first event, so a missing segment fails the restore at once. From 0.27 the shipper also writes a **head marker** (`<tenant>/head`) recording the last sequence it shipped, so a chain that ends early — its last segments lost — fails the restore too, naming the missing range. A target written before 0.27 has no head marker: the restore says so, and a lost end of chain cannot be detected there. **On a target that 0.27 or later has shipped to, that warning means the marker itself was lost**, possibly with the end of the chain: treat the restore as failed and investigate the target.
+
+Each tenant's restore prints one line saying what history it holds: `history from <time>` when the source had pruned what came before, `history complete from <time>` otherwise. A restore that fails removes the tenant directory it created, so it can be run again as is; a directory that existed before is never touched.
+
+**Check a restore** by comparing, per type, the number of entities and relations (`describe_schema`) on the source and on a server started on the restored directory, read right after it starts. Do not compare event counts once bases are involved: a base holds the source's log as it was, with heartbeats already coalesced, while `toise_events_total` counts every event ever appended; the two match only on a target with no base. Segments are small, so a restore from an object store is bound by request latency rather than bandwidth: raise `--fetches` (up to 256) for a distant bucket. Each slot may hold one decoded segment in memory.
+
+!!! warning "Restore with 0.26 or later once 0.26 has shipped to the target"
+    From 0.26 on, segments are written compressed (`.seg.zst`) and the target
+    may hold base segments. A server **older than 0.26** reads neither: on a
+    target that holds only those, it finds no segments; on a target where an
+    older version shipped first and 0.26 continued, it restores the older,
+    uncompressed part of the log, stops where 0.26 took over, and **reports
+    success**. Always run `restore-log` with 0.26 or later on such a target.
 
 ## High availability
 
 Toise is single-writer and the live graph is **derivable** (producers re-assert every heartbeat), so read HA needs no clustering: run **N identical instances** behind a load balancer, each ingesting the same OTLP fan-out and rebuilding its own projection (the "run two Prometheus" pattern). Point live queries at any replica; point **history/time-travel** queries at a node backed by the durable log. No Raft, no ring (ADR 0029).
+
+### Shipping from every replica
+
+Each replica numbers its own event log, so a segment chain belongs to one replica. **Never point two replicas at the same segment prefix**: each derives its cursor from the highest sequence already in the target, and the result is a mixed chain that a restore refuses. A replica that does not ship is not backed up at all.
+
+To back up every replica, give each its own `log_shipping_s3_prefix` in the same bucket, and restore from whichever chain is freshest. The target then holds one copy per replica; bound it with `log_shipping_retention`.
+
+Operator annotations travel through the same target, under `<prefix>/annotations/`, and replicas converge on them by meeting there. With one segment prefix per replica they would no longer meet, so set `log_shipping_s3_annotations_prefix` to one shared value on every replica:
+
+```
+# replica A                                 # replica B
+log_shipping_s3_prefix: replica-a           log_shipping_s3_prefix: replica-b
+log_shipping_s3_annotations_prefix: shared  log_shipping_s3_annotations_prefix: shared
+```
+
+Each sync pass pushes every annotation the replica holds that the shared prefix lacks, so after a switch the new prefix receives everything the syncing replicas hold. An annotation that exists only under the old prefix, because the replica that wrote it no longer syncs, is not carried over.
 
 ### What replicas agree on — and what they legitimately do not
 

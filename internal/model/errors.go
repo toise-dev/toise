@@ -7,6 +7,8 @@ var (
 	ErrEmptyType          = errors.New("model: empty type")
 	ErrUnknownType        = errors.New("model: unknown type")
 	ErrNoIdentity         = errors.New("model: entity has no identifying attributes")
+	ErrRelationEndpoints  = errors.New("model: relation endpoint type not allowed")
+	ErrIdentityKeys       = errors.New("model: identity keys do not match the declared set")
 	ErrEmptyKey           = errors.New("model: empty attribute key")
 	ErrDuplicateKey       = errors.New("model: duplicate attribute key")
 	ErrInvalidValue       = errors.New("model: invalid (unset) value")

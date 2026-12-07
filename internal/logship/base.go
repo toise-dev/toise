@@ -265,6 +265,7 @@ func (sh *Shipper) Compact(ctx context.Context, tenant string, src EventSource, 
 		sh.mu.Lock()
 		sh.lastBaseAt[tenant] = now
 		sh.mu.Unlock()
+		sh.logger.Info("log shipping base written", "tenant", tenant, "seq", S, "events", len(events))
 	} else {
 		// Deletion only happens in a call that wrote a base, so a new base
 		// always exists before anything below the retention cut is removed.
@@ -300,19 +301,25 @@ func (sh *Shipper) Compact(ctx context.Context, tenant string, src EventSource, 
 	if err != nil {
 		return err
 	}
+	deleted := 0
 	for _, seg := range segs {
 		_, to, ok := parseSegmentName(seg)
 		if ok && to <= cut {
 			if err := sh.sink.Delete(ctx, seg); err != nil {
 				return fmt.Errorf("logship: delete %s: %w", seg, err)
 			}
+			deleted++
 		}
+	}
+	if deleted > 0 {
+		sh.logger.Info("log shipping segments deleted", "tenant", tenant, "count", deleted, "through", cut)
 	}
 	for _, seq := range bases {
 		if seq < cut {
 			if err := sh.sink.Delete(ctx, baseName(tenant, seq)); err != nil {
 				return fmt.Errorf("logship: delete %s: %w", baseName(tenant, seq), err)
 			}
+			sh.logger.Info("log shipping base deleted", "tenant", tenant, "seq", seq)
 		}
 	}
 	return nil

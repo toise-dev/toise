@@ -134,7 +134,7 @@ func (s *Server) changeDigest(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 			for _, cur := range frontier {
 				edges := edgesOf(s.graph, cur, "")
 				for i := range edges {
-					if other := edges[i].other; !set[other] {
+					if other := edges[i].Other; !set[other] {
 						set[other] = true
 						next = append(next, other)
 					}
