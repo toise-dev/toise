@@ -128,7 +128,8 @@ func TestCursorPicksSegmentPastHead(t *testing.T) {
 	}
 	hs.armed = false
 
-	b := New(hs)
+	cs := &cursorCountingSink{FileSink: fs}
+	b := New(cs)
 	src.events = append(src.events, ev("d"))
 	n, err = b.Ship(context.Background(), "acme", src)
 	if err != nil {
@@ -136,6 +137,18 @@ func TestCursorPicksSegmentPastHead(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("shipped %d events, want 1 (only d)", n)
+	}
+	// The full derivation would also count c; only the bounded path proves the
+	// segment past the head marker is found from the marker.
+	for _, p := range cs.lists {
+		if p != headName("acme") {
+			t.Fatalf("List of %q recorded; only the head marker's own key may be listed: %v", p, cs.lists)
+		}
+	}
+	// c's head write failed, so the marker still names b, sequence 2.
+	want := afterCall{prefix: "acme/", startAfter: fmt.Sprintf("acme/%016x", uint64(2))}
+	if len(cs.afters) != 1 || cs.afters[0] != want {
+		t.Fatalf("ListAfter calls = %+v, want exactly %+v", cs.afters, want)
 	}
 
 	c := New(fs)
