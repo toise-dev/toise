@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The help text of `toise_maintenance_runs_total` says that `canceled`
+  only moves during shutdown.** Passes are counted canceled only while the
+  process stops, after the last scrape, so the series is not seen in
+  operation; the operations guide says the same.
+
+## [0.29.0] - 2026-12-07
+
 ### Added
 
 - **`toise-probe --scenario endpoint`.** A client that declares a dependency
@@ -35,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compaction, snapshots) returned `context canceled` and were logged at
   ERROR and counted as `outcome="error"`. They are now logged at INFO as
   "interrupted by shutdown" and counted as `outcome="canceled"`, so an
-  alert on `outcome="error"` fires only on real failures. Only a
+  alert on `outcome="error"` fires only on real failures. The `canceled`
+  count only moves during shutdown, after the last scrape, so it is not
+  seen in operation; the log line is the signal. Only a
   cancellation of the server's own lifetime counts: a failure that wraps
   `context.Canceled` while the server runs stays an error.
 - **The first log ship after a start no longer lists every segment.** A
