@@ -24,7 +24,7 @@ func NewMaintenance() *Maintenance {
 	return &Maintenance{
 		runs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "toise_maintenance_runs_total",
-			Help: "Background maintenance passes, by op (sweep, coalesce, prune, snapshot), outcome (ok, error, canceled), and tenant.",
+			Help: "Background maintenance passes, by op (sweep, coalesce, prune, snapshot), outcome (ok, error, canceled), and tenant. canceled counts only passes cut by the server's own shutdown, so it moves after the last scrape and is not seen in operation.",
 		}, []string{"op", "outcome", "tenant"}),
 		duration: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "toise_maintenance_last_duration_seconds",
