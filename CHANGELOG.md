@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.28.1] - 2026-12-07
+### Changed
+
+- **The help text of `toise_maintenance_runs_total` says that `canceled`
+  only moves during shutdown.** Passes are counted canceled only while the
+  process stops, after the last scrape, so the series is not seen in
+  operation; the operations guide says the same.
+
+## [0.29.0] - 2026-12-07
 
 ### Added
 
