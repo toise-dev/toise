@@ -141,12 +141,14 @@ func TestCursorPicksSegmentPastHead(t *testing.T) {
 	// The full derivation would also count c; only the bounded path proves the
 	// segment past the head marker is found from the marker.
 	for _, p := range cs.lists {
-		if p == "acme/" {
-			t.Fatalf("full-prefix List recorded; lists: %v", cs.lists)
+		if p != headName("acme") {
+			t.Fatalf("List of %q recorded; only the head marker's own key may be listed: %v", p, cs.lists)
 		}
 	}
-	if len(cs.afters) != 1 {
-		t.Fatalf("got %d ListAfter calls, want 1: %+v", len(cs.afters), cs.afters)
+	// c's head write failed, so the marker still names b, sequence 2.
+	want := afterCall{prefix: "acme/", startAfter: fmt.Sprintf("acme/%016x", uint64(2))}
+	if len(cs.afters) != 1 || cs.afters[0] != want {
+		t.Fatalf("ListAfter calls = %+v, want exactly %+v", cs.afters, want)
 	}
 
 	c := New(fs)
