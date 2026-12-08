@@ -124,6 +124,10 @@ type ChangeConnection struct {
 	// page runs newest-first, so what a truncation removes is the far end of the
 	// window — the beginning of an incident rather than its tail.
 	HoldsOldest bool `json:"holdsOldest"`
+	// Matching events per change type over the whole window, after every filter
+	// and before the page bound: the set `totalCount` counts, split by type, most
+	// frequent first. Set by `recentChanges`; null on `entityHistory`.
+	ByChangeType []ChangeTypeCount `json:"byChangeType,omitempty"`
 }
 
 type ChangeEdge struct {
@@ -232,6 +236,12 @@ type ChangeFilter struct {
 	ChangeType *ChangeType `json:"changeType,omitempty"`
 	// Only structural relation changes — alert-worthy topology (relationChanged).
 	StructuralOnly *bool `json:"structuralOnly,omitempty"`
+}
+
+// How many matching change events carry one change type.
+type ChangeTypeCount struct {
+	ChangeType ChangeType `json:"changeType"`
+	Count      int        `json:"count"`
 }
 
 // An entity whose attributes or state differ between the two instants.

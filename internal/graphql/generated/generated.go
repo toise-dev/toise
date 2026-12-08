@@ -68,12 +68,13 @@ type ComplexityRoot struct {
 	}
 
 	ChangeConnection struct {
-		Edges       func(childComplexity int) int
-		HoldsNewest func(childComplexity int) int
-		HoldsOldest func(childComplexity int) int
-		Order       func(childComplexity int) int
-		PageInfo    func(childComplexity int) int
-		TotalCount  func(childComplexity int) int
+		ByChangeType func(childComplexity int) int
+		Edges        func(childComplexity int) int
+		HoldsNewest  func(childComplexity int) int
+		HoldsOldest  func(childComplexity int) int
+		Order        func(childComplexity int) int
+		PageInfo     func(childComplexity int) int
+		TotalCount   func(childComplexity int) int
 	}
 
 	ChangeEdge struct {
@@ -95,6 +96,11 @@ type ComplexityRoot struct {
 		Relation      func(childComplexity int) int
 		SchemaVersion func(childComplexity int) int
 		Scope         func(childComplexity int) int
+	}
+
+	ChangeTypeCount struct {
+		ChangeType func(childComplexity int) int
+		Count      func(childComplexity int) int
 	}
 
 	ChangedEntity struct {
@@ -397,6 +403,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.CanonicalMember.Type(childComplexity), true
 
+	case "ChangeConnection.byChangeType":
+		if e.ComplexityRoot.ChangeConnection.ByChangeType == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangeConnection.ByChangeType(childComplexity), true
 	case "ChangeConnection.edges":
 		if e.ComplexityRoot.ChangeConnection.Edges == nil {
 			break
@@ -525,6 +537,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ChangeEvent.Scope(childComplexity), true
+
+	case "ChangeTypeCount.changeType":
+		if e.ComplexityRoot.ChangeTypeCount.ChangeType == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangeTypeCount.ChangeType(childComplexity), true
+	case "ChangeTypeCount.count":
+		if e.ComplexityRoot.ChangeTypeCount.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangeTypeCount.Count(childComplexity), true
 
 	case "ChangedEntity.changedKeys":
 		if e.ComplexityRoot.ChangedEntity.ChangedKeys == nil {
@@ -1883,6 +1908,19 @@ type ChangeConnection {
   window — the beginning of an incident rather than its tail.
   """
   holdsOldest: Boolean!
+
+  """
+  Matching events per change type over the whole window, after every filter
+  and before the page bound: the set ` + "`" + `totalCount` + "`" + ` counts, split by type, most
+  frequent first. Set by ` + "`" + `recentChanges` + "`" + `; null on ` + "`" + `entityHistory` + "`" + `.
+  """
+  byChangeType: [ChangeTypeCount!]
+}
+
+"How many matching change events carry one change type."
+type ChangeTypeCount {
+  changeType: ChangeType!
+  count: Int!
 }
 
 "Filter for the entities query."
@@ -2327,6 +2365,8 @@ func (ec *executionContext) childFields_ChangeConnection(ctx context.Context, fi
 		return ec.fieldContext_ChangeConnection_holdsNewest(ctx, field)
 	case "holdsOldest":
 		return ec.fieldContext_ChangeConnection_holdsOldest(ctx, field)
+	case "byChangeType":
+		return ec.fieldContext_ChangeConnection_byChangeType(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ChangeConnection", field.Name)
 }
@@ -2371,6 +2411,16 @@ func (ec *executionContext) childFields_ChangeEvent(ctx context.Context, field g
 		return ec.fieldContext_ChangeEvent_relation(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ChangeEvent", field.Name)
+}
+
+func (ec *executionContext) childFields_ChangeTypeCount(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "changeType":
+		return ec.fieldContext_ChangeTypeCount_changeType(ctx, field)
+	case "count":
+		return ec.fieldContext_ChangeTypeCount_count(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ChangeTypeCount", field.Name)
 }
 
 func (ec *executionContext) childFields_ChangedEntity(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3766,6 +3816,38 @@ func (ec *executionContext) fieldContext_ChangeConnection_holdsOldest(_ context.
 	return graphql.NewScalarFieldContext("ChangeConnection", field, false, false, errors.New("field of type Boolean does not have child fields"))
 }
 
+func (ec *executionContext) _ChangeConnection_byChangeType(ctx context.Context, field graphql.CollectedField, obj *ChangeConnection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangeConnection_byChangeType(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ByChangeType, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ChangeTypeCount) graphql.Marshaler {
+			return ec.marshalOChangeTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐChangeTypeCountᚄ(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ChangeConnection_byChangeType(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChangeConnection",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ChangeTypeCount(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChangeEdge_cursor(ctx context.Context, field graphql.CollectedField, obj *ChangeEdge) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -4136,6 +4218,52 @@ func (ec *executionContext) fieldContext_ChangeEvent_relation(_ context.Context,
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _ChangeTypeCount_changeType(ctx context.Context, field graphql.CollectedField, obj *ChangeTypeCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangeTypeCount_changeType(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ChangeType, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v ChangeType) graphql.Marshaler {
+			return ec.marshalNChangeType2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐChangeType(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ChangeTypeCount_changeType(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ChangeTypeCount", field, false, false, errors.New("field of type ChangeType does not have child fields"))
+}
+
+func (ec *executionContext) _ChangeTypeCount_count(ctx context.Context, field graphql.CollectedField, obj *ChangeTypeCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangeTypeCount_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ChangeTypeCount_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ChangeTypeCount", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
 func (ec *executionContext) _ChangedEntity_entity(ctx context.Context, field graphql.CollectedField, obj *ChangedEntity) (ret graphql.Marshaler) {
@@ -8603,6 +8731,8 @@ func (ec *executionContext) _ChangeConnection(ctx context.Context, sel ast.Selec
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "byChangeType":
+			out.Values[i] = ec._ChangeConnection_byChangeType(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -8728,6 +8858,50 @@ func (ec *executionContext) _ChangeEvent(ctx context.Context, sel ast.SelectionS
 			out.Values[i] = ec._ChangeEvent_entity(ctx, field, obj)
 		case "relation":
 			out.Values[i] = ec._ChangeEvent_relation(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var changeTypeCountImplementors = []string{"ChangeTypeCount"}
+
+func (ec *executionContext) _ChangeTypeCount(ctx context.Context, sel ast.SelectionSet, obj *ChangeTypeCount) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, changeTypeCountImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ChangeTypeCount")
+		case "changeType":
+			out.Values[i] = ec._ChangeTypeCount_changeType(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._ChangeTypeCount_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -10849,6 +11023,10 @@ func (ec *executionContext) marshalNChangeType2githubᚗcomᚋtoiseᚑdevᚋtois
 	return v
 }
 
+func (ec *executionContext) marshalNChangeTypeCount2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐChangeTypeCount(ctx context.Context, sel ast.SelectionSet, v ChangeTypeCount) graphql.Marshaler {
+	return ec._ChangeTypeCount(ctx, sel, &v)
+}
+
 func (ec *executionContext) marshalNChangedEntity2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐChangedEntity(ctx context.Context, sel ast.SelectionSet, v ChangedEntity) graphql.Marshaler {
 	return ec._ChangedEntity(ctx, sel, &v)
 }
@@ -11474,6 +11652,25 @@ func (ec *executionContext) marshalOChangeType2ᚖgithubᚗcomᚋtoiseᚑdevᚋt
 		return graphql.Null
 	}
 	return v
+}
+
+func (ec *executionContext) marshalOChangeTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐChangeTypeCountᚄ(ctx context.Context, sel ast.SelectionSet, v []ChangeTypeCount) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNChangeTypeCount2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐChangeTypeCount(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalOEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx context.Context, sel ast.SelectionSet, v *Entity) graphql.Marshaler {
