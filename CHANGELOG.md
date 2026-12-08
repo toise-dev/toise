@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`recentChanges` counts its window per change type.** The connection
+  carries `byChangeType`, the matching events of each change type over the
+  whole window, after every filter and before the page bound, so a reader
+  holding one page still sees what the window holds. Counting adds no read of
+  the log. `entityHistory` leaves it null.
+
 ### Changed
 
 - **The help text of `toise_maintenance_runs_total` says that `canceled`

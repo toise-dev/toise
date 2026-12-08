@@ -556,6 +556,19 @@ type ChangeConnection {
   window — the beginning of an incident rather than its tail.
   """
   holdsOldest: Boolean!
+
+  """
+  Matching events per change type over the whole window, after every filter
+  and before the page bound: the set `totalCount` counts, split by type, most
+  frequent first. Set by `recentChanges`; null on `entityHistory`.
+  """
+  byChangeType: [ChangeTypeCount!]
+}
+
+"How many matching change events carry one change type."
+type ChangeTypeCount {
+  changeType: ChangeType!
+  count: Int!
 }
 
 "Filter for the entities query."

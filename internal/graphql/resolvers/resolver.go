@@ -448,6 +448,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 	var page []model.Event
 	total := 0
 	hasNext := false
+	byChangeType := make(map[model.ChangeType]int)
 	// Walk the time index newest-first and drop heartbeats from the tag alone:
 	// a window is heartbeat-dominated, and excluding an event must not cost a
 	// point lookup and a decode of it (#351). Only kept events are resolved —
@@ -516,6 +517,15 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 		// The entry is kept: it counts toward the total whether or not it lands
 		// in the page.
 		total++
+		// An untagged entry was resolved above, so counting it costs nothing more.
+		switch {
+		case e.Tagged:
+			byChangeType[e.ChangeType]++
+		case ev.Entity != nil:
+			byChangeType[ev.Entity.ChangeType]++
+		case ev.Relation != nil:
+			byChangeType[ev.Relation.ChangeType]++
+		}
 		if !cursorSeen {
 			if !resolved {
 				rev, ok, rerr := r.Store.Resolve(e.Seq)
@@ -548,7 +558,23 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 	if err != nil {
 		return nil, err
 	}
-	return buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst), nil
+	conn := buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst)
+	conn.ByChangeType = sortChangeTypeCounts(byChangeType)
+	return conn, nil
+}
+
+func sortChangeTypeCounts(counts map[model.ChangeType]int) []generated.ChangeTypeCount {
+	out := make([]generated.ChangeTypeCount, 0, len(counts))
+	for ct, n := range counts {
+		out = append(out, generated.ChangeTypeCount{ChangeType: changeTypeGQL[ct], Count: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].ChangeType < out[j].ChangeType
+	})
+	return out
 }
 
 func buildChangeConnection(journal string, page []model.Event, total int, hasNext bool, order generated.ChangeOrder) *generated.ChangeConnection {
