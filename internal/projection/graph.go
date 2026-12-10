@@ -532,6 +532,12 @@ func (t *boundedTop[T]) siftDown(i int) {
 }
 
 func (g *Graph) PageEntitiesByFingerprint(typ, after string, limit int) (page []model.Entity, next string, total int) {
+	return g.PageEntitiesExcept(typ, nil, after, limit)
+}
+
+// PageEntitiesExcept applies the exclusion before paging, in the same locked
+// pass, so total, next and the page itself all describe the filtered set.
+func (g *Graph) PageEntitiesExcept(typ string, exclude map[string]struct{}, after string, limit int) (page []model.Entity, next string, total int) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
@@ -543,6 +549,9 @@ func (g *Graph) PageEntitiesByFingerprint(typ, after string, limit int) (page []
 		}
 		e, ok := g.entities[id]
 		if !ok || (typ != "" && e.Type != typ) {
+			continue
+		}
+		if _, skipped := exclude[e.Type]; skipped {
 			continue
 		}
 		total++
@@ -568,9 +577,24 @@ func (g *Graph) PageEntitiesByFingerprint(typ, after string, limit int) (page []
 }
 
 func (g *Graph) PageRelations(typ string, from, to model.EntityID, after string, limit int) (page []model.Relation, next string, total int) {
+	return g.PageRelationsExcept(typ, from, to, nil, after, limit)
+}
+
+// PageRelationsExcept leaves out relations with either end of an excluded
+// type, before paging, so total and next describe the filtered set. An end
+// unknown to the graph has no type and never excludes.
+func (g *Graph) PageRelationsExcept(typ string, from, to model.EntityID, excludeEndpointTypes map[string]struct{}, after string, limit int) (page []model.Relation, next string, total int) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
+	excludedEnd := func(id model.EntityID) bool {
+		e, ok := g.entities[id]
+		if !ok {
+			return false
+		}
+		_, hit := excludeEndpointTypes[e.Type]
+		return hit
+	}
 	match := func(r model.Relation) bool {
 		if typ != "" && r.Type != typ {
 			return false
@@ -579,6 +603,9 @@ func (g *Graph) PageRelations(typ string, from, to model.EntityID, after string,
 			return false
 		}
 		if to != "" && r.To != to {
+			return false
+		}
+		if len(excludeEndpointTypes) > 0 && (excludedEnd(r.From) || excludedEnd(r.To)) {
 			return false
 		}
 		return true

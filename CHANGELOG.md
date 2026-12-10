@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resolve against the graph that answers, the as-of graph included; in a diff,
   an endpoint created and deleted inside the window is still named. They are
   null only when the answering replica does not know the endpoint.
+- **`entities` and `relations` leave out types on the server.**
+  `EntityFilter.excludeTypes` drops entities of the given types, and
+  `RelationFilter.excludeEndpointTypes` drops relations with either end of one
+  of them, before paging: every page of `first` is full, and `totalCount` is
+  what a client hiding those types shows. A client that dropped them from each
+  page itself got pages nearly empty and a total that counted what it never
+  drew.
 
 ## [0.30.0] - 2026-12-09
 

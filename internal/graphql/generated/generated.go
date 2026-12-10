@@ -1957,6 +1957,12 @@ input EntityFilter {
   as ` + "`" + `service.criticality` + "`" + ` or ` + "`" + `entity.owner.team` + "`" + `.
   """
   match: [AttributeMatch!]
+  """
+  Leave out entities of these types: they are neither listed nor counted, so
+  every page is full and ` + "`" + `totalCount` + "`" + ` is what a client hiding them shows.
+  Applied before paging.
+  """
+  excludeTypes: [String!]
 }
 
 "One attribute key/value equality, used by EntityFilter.match."
@@ -1973,6 +1979,12 @@ input RelationFilter {
   fromId: ID
   "Restrict to relations targeting this entity id."
   toId: ID
+  """
+  Leave out relations with either end of one of these entity types: they are
+  neither listed nor counted. An end this replica does not know has no type
+  and never excludes. Applied before paging.
+  """
+  excludeEndpointTypes: [String!]
 }
 
 """
@@ -8451,7 +8463,7 @@ func (ec *executionContext) unmarshalInputEntityFilter(ctx context.Context, obj 
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"type", "match"}
+	fieldsInOrder := [...]string{"type", "match", "excludeTypes"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -8472,6 +8484,13 @@ func (ec *executionContext) unmarshalInputEntityFilter(ctx context.Context, obj 
 				return it, err
 			}
 			it.Match = data
+		case "excludeTypes":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("excludeTypes"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ExcludeTypes = data
 		}
 	}
 	return it, nil
@@ -8488,7 +8507,7 @@ func (ec *executionContext) unmarshalInputRelationFilter(ctx context.Context, ob
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"type", "fromId", "toId"}
+	fieldsInOrder := [...]string{"type", "fromId", "toId", "excludeEndpointTypes"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -8516,6 +8535,13 @@ func (ec *executionContext) unmarshalInputRelationFilter(ctx context.Context, ob
 				return it, err
 			}
 			it.ToID = data
+		case "excludeEndpointTypes":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("excludeEndpointTypes"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ExcludeEndpointTypes = data
 		}
 	}
 	return it, nil
@@ -11828,6 +11854,42 @@ func (ec *executionContext) marshalOResolution2ᚖgithubᚗcomᚋtoiseᚑdevᚋt
 		return graphql.Null
 	}
 	return ec._Resolution(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalOString2ᚕstringᚄ(ctx context.Context, v any) ([]string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]string, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNString2string(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) marshalOString2ᚕstringᚄ(ctx context.Context, sel ast.SelectionSet, v []string) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	ret := make(graphql.Array, len(v))
+	for i := range v {
+		ret[i] = ec.marshalNString2string(ctx, sel, v[i])
+	}
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) unmarshalOString2ᚖstring(ctx context.Context, v any) (*string, error) {

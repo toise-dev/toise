@@ -371,6 +371,10 @@ type EntityFilter struct {
 	// the MCP `find_entities` match — use it to filter on governance attributes such
 	// as `service.criticality` or `entity.owner.team`.
 	Match []AttributeMatch `json:"match,omitempty"`
+	// Leave out entities of these types: they are neither listed nor counted, so
+	// every page is full and `totalCount` is what a client hiding them shows.
+	// Applied before paging.
+	ExcludeTypes []string `json:"excludeTypes,omitempty"`
 }
 
 // Net difference between the graph at two instants.
@@ -570,6 +574,10 @@ type RelationFilter struct {
 	FromID *string `json:"fromId,omitempty"`
 	// Restrict to relations targeting this entity id.
 	ToID *string `json:"toId,omitempty"`
+	// Leave out relations with either end of one of these entity types: they are
+	// neither listed nor counted. An end this replica does not know has no type
+	// and never excludes. Applied before paging.
+	ExcludeEndpointTypes []string `json:"excludeEndpointTypes,omitempty"`
 }
 
 // The resolution of Toise's timestamps for one entity.

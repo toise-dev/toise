@@ -56,7 +56,9 @@ type Graph interface {
 	// The paging methods materialize only the requested page, whereas the List*
 	// methods copy and sort the entire type on every call.
 	PageEntitiesByFingerprint(typ, after string, limit int) (page []model.Entity, next string, total int)
+	PageEntitiesExcept(typ string, exclude map[string]struct{}, after string, limit int) (page []model.Entity, next string, total int)
 	PageRelations(typ string, from, to model.EntityID, after string, limit int) (page []model.Relation, next string, total int)
+	PageRelationsExcept(typ string, from, to model.EntityID, excludeEndpointTypes map[string]struct{}, after string, limit int) (page []model.Relation, next string, total int)
 	EntityCount() int
 	RelationCount() int
 }
@@ -167,6 +169,19 @@ func decodeEntityCursor(after *string) (string, error) {
 	return decoded, nil
 }
 
+// storedTypeSet turns client type names into the stored names the graph
+// compares against; nil means no exclusion.
+func storedTypeSet(names []string) map[string]struct{} {
+	if len(names) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		set[model.StoredType(n)] = struct{}{}
+	}
+	return set
+}
+
 func pageSize(first *int) (int, error) {
 	n := 50
 	if first != nil {
@@ -191,8 +206,12 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 		return nil, err
 	}
 	typ := ""
-	if filter != nil && filter.Type != nil {
-		typ = model.StoredType(*filter.Type)
+	var excluded map[string]struct{}
+	if filter != nil {
+		if filter.Type != nil {
+			typ = model.StoredType(*filter.Type)
+		}
+		excluded = storedTypeSet(filter.ExcludeTypes)
 	}
 	if filter == nil || len(filter.Match) == 0 {
 		var afterFP string
@@ -200,7 +219,7 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 		if err != nil {
 			return nil, err
 		}
-		page, next, total := g.PageEntitiesByFingerprint(typ, afterFP, n)
+		page, next, total := g.PageEntitiesExcept(typ, excluded, afterFP, n)
 		edges := make([]generated.EntityEdge, len(page))
 		for i, e := range page {
 			edges[i] = generated.EntityEdge{Cursor: encodeCursor(e.IdentityHash()), Node: entityToGQL(e, false)}
@@ -229,6 +248,9 @@ func (r *queryResolver) Entities(ctx context.Context, filter *generated.EntityFi
 	}
 	kept := make([]model.Entity, 0, len(all))
 	for _, e := range all {
+		if _, skip := excluded[e.Type]; skip {
+			continue
+		}
 		if e.MatchAllAliased(want) {
 			kept = append(kept, e)
 		}
@@ -260,10 +282,12 @@ func (r *queryResolver) Relations(ctx context.Context, filter *generated.Relatio
 	}
 	var typ string
 	var from, to model.EntityID
+	var excludedEnds map[string]struct{}
 	if filter != nil {
 		if filter.Type != nil {
 			typ = *filter.Type
 		}
+		excludedEnds = storedTypeSet(filter.ExcludeEndpointTypes)
 		if filter.FromID != nil {
 			// Accept the same three handle forms the rest of the schema does
 			// (ADR 0035). Before this, a fingerprint here matched nothing and
@@ -294,7 +318,7 @@ func (r *queryResolver) Relations(ctx context.Context, filter *generated.Relatio
 			return nil, fmt.Errorf("invalid after cursor: %w", err)
 		}
 	}
-	page, next, total := g.PageRelations(typ, from, to, afterKey, n)
+	page, next, total := g.PageRelationsExcept(typ, from, to, excludedEnds, afterKey, n)
 	journal := r.Store.JournalID()
 	fp := graphFingerprints(g)
 	edges := make([]generated.RelationEdge, len(page))
