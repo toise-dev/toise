@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what a client hiding those types shows. A client that dropped them from each
   page itself got pages nearly empty and a total that counted what it never
   drew.
+- **`groupSummary` counts the graph per value of one attribute.** GraphQL
+  `groupSummary(key, inherit, includeTypes, excludeTypes, asOf)` and MCP
+  `group_summary` group the entities by a key such as `senhub.location.site`,
+  every spelling of a renamed key included, and count them per group and type,
+  with how many carry the value themselves, then count relations within each
+  group and between groups. An entity without the value takes it from what it
+  is placed on (`runs_on`, `scheduled_on`, `installed_on`, `bound_to`,
+  `listens_on`, `has_interface`, `has_route`), never along a dependency. The
+  type filters decide what is counted, not which group an entity belongs to.
+  A map opens on it before listing a graph too large to draw.
 
 ## [0.30.0] - 2026-12-09
 

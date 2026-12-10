@@ -33,6 +33,7 @@ var toolContract = []struct {
 	{"telemetry_keys", TelemetryKeysInput{}, TelemetryKeysOutput{}},
 	{"describe_schema", DescribeSchemaInput{}, DescribeSchemaOutput{}},
 	{"annotate_entity", AnnotateEntityInput{}, AnnotateEntityOutput{}},
+	{"group_summary", GroupSummaryInput{}, GroupSummaryOutput{}},
 }
 
 // TestToolContract pins the MCP tool surface (#166 / 0.7.0 API contract pinning):

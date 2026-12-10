@@ -707,6 +707,32 @@ tool annotate_entity
     author string
     updated_at string
     values map
+tool group_summary
+  in:
+  as_of string
+  exclude_types []string
+  include_types []string
+  key string
+  no_inherit bool
+  out:
+  groups []object
+    by_type []object
+      count int
+      type string
+    count int
+    direct int
+    internal_relations int
+    value string
+  key string
+  links []object
+    by_type []object
+      count int
+      type string
+    count int
+    from string
+    to string
+  total_entities int
+  total_relations int
 resource schema toise://schema application/json
 resource guide toise://guide text/markdown
 resource_template entity toise://entity/{id} application/json

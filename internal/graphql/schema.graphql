@@ -665,6 +665,20 @@ type Query {
   graphScope(asOf: String): GraphScope!
 
   """
+  Entities counted per value of one attribute, and relations counted within
+  and between those groups: the overview a map opens on before it lists
+  anything. `key` is read like `EntityFilter.match` (identifying and
+  descriptive attributes, every spelling of a renamed key). With `inherit`, an
+  entity without a value takes the value of what it is placed on — along
+  runs_on, scheduled_on, installed_on, bound_to, listens_on (toward the target)
+  and has_interface, has_route (toward the source) — and its own value always
+  wins. Membership is decided on the whole graph; `includeTypes` and
+  `excludeTypes` only decide what is counted, and a relation counts when both
+  its ends do. `asOf` replays the log (same cost as `entities`).
+  """
+  groupSummary(key: String!, inherit: Boolean = true, includeTypes: [String!], excludeTypes: [String!], asOf: String): GroupSummary!
+
+  """
   Fetch a single entity by its logical id. Returns null if unknown. Provide
   `asOf` (RFC 3339) to read the entity as it was at that instant (event-time).
 
@@ -953,4 +967,46 @@ type ProducerSeen {
 
   "Whole seconds between lastSeen and the time of the answer, never negative."
   ageSeconds: Int!
+}
+
+"Entities grouped by the value of one attribute. See `groupSummary`."
+type GroupSummary {
+  "The key the entities were grouped by, as asked."
+  key: String!
+  "Entities counted: the sum of every group's `count`."
+  totalEntities: Int!
+  "Relations counted: the sum of every group's `internalRelations` and every link's `count`."
+  totalRelations: Int!
+  "Most populated first, then by value; the group without a value (`\"\"`) comes last."
+  groups: [EntityGroup!]!
+  "Relations from one group to a different one, most numerous first."
+  links: [GroupLink!]!
+}
+
+"The entities that share one value of the grouping key."
+type EntityGroup {
+  "The value; empty for entities that have none, even by inheritance."
+  value: String!
+  count: Int!
+  "Of `count`, the entities that carry the value themselves rather than inherit it."
+  direct: Int!
+  "Entities per type, most frequent first."
+  byType: [TypeCount!]!
+  "Relations with both ends in this group."
+  internalRelations: Int!
+}
+
+"Relations whose source is in group `from` and whose target is in group `to`."
+type GroupLink {
+  from: String!
+  to: String!
+  count: Int!
+  "Relations per relation type, most frequent first."
+  byType: [TypeCount!]!
+}
+
+"A count for one entity or relation type."
+type TypeCount {
+  type: String!
+  count: Int!
 }
