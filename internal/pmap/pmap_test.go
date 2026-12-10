@@ -86,6 +86,118 @@ func TestModelCollisions(t *testing.T) {
 	}
 }
 
+func TestMutableModel(t *testing.T) {
+	for _, s := range []uint64{1, 2, 3, 42} {
+		keys := make([]string, 5000)
+		for i := range keys {
+			keys[i] = fmt.Sprintf("key-%d", i)
+		}
+		rng := rand.New(rand.NewPCG(s, s+1))
+		m := Map[string, int]{}.Mutable()
+		runModel(t, m, keys, 200_000, rng, fmt.Sprintf("TestMutableModel(seed=%d)", s))
+	}
+	for _, s := range []uint64{7, 8} {
+		keys := make([]string, 500)
+		for i := range keys {
+			keys[i] = fmt.Sprintf("k%d", i)
+		}
+		// Only 4 distinct hash values: forces collision nodes and deep paths.
+		m := newWithHash[string, int](func(s string) uint64 { return uint64(len(s) % 4) }).Mutable()
+		rng := rand.New(rand.NewPCG(s, s+1))
+		runModel(t, m, keys, 200_000, rng, fmt.Sprintf("TestMutableModel/collisions(seed=%d)", s))
+	}
+}
+
+func assertFrozen(t *testing.T, f Map[string, int], want map[string]int, context string) {
+	t.Helper()
+	if f.Len() != len(want) {
+		t.Fatalf("%s: Len = %d, want %d", context, f.Len(), len(want))
+	}
+	for k, v := range want {
+		got, ok := f.Get(k)
+		if !ok || got != v {
+			t.Fatalf("%s: Get(%q) = %d, %v; want %d, true", context, k, got, ok, v)
+		}
+	}
+	checkContents(t, f, want, context)
+}
+
+func runFreezeIsolation(t *testing.T, base Map[string, int], context string) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(99, 100))
+	keys := make([]string, 200)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("fi-%d", i)
+	}
+
+	m := base.Mutable()
+	for i := 0; i < 2000; i++ {
+		m = m.Set(keys[rng.IntN(len(keys))], rng.IntN(1_000_000))
+	}
+
+	type frozenVersion struct {
+		m    Map[string, int]
+		want map[string]int
+	}
+	var frozens []frozenVersion
+
+	for cycle := 0; cycle < 20; cycle++ {
+		f := m.Freeze()
+		want := make(map[string]int)
+		f.Range(func(k string, v int) bool {
+			want[k] = v
+			return true
+		})
+		frozens = append(frozens, frozenVersion{m: f, want: want})
+
+		w := f.Mutable()
+		for i := 0; i < 5000; i++ {
+			k := keys[rng.IntN(len(keys))]
+			if rng.IntN(10) < 7 {
+				w = w.Set(k, rng.IntN(1_000_000))
+			} else {
+				w = w.Delete(k)
+			}
+		}
+		// The frozen version must already be untouched after the writes.
+		assertFrozen(t, f, want, fmt.Sprintf("%s cycle %d (immediate)", context, cycle))
+		m = w
+	}
+
+	// All frozen versions must still be intact at the end.
+	for i, fv := range frozens {
+		assertFrozen(t, fv.m, fv.want, fmt.Sprintf("%s cycle %d (final)", context, i))
+	}
+}
+
+func TestFreezeIsolation(t *testing.T) {
+	var zero Map[string, int]
+	runFreezeIsolation(t, zero, "TestFreezeIsolation")
+
+	colliding := newWithHash[string, int](func(s string) uint64 { return uint64(len(s) % 4) })
+	runFreezeIsolation(t, colliding, "TestFreezeIsolation/collisions")
+}
+
+func TestMutableReusesNodes(t *testing.T) {
+	m := Map[string, int]{}.Mutable()
+	for i := 0; i < 100_000; i++ {
+		m = m.Set(fmt.Sprintf("k%d", i), i)
+	}
+	k := "k42424"
+	allocs := testing.AllocsPerRun(100, func() {
+		m = m.Set(k, 7)
+	})
+	if allocs > 2 {
+		t.Fatalf("AllocsPerRun for in-place value replacement = %v, want <= 2", allocs)
+	}
+	if v, ok := m.Get(k); !ok || v != 7 {
+		t.Fatalf("Get(%q) = %d, %v; want 7, true", k, v, ok)
+	}
+	if m.Len() != 100_000 {
+		t.Fatalf("Len = %d, want 100000", m.Len())
+	}
+}
+
 func TestPersistence(t *testing.T) {
 	var m1 Map[string, int]
 	original := make(map[string]int, 1000)
@@ -158,6 +270,107 @@ func TestPersistenceCollisions(t *testing.T) {
 	checkContents(t, m1, expected, "TestPersistenceCollisions m1 after m2 mutation")
 }
 
+func TestPersistenceReplace(t *testing.T) {
+	run := func(t *testing.T, base Map[string, int], context string) {
+		t.Helper()
+		m1 := base
+		original := make(map[string]int, 2000)
+		for i := 0; i < 2000; i++ {
+			k := fmt.Sprintf("pr-%d", i)
+			m1 = m1.Set(k, i)
+			original[k] = i
+		}
+
+		// Replace the value of every existing key on the immutable map.
+		m2 := m1
+		replaced := make(map[string]int, 2000)
+		for i := 0; i < 2000; i++ {
+			k := fmt.Sprintf("pr-%d", i)
+			m2 = m2.Set(k, 500_000+i)
+			replaced[k] = 500_000 + i
+		}
+
+		checkContents(t, m2, replaced, context+" m2 after replacements")
+
+		// m1 must be completely unchanged: Len, all Gets, and Range.
+		if m1.Len() != len(original) {
+			t.Fatalf("%s: m1.Len() = %d, want %d", context, m1.Len(), len(original))
+		}
+		for k, want := range original {
+			if v, ok := m1.Get(k); !ok || v != want {
+				t.Fatalf("%s: m1.Get(%q) = %d, %v; want %d, true", context, k, v, ok, want)
+			}
+		}
+		checkContents(t, m1, original, context+" m1 after replacements")
+	}
+
+	var zero Map[string, int]
+	run(t, zero, "TestPersistenceReplace")
+
+	colliding := newWithHash[string, int](func(s string) uint64 { return uint64(len(s) % 4) })
+	run(t, colliding, "TestPersistenceReplace/collisions")
+}
+
+func TestWriteToFrozen(t *testing.T) {
+	run := func(t *testing.T, base Map[string, int], context string) {
+		t.Helper()
+		rng := rand.New(rand.NewPCG(1234, 5678))
+		keys := make([]string, 3000)
+		for i := range keys {
+			keys[i] = fmt.Sprintf("wf-%d", i)
+		}
+
+		m := base.Mutable()
+		for i := 0; i < 2000; i++ {
+			m = m.Set(keys[i], i)
+		}
+
+		f := m.Freeze()
+		want := make(map[string]int, 2000)
+		f.Range(func(k string, v int) bool {
+			want[k] = v
+			return true
+		})
+		assertFrozen(t, f, want, context+" f before writes")
+
+		// Write directly to a copy of the frozen map: existing keys, new
+		// keys, and deletes. None of this may be visible in f.
+		g := f
+		for i := 0; i < 3000; i++ {
+			k := keys[rng.IntN(len(keys))]
+			switch op := rng.IntN(10); {
+			case op < 6:
+				g = g.Set(k, rng.IntN(1_000_000))
+			case op < 8:
+				g = g.Delete(k)
+			default:
+				g = g.Set(fmt.Sprintf("extra-%d", rng.IntN(500)), rng.IntN(1_000_000))
+			}
+		}
+
+		assertFrozen(t, f, want, context+" f after writes to g")
+
+		// Repeat against the same frozen map to catch state leaked by the
+		// first round of writes.
+		g2 := f
+		for i := 0; i < 3000; i++ {
+			k := keys[rng.IntN(len(keys))]
+			if rng.IntN(2) == 0 {
+				g2 = g2.Set(k, rng.IntN(1_000_000))
+			} else {
+				g2 = g2.Delete(k)
+			}
+		}
+		assertFrozen(t, f, want, context+" f after writes to g2")
+	}
+
+	var zero Map[string, int]
+	run(t, zero, "TestWriteToFrozen")
+
+	colliding := newWithHash[string, int](func(s string) uint64 { return uint64(len(s) % 4) })
+	run(t, colliding, "TestWriteToFrozen/collisions")
+}
+
 func TestDeleteAbsentReturnsSame(t *testing.T) {
 	var m Map[string, int]
 	for i := 0; i < 100; i++ {
@@ -202,6 +415,15 @@ func benchmarkBuild(b *testing.B, n int) Map[string, int] {
 	return m
 }
 
+func benchmarkBuildMutable(b *testing.B, n int) Map[string, int] {
+	b.Helper()
+	m := Map[string, int]{}.Mutable()
+	for i := 0; i < n; i++ {
+		m = m.Set(fmt.Sprintf("bench-key-%d", i), i)
+	}
+	return m
+}
+
 func benchmarkKeys(n int) []string {
 	keys := make([]string, n)
 	for i := range keys {
@@ -213,6 +435,16 @@ func benchmarkKeys(n int) []string {
 func BenchmarkSet(b *testing.B) {
 	const n = 1_000_000
 	m := benchmarkBuild(b, n)
+	keys := benchmarkKeys(n)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m = m.Set(keys[i%n], i)
+	}
+}
+
+func BenchmarkSetMutable(b *testing.B) {
+	const n = 1_000_000
+	m := benchmarkBuildMutable(b, n)
 	keys := benchmarkKeys(n)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

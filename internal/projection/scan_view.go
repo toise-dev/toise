@@ -68,17 +68,32 @@ func (g *Graph) scanDeleteRelation(id model.RelationID) {
 // must run at the end of each Apply, still under the write lock, so that a
 // published view is never a mix of two applies.
 func (g *Graph) publishScan() {
-	g.scanPub.Store(&ScanView{ents: g.scan.ents, rels: g.scan.rels, fps: g.scan.fps})
+	v := &ScanView{ents: g.scan.ents.Freeze(), rels: g.scan.rels.Freeze(), fps: g.scan.fps.Freeze()}
+	g.scanPub.Store(v)
+	// The published nodes must never be edited in place again: the writer
+	// continues under fresh edit tokens.
+	g.scan = scanState{ents: v.ents.Mutable(), rels: v.rels.Mutable(), fps: v.fps.Mutable()}
+	g.scanDirty.Store(false)
 }
 
 // ScanSnapshot returns the most recently published view without taking g.mu,
 // so long listings cannot stall Apply. Before the first publish an empty
 // view is returned.
 func (g *Graph) ScanSnapshot() *ScanView {
-	if v := g.scanPub.Load(); v != nil {
-		return v
+	if !g.scanDirty.Load() {
+		if v := g.scanPub.Load(); v != nil {
+			return v
+		}
 	}
-	return &ScanView{}
+	// Publishing is O(1) under the write lock; Apply only marks the view
+	// dirty, so its writes edit the writer's nodes in place in between.
+	g.mu.Lock()
+	if g.scanDirty.Load() || g.scanPub.Load() == nil {
+		g.publishScan()
+	}
+	v := g.scanPub.Load()
+	g.mu.Unlock()
+	return v
 }
 
 // ListEntities mirrors Graph.ListEntities on the snapshot: live entities,

@@ -53,8 +53,9 @@ type Graph struct {
 	resolve resolveIndex
 	gc      groupCounters
 
-	scan    scanState
-	scanPub atomic.Pointer[ScanView]
+	scan      scanState
+	scanPub   atomic.Pointer[ScanView]
+	scanDirty atomic.Bool
 
 	// tombstones is the deletion-order queue backing the bounded tombstone
 	// cache; tombstoneCap bounds liveTombstones, the count of queue entries
@@ -84,7 +85,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 	if limit <= 0 {
 		limit = defaultTombstoneCap
 	}
-	return &Graph{
+	g := &Graph{
 		entities:     make(map[model.EntityID]model.Entity),
 		deleted:      make(map[model.EntityID]bool),
 		relations:    make(map[model.RelationID]model.Relation),
@@ -101,6 +102,8 @@ func NewWithTombstoneCap(limit int) *Graph {
 		tombstoneTTL: defaultTombstoneTTL,
 		now:          time.Now,
 	}
+	g.publishScan()
+	return g
 }
 
 // SetClock overrides the clock backing the tombstone grace window (for tests
@@ -158,7 +161,7 @@ func (g *Graph) Apply(ev model.Event) {
 	case ev.Relation != nil:
 		g.applyRelation(ev.Relation)
 	}
-	g.publishScan()
+	g.scanDirty.Store(true)
 }
 
 func (g *Graph) applyEntity(ee *model.EntityEvent) {
