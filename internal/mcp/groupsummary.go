@@ -12,7 +12,7 @@ import (
 
 // GroupSummaryInput is the input of the group_summary tool.
 type GroupSummaryInput struct {
-	Key          string   `json:"key" jsonschema:"the attribute key whose values form the groups, e.g. senhub.location.site; every spelling of a renamed key is read"`
+	Key          string   `json:"key" jsonschema:"the attribute key whose values form the groups, e.g. service.namespace; every spelling of a renamed key is read"`
 	NoInherit    bool     `json:"no_inherit,omitempty" jsonschema:"count only the entities that carry the value themselves; by default an entity without one takes the value of what it is placed on (runs_on, scheduled_on, installed_on, bound_to, listens_on, has_interface, has_route)"`
 	IncludeTypes []string `json:"include_types,omitempty" jsonschema:"count only these entity types; every type when empty. Group membership is still decided on the whole graph"`
 	ExcludeTypes []string `json:"exclude_types,omitempty" jsonschema:"never count these entity types, nor a relation with an end of one of them"`
@@ -51,7 +51,7 @@ type GroupTypeCount struct {
 
 func (s *Server) groupSummary(ctx context.Context, _ *mcpsdk.CallToolRequest, in GroupSummaryInput) (*mcpsdk.CallToolResult, GroupSummaryOutput, error) {
 	if in.Key == "" {
-		return nil, GroupSummaryOutput{}, errors.New("key: required, e.g. senhub.location.site")
+		return nil, GroupSummaryOutput{}, errors.New("key: required, e.g. service.namespace")
 	}
 	g, err := s.graphAt(ctx, in.AsOf)
 	if err != nil {
