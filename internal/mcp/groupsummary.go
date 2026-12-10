@@ -57,7 +57,7 @@ func (s *Server) groupSummary(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	if err != nil {
 		return nil, GroupSummaryOutput{}, err
 	}
-	sum := groups.Summarize(g.ListEntities(""), g.ListRelations("", "", ""), groups.Options{
+	sum := groups.SummarizeFrom(g, groups.Options{
 		Key:     in.Key,
 		Inherit: !in.NoInherit,
 		Include: storedTypes(in.IncludeTypes),

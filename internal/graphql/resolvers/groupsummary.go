@@ -16,7 +16,7 @@ func (r *queryResolver) GroupSummary(ctx context.Context, key string, inherit *b
 	if err != nil {
 		return nil, err
 	}
-	s := groups.Summarize(g.ListEntities(""), g.ListRelations("", "", ""), groups.Options{
+	s := groups.SummarizeFrom(g, groups.Options{
 		Key:     key,
 		Inherit: inherit == nil || *inherit,
 		Include: storedTypeSet(includeTypes),
