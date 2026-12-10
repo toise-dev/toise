@@ -6,6 +6,19 @@ import (
 	"github.com/toise-dev/toise/internal/model"
 )
 
+// ResolveIndex is an optional index a Graph can offer so that endpoint
+// resolution touches only the entities that can possibly answer a lookup,
+// instead of scanning and sorting the whole graph. A projection.Graph
+// implements it; a Graph that does not keeps the scan path. All methods
+// return only live entities, sorted by EntityID ascending.
+type ResolveIndex interface {
+	HostsByHostID(hostID string) []model.Entity
+	ListenersByBindAddress(addr string) []model.Entity
+	AddressesByValue(addr string) []model.Entity
+	EndpointsByAddress(addr string) []model.Entity
+	EndpointsByHostID(hostID string) []model.Entity
+}
+
 // ResolveEndpoint binds an observed network.endpoint entity (identity
 // {server.address, server.port, network.transport}) to the canonical entity it
 // denotes: the remote service.listener, or its host when no specific listener
@@ -36,6 +49,10 @@ func ResolveEndpoint(g Graph, endpoint model.Entity) (model.Entity, bool) {
 	port := identityValue(endpoint, "server.port")
 	transport := identityValue(endpoint, "network.transport")
 
+	if ix, ok := g.(ResolveIndex); ok {
+		return resolveIndexed(ix, g, endpoint, addr, port, transport)
+	}
+
 	if hostID := identityValue(endpoint, "host.id"); hostID != "" {
 		host, ok := hostByID(g, hostID)
 		if !ok {
@@ -53,6 +70,46 @@ func ResolveEndpoint(g Graph, endpoint model.Entity) (model.Entity, bool) {
 		return l, true
 	}
 	host, ok := hostForAddress(g, addr)
+	if !ok {
+		return model.Entity{}, false
+	}
+	if port != "" {
+		if l, ok := listenerOnHostPort(g, host, port, transport); ok {
+			return l, true
+		}
+	}
+	return host, true
+}
+
+// resolveIndexed is the ResolveEndpoint decision tree over a ResolveIndex.
+// The lookups and their ordering reproduce the scan path exactly: every index
+// method returns candidates in EntityID order, which is the order ListEntities
+// would have yielded.
+func resolveIndexed(ix ResolveIndex, g Graph, endpoint model.Entity, addr, port, transport string) (model.Entity, bool) {
+	if hostID := identityValue(endpoint, "host.id"); hostID != "" {
+		hosts := ix.HostsByHostID(hostID)
+		if len(hosts) == 0 {
+			return model.Entity{}, false
+		}
+		host := hosts[0]
+		if port != "" {
+			if l, ok := listenerOnHostPort(g, host, port, transport); ok {
+				return l, true
+			}
+		}
+		return host, true
+	}
+
+	for _, l := range ix.ListenersByBindAddress(addr) {
+		if port != "" && listenerPort(l) != port {
+			continue
+		}
+		if protoMismatch(l, transport) {
+			continue
+		}
+		return l, true
+	}
+	host, ok := hostForAddressIndexed(ix, g, addr)
 	if !ok {
 		return model.Entity{}, false
 	}
@@ -122,7 +179,7 @@ func protoMismatch(l model.Entity, transport string) bool {
 
 // listenerByBind finds a listener that binds addr (a concrete, non-wildcard IP)
 // on port and transport. Works without the interface model, for listeners that
-// bind a specific address.
+// bind a specific address. This is the full-scan reference path.
 func listenerByBind(g Graph, addr, port, transport string) (model.Entity, bool) {
 	for _, l := range g.ListEntities(model.TypeServiceListener) {
 		if attrValue(l, "listen.address") != addr {
@@ -139,7 +196,8 @@ func listenerByBind(g Graph, addr, port, transport string) (model.Entity, bool) 
 	return model.Entity{}, false
 }
 
-// hostByID finds the live host whose identity host.id equals id.
+// hostByID finds the live host whose identity host.id equals id. This is the
+// full-scan reference path.
 func hostByID(g Graph, id string) (model.Entity, bool) {
 	for _, h := range g.ListEntities(model.TypeHost) {
 		if identityValue(h, "host.id") == id {
@@ -151,6 +209,8 @@ func hostByID(g Graph, id string) (model.Entity, bool) {
 
 // hostForAddress resolves an IP to the host that owns it via the interface
 // model: network.address(addr) bound_to network.interface, host has_interface.
+// This is the full-scan reference path for the address lookup; the interface
+// walk itself uses RelationsTouching, which both paths share.
 func hostForAddress(g Graph, addr string) (model.Entity, bool) {
 	var addrID model.EntityID
 	found := false
@@ -164,8 +224,32 @@ func hostForAddress(g Graph, addr string) (model.Entity, bool) {
 	if !found {
 		return model.Entity{}, false
 	}
-	for _, bt := range g.ListRelations(model.RelBoundTo, addrID, "") {
-		for _, hi := range g.ListRelations(model.RelHasInterface, "", bt.To) {
+	return hostViaInterfaces(g, addrID)
+}
+
+// hostForAddressIndexed is hostForAddress over a ResolveIndex: the first
+// address (in EntityID order, as the scan would find it) followed through the
+// interface walk.
+func hostForAddressIndexed(ix ResolveIndex, g Graph, addr string) (model.Entity, bool) {
+	addrs := ix.AddressesByValue(addr)
+	if len(addrs) == 0 {
+		return model.Entity{}, false
+	}
+	return hostViaInterfaces(g, addrs[0].ID)
+}
+
+// hostViaInterfaces walks address -> bound_to -> interface <- has_interface ->
+// host. RelationsTouching returns relations sorted by relation id, matching
+// the ListRelations calls it replaces.
+func hostViaInterfaces(g Graph, addrID model.EntityID) (model.Entity, bool) {
+	for _, bt := range g.RelationsTouching(addrID, model.RelBoundTo) {
+		if bt.From != addrID {
+			continue
+		}
+		for _, hi := range g.RelationsTouching(bt.To, model.RelHasInterface) {
+			if hi.To != bt.To {
+				continue
+			}
 			if h, ok, deleted := g.GetEntity(hi.From); ok && !deleted && h.Type == model.TypeHost {
 				return h, true
 			}
@@ -175,9 +259,14 @@ func hostForAddress(g Graph, addr string) (model.Entity, bool) {
 }
 
 // listenerOnHostPort finds the service.listener on the given host bound to port,
-// following the runs_on edges into the host.
+// following the runs_on edges into the host. RelationsTouching(host.ID,
+// RelRunsOn) with r.To == host.ID is equivalent to the ListRelations(RelRunsOn,
+// "", host.ID) it replaces, in the same relation-id order.
 func listenerOnHostPort(g Graph, host model.Entity, port, transport string) (model.Entity, bool) {
-	for _, r := range g.ListRelations(model.RelRunsOn, "", host.ID) {
+	for _, r := range g.RelationsTouching(host.ID, model.RelRunsOn) {
+		if r.To != host.ID {
+			continue
+		}
 		l, ok, deleted := g.GetEntity(r.From)
 		if !ok || deleted || l.Type != model.TypeServiceListener {
 			continue

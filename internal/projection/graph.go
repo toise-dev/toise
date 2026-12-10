@@ -46,6 +46,8 @@ type Graph struct {
 	byHash map[string]model.EntityID
 	byType map[string]map[model.EntityID]struct{}
 
+	resolve resolveIndex
+
 	// tombstones is the deletion-order queue backing the bounded tombstone
 	// cache; tombstoneCap bounds liveTombstones, the count of queue entries
 	// still actually tombstoned (the queue may carry stale ids) (#140).
@@ -82,6 +84,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 		in:           make(map[model.EntityID]map[model.RelationID]struct{}),
 		byHash:       make(map[string]model.EntityID),
 		byType:       make(map[string]map[model.EntityID]struct{}),
+		resolve:      newResolveIndex(),
 		tombstoneCap: limit,
 		tombByHash:   make(map[string]model.EntityID),
 		tombDeadline: make(map[model.EntityID]time.Time),
@@ -173,6 +176,9 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 			g.tombByHash[h] = id
 			if set := g.byType[e.Type]; set != nil {
 				delete(set, id)
+			}
+			if !g.deleted[id] {
+				g.resolve.remove(e)
 			}
 		}
 		if !g.deleted[id] {
@@ -291,6 +297,10 @@ func (g *Graph) compactTombstones() {
 }
 
 func (g *Graph) putEntity(e model.Entity) {
+	if old, ok := g.entities[e.ID]; ok && !g.deleted[e.ID] {
+		g.resolve.remove(old)
+	}
+	g.resolve.add(e)
 	g.entities[e.ID] = e
 	h := e.IdentityHash()
 	if g.deleted[e.ID] {
