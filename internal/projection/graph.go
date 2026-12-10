@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/toise-dev/toise/internal/model"
@@ -51,6 +52,9 @@ type Graph struct {
 
 	resolve resolveIndex
 	gc      groupCounters
+
+	scan    scanState
+	scanPub atomic.Pointer[ScanView]
 
 	// tombstones is the deletion-order queue backing the bounded tombstone
 	// cache; tombstoneCap bounds liveTombstones, the count of queue entries
@@ -154,6 +158,7 @@ func (g *Graph) Apply(ev model.Event) {
 	case ev.Relation != nil:
 		g.applyRelation(ev.Relation)
 	}
+	g.publishScan()
 }
 
 func (g *Graph) applyEntity(ee *model.EntityEvent) {
@@ -192,6 +197,7 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 		}
 		if !g.deleted[id] {
 			g.deleted[id] = true
+			g.scanDeleteEntity(id)
 			if wasLive {
 				g.gc.entityDeleted(g, gone)
 			}
@@ -326,6 +332,7 @@ func (g *Graph) putEntity(e model.Entity) {
 	g.resolve.add(e)
 	g.entities[e.ID] = e
 	h := e.IdentityHash()
+	g.scanPutEntity(e)
 	if g.deleted[e.ID] {
 		g.liveTombstones-- // resurrection un-tombstones; its queue entry goes stale
 		delete(g.tombDeadline, e.ID)
@@ -348,6 +355,7 @@ func (g *Graph) applyRelation(re *model.RelationEvent) {
 	case model.RelationAdded:
 		_, existed := g.relations[r.ID]
 		g.relations[r.ID] = r
+		g.scanPutRelation(r)
 		g.addAdjacency(r)
 		if !existed {
 			g.gc.relationAdded(g, r)
@@ -358,6 +366,7 @@ func (g *Graph) applyRelation(re *model.RelationEvent) {
 		// addAdjacency is idempotent (#107).
 		_, existed := g.relations[r.ID]
 		g.relations[r.ID] = r
+		g.scanPutRelation(r)
 		g.addAdjacency(r)
 		if !existed {
 			g.gc.relationAdded(g, r)
@@ -365,6 +374,7 @@ func (g *Graph) applyRelation(re *model.RelationEvent) {
 	case model.RelationRemoved:
 		old, existed := g.relations[r.ID]
 		delete(g.relations, r.ID)
+		g.scanDeleteRelation(r.ID)
 		if s := g.out[r.From]; s != nil {
 			delete(s, r.ID)
 		}
@@ -714,73 +724,20 @@ func (g *Graph) PageRelationsExcept(typ string, from, to model.EntityID, exclude
 	return page, next, total
 }
 
+// ListEntitiesByFingerprint, ListEntities and ListRelations read the published
+// snapshot without taking g.mu, so a full listing never stalls Apply.
 func (g *Graph) ListEntitiesByFingerprint(typ string) []model.Entity {
-	type keyed struct {
-		fp string
-		e  model.Entity
-	}
-	g.mu.RLock()
-	keys := make([]keyed, 0, len(g.byHash))
-	for fp, id := range g.byHash {
-		if g.deleted[id] {
-			continue
-		}
-		e, ok := g.entities[id]
-		if !ok || (typ != "" && e.Type != typ) {
-			continue
-		}
-		keys = append(keys, keyed{fp: fp, e: e})
-	}
-	g.mu.RUnlock()
-
-	sort.Slice(keys, func(i, j int) bool { return keys[i].fp < keys[j].fp })
-
-	out := make([]model.Entity, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, k.e)
-	}
-	return out
+	return g.ScanSnapshot().ListEntitiesByFingerprint(typ)
 }
 
 func (g *Graph) ListEntities(typ string) []model.Entity {
-	g.mu.RLock()
-	out := make([]model.Entity, 0, len(g.entities))
-	for id, e := range g.entities {
-		if g.deleted[id] {
-			continue
-		}
-		if typ != "" && e.Type != typ {
-			continue
-		}
-		out = append(out, e)
-	}
-	g.mu.RUnlock()
-
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
+	return g.ScanSnapshot().ListEntities(typ)
 }
 
 // ListRelations returns relations filtered by type and/or endpoints (empty
 // arguments match any), sorted by id for stable pagination.
 func (g *Graph) ListRelations(typ string, from, to model.EntityID) []model.Relation {
-	g.mu.RLock()
-	out := make([]model.Relation, 0, len(g.relations))
-	for _, r := range g.relations {
-		if typ != "" && r.Type != typ {
-			continue
-		}
-		if from != "" && r.From != from {
-			continue
-		}
-		if to != "" && r.To != to {
-			continue
-		}
-		out = append(out, r)
-	}
-	g.mu.RUnlock()
-
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
+	return g.ScanSnapshot().ListRelations(typ, from, to)
 }
 
 // RelationsTouching returns every relation incident to id (as From or To),
@@ -1122,6 +1079,7 @@ func (g *Graph) fpAttach(fp string, id model.EntityID) {
 		}
 	}
 	g.byHash[fp] = id
+	g.scanSetFP(fp, id)
 	if others := g.fpOthers[fp]; others != nil {
 		delete(others, id)
 		if len(others) == 0 {
@@ -1137,6 +1095,7 @@ func (g *Graph) fpAttach(fp string, id model.EntityID) {
 func (g *Graph) fpDetach(fp string, id model.EntityID) {
 	if g.byHash[fp] == id {
 		delete(g.byHash, fp)
+		g.scanDeleteFP(fp)
 		others := g.fpOthers[fp]
 		if len(others) == 0 {
 			return
@@ -1152,6 +1111,7 @@ func (g *Graph) fpDetach(fp string, id model.EntityID) {
 			delete(g.fpOthers, fp)
 		}
 		g.byHash[fp] = next
+		g.scanSetFP(fp, next)
 		return
 	}
 	others := g.fpOthers[fp]

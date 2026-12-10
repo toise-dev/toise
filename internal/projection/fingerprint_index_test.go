@@ -22,9 +22,7 @@ func mkEntityEvent(ct model.ChangeType, e model.Entity) model.Event {
 
 func applyEvent(t *testing.T, g *Graph, ev model.Event) {
 	t.Helper()
-	g.mu.Lock()
-	g.applyEntity(ev.Entity)
-	g.mu.Unlock()
+	g.Apply(ev)
 }
 
 // checkIndex asserts the two structural invariants of the identity index:
