@@ -52,12 +52,16 @@ type Entity struct {
 
 // Relation is a typed directed edge rendered for an LLM.
 type Relation struct {
-	ID         string      `json:"id"`
-	Type       string      `json:"type" jsonschema:"the relation type, e.g. runs_on, connected_to"`
-	FromID     string      `json:"from_id" jsonschema:"logical id of the source entity"`
-	ToID       string      `json:"to_id" jsonschema:"logical id of the target entity"`
-	Structural bool        `json:"structural" jsonschema:"true if appearance/disappearance of this edge is significant (alert-worthy)"`
-	Attributes []Attribute `json:"attributes"`
+	ID     string `json:"id"`
+	Type   string `json:"type" jsonschema:"the relation type, e.g. runs_on, connected_to"`
+	FromID string `json:"from_id" jsonschema:"logical id of the source entity"`
+	ToID   string `json:"to_id" jsonschema:"logical id of the target entity"`
+	// The fingerprints are the join key: from_id and to_id are local to the
+	// answering replica, so a client joining on them breaks across replicas.
+	FromFingerprint string      `json:"from_fingerprint,omitempty" jsonschema:"identity_fingerprint of the source entity; join on this rather than from_id, which is local to the answering replica; absent only when this replica does not know the endpoint"`
+	ToFingerprint   string      `json:"to_fingerprint,omitempty" jsonschema:"identity_fingerprint of the target entity; join on this rather than to_id; absent only when this replica does not know the endpoint"`
+	Structural      bool        `json:"structural" jsonschema:"true if appearance/disappearance of this edge is significant (alert-worthy)"`
+	Attributes      []Attribute `json:"attributes"`
 }
 
 // Change is one classified event rendered for an LLM. It is bi-temporal:
@@ -259,18 +263,59 @@ func parseVerbosity(v string) (compact bool, err error) {
 	}
 }
 
-func relationOut(r model.Relation) Relation {
-	return Relation{
-		ID:         string(r.ID),
-		Type:       r.Type,
-		FromID:     string(r.From),
-		ToID:       string(r.To),
-		Structural: r.Structural,
-		Attributes: attrsOutWith(r.Attributes, model.PublicRelationKey),
+// fingerprintLookup resolves an endpoint id to its identity fingerprint, or ""
+// when the answering graph does not know the entity.
+type fingerprintLookup func(model.EntityID) string
+
+func graphFingerprintLookup(g interface {
+	GetEntity(model.EntityID) (model.Entity, bool, bool)
+}) fingerprintLookup {
+	if g == nil {
+		return func(model.EntityID) string { return "" }
+	}
+	return func(id model.EntityID) string {
+		e, found, _ := g.GetEntity(id)
+		if !found || len(e.Identity) == 0 {
+			return ""
+		}
+		return e.IdentityHash()
 	}
 }
 
-func changeOut(ev model.Event) Change {
+// windowFingerprintLookup resolves first from the entity events of a diff
+// window, where an endpoint created and deleted inside the window may be
+// unknown to the live graph, then falls back. A deletion still names its
+// entity: a removed relation is exactly the case whose endpoint is gone.
+func windowFingerprintLookup(evs []model.Event, fallback fingerprintLookup) fingerprintLookup {
+	known := make(map[model.EntityID]string)
+	for _, ev := range evs {
+		if ev.Entity == nil || len(ev.Entity.Entity.Identity) == 0 {
+			continue
+		}
+		known[ev.Entity.Entity.ID] = ev.Entity.Entity.IdentityHash()
+	}
+	return func(id model.EntityID) string {
+		if fp, ok := known[id]; ok {
+			return fp
+		}
+		return fallback(id)
+	}
+}
+
+func relationOut(r model.Relation, fp fingerprintLookup) Relation {
+	return Relation{
+		ID:              string(r.ID),
+		Type:            r.Type,
+		FromID:          string(r.From),
+		ToID:            string(r.To),
+		FromFingerprint: fp(r.From),
+		ToFingerprint:   fp(r.To),
+		Structural:      r.Structural,
+		Attributes:      attrsOutWith(r.Attributes, model.PublicRelationKey),
+	}
+}
+
+func changeOut(ev model.Event, fp fingerprintLookup) Change {
 	c := Change{ChangedKeys: []string{}}
 	switch {
 	case ev.Entity != nil:
@@ -302,7 +347,7 @@ func changeOut(ev model.Event) Change {
 		}
 		c.DeleteSource = string(re.DeleteSource)
 		c.Disappearance = disappearanceGloss(re.DeleteSource, "")
-		rel := relationOut(re.Relation)
+		rel := relationOut(re.Relation, fp)
 		c.Relation = &rel
 	}
 	return c

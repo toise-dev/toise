@@ -296,9 +296,10 @@ func (r *queryResolver) Relations(ctx context.Context, filter *generated.Relatio
 	}
 	page, next, total := g.PageRelations(typ, from, to, afterKey, n)
 	journal := r.Store.JournalID()
+	fp := graphFingerprints(g)
 	edges := make([]generated.RelationEdge, len(page))
 	for i, rel := range page {
-		edges[i] = generated.RelationEdge{Cursor: encodeLocalCursor(journal, string(rel.ID)), Node: relationToGQL(rel)}
+		edges[i] = generated.RelationEdge{Cursor: encodeLocalCursor(journal, string(rel.ID)), Node: relationToGQL(rel, fp)}
 	}
 	pageInfo := &generated.PageInfo{HasNextPage: next != ""}
 	if len(edges) > 0 {
@@ -558,7 +559,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 	if err != nil {
 		return nil, err
 	}
-	conn := buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst)
+	conn := buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst, graphFingerprints(r.Graph))
 	conn.ByChangeType = sortChangeTypeCounts(byChangeType)
 	return conn, nil
 }
@@ -577,10 +578,10 @@ func sortChangeTypeCounts(counts map[model.ChangeType]int) []generated.ChangeTyp
 	return out
 }
 
-func buildChangeConnection(journal string, page []model.Event, total int, hasNext bool, order generated.ChangeOrder) *generated.ChangeConnection {
+func buildChangeConnection(journal string, page []model.Event, total int, hasNext bool, order generated.ChangeOrder, fp fingerprintOf) *generated.ChangeConnection {
 	edges := make([]generated.ChangeEdge, len(page))
 	for i, ev := range page {
-		edges[i] = generated.ChangeEdge{Cursor: encodeLocalCursor(journal, eventID(ev)), Node: eventToChangeGQL(ev)}
+		edges[i] = generated.ChangeEdge{Cursor: encodeLocalCursor(journal, eventID(ev)), Node: eventToChangeGQL(ev, fp)}
 	}
 	var end *string
 	if len(page) > 0 {
@@ -624,7 +625,7 @@ func (r *queryResolver) changeConnection(evs []model.Event, first *int, after *s
 	if err != nil {
 		return nil, err
 	}
-	return buildChangeConnection(r.Store.JournalID(), page, len(evs), hasNext, order), nil
+	return buildChangeConnection(r.Store.JournalID(), page, len(evs), hasNext, order, graphFingerprints(r.Graph)), nil
 }
 
 type subscriptionResolver struct{ *Resolver }
@@ -681,7 +682,7 @@ func (r *subscriptionResolver) stream(ctx context.Context, want func(model.Event
 		if !want(ev) {
 			return
 		}
-		out := eventToChangeGQL(ev)
+		out := eventToChangeGQL(ev, graphFingerprints(r.Graph))
 		out.Dropped = dropped
 		select {
 		case ch <- out:

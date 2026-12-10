@@ -230,14 +230,16 @@ type ComplexityRoot struct {
 	}
 
 	Relation struct {
-		AssertedBy  func(childComplexity int) int
-		Attributes  func(childComplexity int) int
-		CollectedBy func(childComplexity int) int
-		FromID      func(childComplexity int) int
-		ID          func(childComplexity int) int
-		Structural  func(childComplexity int) int
-		ToID        func(childComplexity int) int
-		Type        func(childComplexity int) int
+		AssertedBy      func(childComplexity int) int
+		Attributes      func(childComplexity int) int
+		CollectedBy     func(childComplexity int) int
+		FromFingerprint func(childComplexity int) int
+		FromID          func(childComplexity int) int
+		ID              func(childComplexity int) int
+		Structural      func(childComplexity int) int
+		ToFingerprint   func(childComplexity int) int
+		ToID            func(childComplexity int) int
+		Type            func(childComplexity int) int
 	}
 
 	RelationConnection struct {
@@ -1121,6 +1123,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Relation.CollectedBy(childComplexity), true
+	case "Relation.fromFingerprint":
+		if e.ComplexityRoot.Relation.FromFingerprint == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Relation.FromFingerprint(childComplexity), true
 	case "Relation.fromId":
 		if e.ComplexityRoot.Relation.FromID == nil {
 			break
@@ -1139,6 +1147,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Relation.Structural(childComplexity), true
+	case "Relation.toFingerprint":
+		if e.ComplexityRoot.Relation.ToFingerprint == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Relation.ToFingerprint(childComplexity), true
 	case "Relation.toId":
 		if e.ComplexityRoot.Relation.ToID == nil {
 			break
@@ -1680,6 +1694,15 @@ type Relation {
   fromId: ID!
   "Logical id of the target entity."
   toId: ID!
+  """
+  The ` + "`" + `identityFingerprint` + "`" + ` of the source entity. Join relations to entities on
+  this, not on ` + "`" + `fromId` + "`" + `: the id is local to the answering replica and re-minted
+  after a long silence, the fingerprint is the same everywhere. Null only when
+  the answering graph does not know the endpoint.
+  """
+  fromFingerprint: String
+  "The ` + "`" + `identityFingerprint` + "`" + ` of the target entity; see ` + "`" + `fromFingerprint` + "`" + `."
+  toFingerprint: String
   "Optional edge metadata, e.g. ` + "`" + `port` + "`" + ` on ` + "`" + `listens_on` + "`" + `."
   attributes: [Attribute!]!
   "Whether the relation is structural (its add/remove is significant)."
@@ -2651,6 +2674,10 @@ func (ec *executionContext) childFields_Relation(ctx context.Context, field grap
 		return ec.fieldContext_Relation_fromId(ctx, field)
 	case "toId":
 		return ec.fieldContext_Relation_toId(ctx, field)
+	case "fromFingerprint":
+		return ec.fieldContext_Relation_fromFingerprint(ctx, field)
+	case "toFingerprint":
+		return ec.fieldContext_Relation_toFingerprint(ctx, field)
 	case "attributes":
 		return ec.fieldContext_Relation_attributes(ctx, field)
 	case "structural":
@@ -6714,6 +6741,52 @@ func (ec *executionContext) fieldContext_Relation_toId(_ context.Context, field 
 	return graphql.NewScalarFieldContext("Relation", field, false, false, errors.New("field of type ID does not have child fields"))
 }
 
+func (ec *executionContext) _Relation_fromFingerprint(ctx context.Context, field graphql.CollectedField, obj *Relation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Relation_fromFingerprint(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FromFingerprint, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Relation_fromFingerprint(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Relation", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _Relation_toFingerprint(ctx context.Context, field graphql.CollectedField, obj *Relation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Relation_toFingerprint(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ToFingerprint, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Relation_toFingerprint(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Relation", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _Relation_attributes(ctx context.Context, field graphql.CollectedField, obj *Relation) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -10177,6 +10250,10 @@ func (ec *executionContext) _Relation(ctx context.Context, sel ast.SelectionSet,
 			if out.Values[i] == graphql.Null {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "fromFingerprint":
+			out.Values[i] = ec._Relation_fromFingerprint(ctx, field, obj)
+		case "toFingerprint":
+			out.Values[i] = ec._Relation_toFingerprint(ctx, field, obj)
 		case "attributes":
 			out.Values[i] = ec._Relation_attributes(ctx, field, obj)
 			if out.Values[i] == graphql.Null {

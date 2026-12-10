@@ -109,17 +109,18 @@ func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in Gr
 			Entity: entityOut(c.Entity, false), ChangedKeys: c.ChangedKeys, StateChanged: c.StateChanged,
 		})
 	}
+	fp := windowFingerprintLookup(evs, graphFingerprintLookup(s.graph))
 	for _, rel := range res.RelationsAdded {
-		out.RelationsAdded = append(out.RelationsAdded, relationOut(rel))
+		out.RelationsAdded = append(out.RelationsAdded, relationOut(rel, fp))
 	}
 	for _, rel := range res.RelationsRemoved {
-		out.RelationsRemoved = append(out.RelationsRemoved, relationOut(rel))
+		out.RelationsRemoved = append(out.RelationsRemoved, relationOut(rel, fp))
 	}
 	for _, rel := range res.RelationsChanged {
-		out.RelationsChanged = append(out.RelationsChanged, relationOut(rel))
+		out.RelationsChanged = append(out.RelationsChanged, relationOut(rel, fp))
 	}
 	for _, rel := range res.RelationsTransient {
-		out.RelationsTransient = append(out.RelationsTransient, relationOut(rel))
+		out.RelationsTransient = append(out.RelationsTransient, relationOut(rel, fp))
 	}
 	out.Totals = DiffTotals{
 		EntitiesCreated:    res.Totals.EntitiesCreated,

@@ -335,9 +335,11 @@ tool entity_history
         key string
         type string
         value string
+      from_fingerprint string
       from_id string
       id string
       structural bool
+      to_fingerprint string
       to_id string
       type string
     scope string
@@ -406,9 +408,11 @@ tool recent_changes
         key string
         type string
         value string
+      from_fingerprint string
       from_id string
       id string
       structural bool
+      to_fingerprint string
       to_id string
       type string
     scope string
@@ -524,9 +528,11 @@ tool graph_diff
       key string
       type string
       value string
+    from_fingerprint string
     from_id string
     id string
     structural bool
+    to_fingerprint string
     to_id string
     type string
   relations_changed []object
@@ -534,9 +540,11 @@ tool graph_diff
       key string
       type string
       value string
+    from_fingerprint string
     from_id string
     id string
     structural bool
+    to_fingerprint string
     to_id string
     type string
   relations_removed []object
@@ -544,9 +552,11 @@ tool graph_diff
       key string
       type string
       value string
+    from_fingerprint string
     from_id string
     id string
     structural bool
+    to_fingerprint string
     to_id string
     type string
   relations_transient []object
@@ -554,9 +564,11 @@ tool graph_diff
       key string
       type string
       value string
+    from_fingerprint string
     from_id string
     id string
     structural bool
+    to_fingerprint string
     to_id string
     type string
   summary string

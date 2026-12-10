@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Relations name their endpoints by fingerprint.** Every relation the
+  GraphQL API returns carries `fromFingerprint` and `toFingerprint`, and every
+  MCP relation `from_fingerprint` and `to_fingerprint`: the
+  `identityFingerprint` of each end. A client that joins relations to entities
+  on them no longer breaks when two reads land on different replicas or an
+  entity is re-minted after a silence, which a join on the local id did. They
+  resolve against the graph that answers, the as-of graph included; in a diff,
+  an endpoint created and deleted inside the window is still named. They are
+  null only when the answering replica does not know the endpoint.
+
 ## [0.30.0] - 2026-12-09
 
 ### Added

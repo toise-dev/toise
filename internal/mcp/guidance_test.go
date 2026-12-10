@@ -40,14 +40,14 @@ func TestChangeCarriesDisappearanceGloss(t *testing.T) {
 	ent := changeOut(model.Event{Entity: &model.EntityEvent{
 		EventID: "e1", ChangeType: model.EntityDeleted, DeleteSource: model.DeleteSourceLivenessExpiry,
 		Entity: host("01HOST_WEB", "web-server-1"),
-	}})
+	}}, graphFingerprintLookup(nil))
 	if !strings.Contains(ent.Disappearance, "still be running") {
 		t.Errorf("entity deletion gloss does not warn the resource may survive: %q", ent.Disappearance)
 	}
 	rel := changeOut(model.Event{Relation: &model.RelationEvent{
 		EventID: "r1", ChangeType: model.RelationRemoved, DeleteSource: model.DeleteSourceCascade,
 		Relation: model.Relation{ID: "rel-runs", Type: "runs_on"},
-	}})
+	}}, graphFingerprintLookup(nil))
 	if !strings.Contains(rel.Disappearance, "consequence") {
 		t.Errorf("cascade gloss does not mark the row as a consequence: %q", rel.Disappearance)
 	}
