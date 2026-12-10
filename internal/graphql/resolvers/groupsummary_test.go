@@ -36,11 +36,19 @@ func TestGroupSummaryResolver(t *testing.T) {
 	}
 
 	no := false
-	s, err = r.GroupSummary(ctx, "senhub.location.site", &no, nil, []string{model.TypeHost}, nil)
+	s, err = r.GroupSummary(ctx, "senhub.location.site", &no, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.TotalEntities != 1 || s.TotalRelations != 0 || len(s.Groups) != 1 || s.Groups[0].Value != "" || s.Links == nil {
-		t.Fatalf("inherit=false with the host excluded: want one process without a value: %+v", s)
+	if len(s.Groups) != 2 || s.Groups[1].Value != "" || len(s.Links) != 1 || s.Links[0].From != "" || s.Links[0].To != "paris" {
+		t.Fatalf("inherit=false: want the process apart, linked to paris: %+v", s)
+	}
+
+	s, err = r.GroupSummary(ctx, "senhub.location.site", nil, nil, []string{model.TypeHost}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TotalEntities != 1 || s.TotalRelations != 0 || len(s.Groups) != 1 || s.Groups[0].Value != "paris" || s.Groups[0].Direct != 0 {
+		t.Fatalf("host excluded: want the process alone, in paris by inheritance: %+v", s)
 	}
 }

@@ -88,6 +88,7 @@ func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relatio
 	}
 
 	parents := map[model.EntityID][]model.EntityID{}
+	children := map[model.EntityID][]model.EntityID{}
 	for _, r := range relations {
 		childIsFrom, ok := model.PlacementChild(r.Type)
 		if !ok {
@@ -107,6 +108,7 @@ func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relatio
 			continue
 		}
 		parents[child] = append(parents[child], parent)
+		children[parent] = append(children[parent], child)
 	}
 	hash := make(map[model.EntityID]string, len(parents))
 	for _, ps := range parents {
@@ -117,35 +119,39 @@ func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relatio
 		}
 	}
 
-	// Each pass reads the values as they stood when it began, so map order never
-	// decides a tie, and settles at least one more link of every chain: the
-	// entity count bounds the passes, cycles included.
-	for range len(byID) {
-		next := make(map[model.EntityID]string)
-		for child, ps := range parents {
-			if _, has := values[child]; has {
-				continue
+	// A breadth-first walk out of the entities that carry the value: a child
+	// is settled in the layer that first reaches it, from whichever of its
+	// parents already hold a value then, the smallest fingerprint winning. The
+	// layers make the answer independent of map order, and every child and
+	// every placement edge is visited once, cycles included.
+	frontier := make([]model.EntityID, 0, len(values))
+	for id := range values {
+		frontier = append(frontier, id)
+	}
+	for len(frontier) > 0 {
+		reached := map[model.EntityID]struct{}{}
+		for _, p := range frontier {
+			for _, c := range children[p] {
+				if _, has := values[c]; !has {
+					reached[c] = struct{}{}
+				}
 			}
-			best, found := "", false
-			var bestValue string
-			for _, p := range ps {
+		}
+		settled := make(map[model.EntityID]string, len(reached))
+		for c := range reached {
+			best, bestValue := "", ""
+			for _, p := range parents[c] {
 				v, ok := values[p]
-				if !ok {
-					continue
-				}
-				if !found || hash[p] < best {
-					best, bestValue, found = hash[p], v, true
+				if ok && (best == "" || hash[p] < best) {
+					best, bestValue = hash[p], v
 				}
 			}
-			if found {
-				next[child] = bestValue
-			}
+			settled[c] = bestValue
 		}
-		if len(next) == 0 {
-			break
-		}
-		for id, v := range next {
-			values[id] = v
+		frontier = frontier[:0]
+		for c, v := range settled {
+			values[c] = v
+			frontier = append(frontier, c)
 		}
 	}
 	return values, own

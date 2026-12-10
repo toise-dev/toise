@@ -193,3 +193,53 @@ func TestNoInheritKeepsOwnValuesOnly(t *testing.T) {
 		t.Fatalf("unexpected inheritance: %+v", s)
 	}
 }
+
+// Every placement type carries the value toward its child end, and only there.
+func TestPlacementDirections(t *testing.T) {
+	for _, tc := range []struct {
+		typ         string
+		childIsFrom bool
+	}{
+		{model.RelRunsOn, true}, {model.RelScheduledOn, true}, {model.RelInstalledOn, true},
+		{model.RelBoundTo, true}, {model.RelListensOn, true},
+		{model.RelHasInterface, false}, {model.RelHasRoute, false},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			from, to := ent("thing", "from"), ent("thing", "to")
+			if tc.childIsFrom {
+				to.Attributes = []model.KeyValue{site("paris")}
+			} else {
+				from.Attributes = []model.KeyValue{site("paris")}
+			}
+			s := summarize(t, []model.Entity{from, to}, []model.Relation{rel(tc.typ, "from", "to")}, Options{Key: siteKey, Inherit: true})
+			if g, _ := groupOf(s, "paris"); g.Count != 2 || g.Direct != 1 || g.InternalRelations != 1 {
+				t.Fatalf("%s did not carry the value to its child: %+v", tc.typ, s.Groups)
+			}
+			// The other way round, nothing is inherited.
+			from.Attributes, to.Attributes = to.Attributes, from.Attributes
+			s = summarize(t, []model.Entity{from, to}, []model.Relation{rel(tc.typ, "from", "to")}, Options{Key: siteKey, Inherit: true})
+			if g, _ := groupOf(s, "paris"); g.Count != 1 {
+				t.Fatalf("%s carried the value toward its parent: %+v", tc.typ, s.Groups)
+			}
+		})
+	}
+}
+
+// A long placement chain settles in one walk, not one pass per link.
+func TestLongChainSettlesInOneWalk(t *testing.T) {
+	const n = 20000
+	es := make([]model.Entity, 0, n+1)
+	rs := make([]model.Relation, 0, n)
+	es = append(es, ent(model.TypeHost, "h", site("paris")))
+	prev := "h"
+	for i := range n {
+		id := fmt.Sprintf("c%d", i)
+		es = append(es, ent("container", id))
+		rs = append(rs, rel(model.RelRunsOn, id, prev))
+		prev = id
+	}
+	s := summarize(t, es, rs, Options{Key: siteKey, Inherit: true})
+	if len(s.Groups) != 1 || s.Groups[0].Count != n+1 || s.Groups[0].InternalRelations != n {
+		t.Fatalf("chain of %d not settled: %+v", n, s.Groups)
+	}
+}
