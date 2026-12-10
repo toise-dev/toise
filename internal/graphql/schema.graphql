@@ -591,6 +591,12 @@ input EntityFilter {
   as `service.criticality` or `entity.owner.team`.
   """
   match: [AttributeMatch!]
+  """
+  Leave out entities of these types: they are neither listed nor counted, so
+  every page is full and `totalCount` is what a client hiding them shows.
+  Applied before paging.
+  """
+  excludeTypes: [String!]
 }
 
 "One attribute key/value equality, used by EntityFilter.match."
@@ -607,6 +613,12 @@ input RelationFilter {
   fromId: ID
   "Restrict to relations targeting this entity id."
   toId: ID
+  """
+  Leave out relations with either end of one of these entity types: they are
+  neither listed nor counted. An end this replica does not know has no type
+  and never excludes. Applied before paging.
+  """
+  excludeEndpointTypes: [String!]
 }
 
 """
