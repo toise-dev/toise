@@ -10,7 +10,7 @@ import (
 
 func (r *queryResolver) GroupSummary(ctx context.Context, key string, inherit *bool, includeTypes, excludeTypes []string, asOf *string) (*generated.GroupSummary, error) {
 	if key == "" {
-		return nil, errors.New("key: required, e.g. senhub.location.site")
+		return nil, errors.New("key: required, e.g. service.namespace")
 	}
 	g, err := r.graphAt(ctx, asOf)
 	if err != nil {
