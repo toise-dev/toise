@@ -71,18 +71,60 @@ func entityToGQL(e model.Entity, deleted bool) *generated.Entity {
 	}
 }
 
-func relationToGQL(r model.Relation) *generated.Relation {
-	return &generated.Relation{
-		ID:         string(r.ID),
-		Type:       r.Type,
-		FromID:     string(r.From),
-		ToID:       string(r.To),
-		Attributes: attrsToGQLWith(r.Attributes, model.PublicRelationKey),
-		Structural: r.Structural,
+// fingerprintOf resolves an endpoint id to the endpoint's identity
+// fingerprint, or nil when the answering graph does not know the entity.
+type fingerprintOf func(model.EntityID) *string
+
+func graphFingerprints(g interface {
+	GetEntity(model.EntityID) (model.Entity, bool, bool)
+}) fingerprintOf {
+	if g == nil {
+		return func(model.EntityID) *string { return nil }
+	}
+	return func(id model.EntityID) *string {
+		e, found, _ := g.GetEntity(id)
+		if !found || len(e.Identity) == 0 {
+			return nil
+		}
+		fp := e.IdentityHash()
+		return &fp
 	}
 }
 
-func eventToChangeGQL(ev model.Event) *generated.ChangeEvent {
+// windowFingerprints resolves first from the entity events of a diff window,
+// because an endpoint created and deleted inside the window may be unknown to
+// the graph that answers, then falls back. A deletion still names its entity:
+// a removed relation is exactly the case whose endpoint is gone.
+func windowFingerprints(evs []model.Event, fallback fingerprintOf) fingerprintOf {
+	known := make(map[model.EntityID]string)
+	for _, ev := range evs {
+		if ev.Entity == nil || len(ev.Entity.Entity.Identity) == 0 {
+			continue
+		}
+		known[ev.Entity.Entity.ID] = ev.Entity.Entity.IdentityHash()
+	}
+	return func(id model.EntityID) *string {
+		if fp, ok := known[id]; ok {
+			return &fp
+		}
+		return fallback(id)
+	}
+}
+
+func relationToGQL(r model.Relation, fp fingerprintOf) *generated.Relation {
+	return &generated.Relation{
+		ID:              string(r.ID),
+		Type:            r.Type,
+		FromID:          string(r.From),
+		ToID:            string(r.To),
+		FromFingerprint: fp(r.From),
+		ToFingerprint:   fp(r.To),
+		Attributes:      attrsToGQLWith(r.Attributes, model.PublicRelationKey),
+		Structural:      r.Structural,
+	}
+}
+
+func eventToChangeGQL(ev model.Event, fp fingerprintOf) *generated.ChangeEvent {
 	ce := &generated.ChangeEvent{ChangedKeys: []string{}}
 	switch {
 	case ev.Entity != nil:
@@ -122,7 +164,7 @@ func eventToChangeGQL(ev model.Event) *generated.ChangeEvent {
 			src := string(re.DeleteSource)
 			ce.DeleteSource = &src
 		}
-		ce.Relation = relationToGQL(re.Relation)
+		ce.Relation = relationToGQL(re.Relation, fp)
 	}
 	return ce
 }

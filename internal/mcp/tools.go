@@ -535,8 +535,9 @@ func (s *Server) entityHistory(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	}
 	out.Count = len(filtered)
 	out.Changes = make([]Change, len(filtered))
+	fp := graphFingerprintLookup(s.graph)
 	for i, ev := range filtered {
-		out.Changes[i] = changeOut(ev)
+		out.Changes[i] = changeOut(ev, fp)
 	}
 	// A since that reaches before the retention horizon returns a short timeline
 	// for a reason the caller cannot see from the events themselves.
@@ -620,6 +621,7 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	// heartbeat-dominated — millions of exclusions per hour at fleet scale — and
 	// this read used to pay full resolution for every one of them (#351). Only
 	// the entries that land in the returned page are resolved.
+	fp := graphFingerprintLookup(s.graph)
 	err = s.store.ScanTimeIndex(ctx, from, to.Add(time.Nanosecond), true, func(e store.TimeIndexEntry) error {
 		ct, structural := e.ChangeType, e.Structural
 		var ev model.Event
@@ -672,7 +674,7 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 				}
 				ev = rev
 			}
-			out.Changes = append(out.Changes, changeOut(ev))
+			out.Changes = append(out.Changes, changeOut(ev, fp))
 		}
 		return nil
 	})

@@ -83,17 +83,18 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 		d := &res.EntitiesTransient[i]
 		out.EntitiesTransient = append(out.EntitiesTransient, deletedEntityToGQL(d))
 	}
+	fp := windowFingerprints(evs, graphFingerprints(r.Graph))
 	for _, rel := range res.RelationsAdded {
-		out.RelationsAdded = append(out.RelationsAdded, *relationToGQL(rel))
+		out.RelationsAdded = append(out.RelationsAdded, *relationToGQL(rel, fp))
 	}
 	for _, rel := range res.RelationsRemoved {
-		out.RelationsRemoved = append(out.RelationsRemoved, *relationToGQL(rel))
+		out.RelationsRemoved = append(out.RelationsRemoved, *relationToGQL(rel, fp))
 	}
 	for _, rel := range res.RelationsChanged {
-		out.RelationsChanged = append(out.RelationsChanged, *relationToGQL(rel))
+		out.RelationsChanged = append(out.RelationsChanged, *relationToGQL(rel, fp))
 	}
 	for _, rel := range res.RelationsTransient {
-		out.RelationsTransient = append(out.RelationsTransient, *relationToGQL(rel))
+		out.RelationsTransient = append(out.RelationsTransient, *relationToGQL(rel, fp))
 	}
 
 	return out, nil

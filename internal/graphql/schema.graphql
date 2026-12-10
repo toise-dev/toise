@@ -328,6 +328,15 @@ type Relation {
   fromId: ID!
   "Logical id of the target entity."
   toId: ID!
+  """
+  The `identityFingerprint` of the source entity. Join relations to entities on
+  this, not on `fromId`: the id is local to the answering replica and re-minted
+  after a long silence, the fingerprint is the same everywhere. Null only when
+  the answering graph does not know the endpoint.
+  """
+  fromFingerprint: String
+  "The `identityFingerprint` of the target entity; see `fromFingerprint`."
+  toFingerprint: String
   "Optional edge metadata, e.g. `port` on `listens_on`."
   attributes: [Attribute!]!
   "Whether the relation is structural (its add/remove is significant)."

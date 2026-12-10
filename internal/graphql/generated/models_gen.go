@@ -507,6 +507,13 @@ type Relation struct {
 	FromID string `json:"fromId"`
 	// Logical id of the target entity.
 	ToID string `json:"toId"`
+	// The `identityFingerprint` of the source entity. Join relations to entities on
+	// this, not on `fromId`: the id is local to the answering replica and re-minted
+	// after a long silence, the fingerprint is the same everywhere. Null only when
+	// the answering graph does not know the endpoint.
+	FromFingerprint *string `json:"fromFingerprint,omitempty"`
+	// The `identityFingerprint` of the target entity; see `fromFingerprint`.
+	ToFingerprint *string `json:"toFingerprint,omitempty"`
 	// Optional edge metadata, e.g. `port` on `listens_on`.
 	Attributes []Attribute `json:"attributes"`
 	// Whether the relation is structural (its add/remove is significant).
