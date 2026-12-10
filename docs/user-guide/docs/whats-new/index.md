@@ -12,6 +12,8 @@ below. See the [API stability policy](../api-stability.md).
 
 ## Releases
 
+- [**0.31.0**](0.31.0.md) — 2026-12-10 — **the release that lets a client draw a large graph**.
+
 - [**0.26.0**](0.26.0.md) — 2026-11-16 — **the release that lets you decide how much history each tenant keeps, and who may write unlabeled data**.
 
 - [**0.25.0**](0.25.0.md) — 2026-11-13 — **the release that explains itself**.

@@ -29,7 +29,7 @@ question without a second lookup.
 | --- | --- |
 | `describe_schema()` | a natural-language description of the entity and relation types currently in the graph, to bootstrap the model's understanding |
 | `describe_type(type)` | zoom on one type: observed attribute keys with examples, empirical relation shapes and peers — or, for a relation type, endpoint shapes and failure-propagation direction |
-| `group_summary(key, no_inherit, include_types, exclude_types)` | entities counted per value of one attribute key (a site, a team), how many carry it themselves, per type, and relations within and between the groups; an entity without the value takes it from what it is placed on. The overview before listing anything; GraphQL `groupSummary` answers the same |
+| `group_summary(key, no_inherit, include_types, exclude_types, as_of)` | entities counted per value of one attribute key (a site, a team), how many carry it themselves, per type, and relations within and between the groups; an entity without the value takes it from what it is placed on. The overview before listing anything; GraphQL `groupSummary` answers the same ([details](graphql.md#grouping-the-graph-by-an-attribute)) |
 | `find_entities(type, match, limit, verbosity)` | entities matching a type / attribute filter, with `total`/`truncated` |
 | `get_entity(entity_id, verbosity)` | a full entity with its attributes, plus any operator `annotations`, plus a `canonical` group — other entities that high-confidence `same_as` edges assert are the same real thing (ADR 0020; a read-time view, the entities are not merged) |
 | `annotate_entity(entity_id, annotations)` | attach operator notes (an overlay, **not** producer truth) to an entity — merge key/values, an empty value removes a key; the one **write** tool, so it needs a write-capable token |
@@ -41,6 +41,12 @@ question without a second lookup.
 | `change_digest(to, window, scope, first)` | what changed in the **15 minutes to 1 hour before an instant** (an alert, a question), folded into readable groups: type of change, kind of thing, changed keys, collector, exact count, up to five examples newest first (each naming the host it sits on, as `host` and `host_fingerprint`, when exactly one is found), a stable group id, and a label as `label_key` + `label_params` (render in any language) plus an English sentence. Optional `scope`: one entity and its neighbors up to depth 2, including neighbors linked or unlinked during the window. Newest first, not ranked, not a causal claim |
 | `graph_diff(window | from/to, limit)` | the folded **net** difference between two instants: created / deleted / changed / **transient** (flapping) entities and relations, churn collapsed away |
 | `telemetry_keys(entity_id)` | the OTel attributes that locate this entity's metrics and logs in observability backends — its own keys plus those of the entity that **owns** it, each with its flattened metric-label spelling and usage caveats |
+
+**Relations name their ends by fingerprint.** The relations returned by
+`recent_changes`, `entity_history` and `graph_diff` carry `from_fingerprint` and `to_fingerprint`, the
+`identity_fingerprint` of each end. An assistant that keeps entities and edges
+between calls can join them on these, whichever replica answers. The fields are
+omitted when the answering replica does not know that end.
 
 **Pivoting to telemetry.** `telemetry_keys` walks one hop to the entity that
 **owns** the one you asked about and inherits its keys — a listener gains its
