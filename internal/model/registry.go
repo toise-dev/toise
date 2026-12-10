@@ -552,3 +552,15 @@ func RelationTypes() []RelationTypeDef {
 	}
 	return out
 }
+
+// PlacementChild reports, for a relation type along which a group value is inherited, whether the
+// child (the entity that inherits) is the From end. ok=false for every other type.
+func PlacementChild(relType string) (childIsFrom, ok bool) {
+	switch relType {
+	case RelRunsOn, RelScheduledOn, RelInstalledOn, RelBoundTo, RelListensOn:
+		return true, true
+	case RelHasInterface, RelHasRoute:
+		return false, true
+	}
+	return false, false
+}

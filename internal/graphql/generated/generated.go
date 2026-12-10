@@ -142,6 +142,14 @@ type ComplexityRoot struct {
 		Node   func(childComplexity int) int
 	}
 
+	EntityGroup struct {
+		ByType            func(childComplexity int) int
+		Count             func(childComplexity int) int
+		Direct            func(childComplexity int) int
+		InternalRelations func(childComplexity int) int
+		Value             func(childComplexity int) int
+	}
+
 	GraphDiff struct {
 		Covered            func(childComplexity int) int
 		EntitiesChanged    func(childComplexity int) int
@@ -178,6 +186,21 @@ type ComplexityRoot struct {
 		Relations        func(childComplexity int) int
 		Tenant           func(childComplexity int) int
 		TenantName       func(childComplexity int) int
+	}
+
+	GroupLink struct {
+		ByType func(childComplexity int) int
+		Count  func(childComplexity int) int
+		From   func(childComplexity int) int
+		To     func(childComplexity int) int
+	}
+
+	GroupSummary struct {
+		Groups         func(childComplexity int) int
+		Key            func(childComplexity int) int
+		Links          func(childComplexity int) int
+		TotalEntities  func(childComplexity int) int
+		TotalRelations func(childComplexity int) int
 	}
 
 	Impact struct {
@@ -223,6 +246,7 @@ type ComplexityRoot struct {
 		EntityHistory func(childComplexity int, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) int
 		GraphDiff     func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int) int
 		GraphScope    func(childComplexity int, asOf *string) int
+		GroupSummary  func(childComplexity int, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) int
 		Impact        func(childComplexity int, id string, maxDepth *int, limit *int, asOf *string) int
 		Producers     func(childComplexity int) int
 		RecentChanges func(childComplexity int, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) int
@@ -269,6 +293,11 @@ type ComplexityRoot struct {
 		EntityChanged   func(childComplexity int, filter *ChangeFilter) int
 		RelationChanged func(childComplexity int, filter *ChangeFilter) int
 	}
+
+	TypeCount struct {
+		Count func(childComplexity int) int
+		Type  func(childComplexity int) int
+	}
 }
 
 type EntityResolver interface {
@@ -283,6 +312,7 @@ type MutationResolver interface {
 }
 type QueryResolver interface {
 	GraphScope(ctx context.Context, asOf *string) (*GraphScope, error)
+	GroupSummary(ctx context.Context, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) (*GroupSummary, error)
 	Entity(ctx context.Context, id string, asOf *string) (*Entity, error)
 	Impact(ctx context.Context, id string, maxDepth *int, limit *int, asOf *string) (*Impact, error)
 	Entities(ctx context.Context, filter *EntityFilter, first *int, after *string, asOf *string) (*EntityConnection, error)
@@ -702,6 +732,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.EntityEdge.Node(childComplexity), true
 
+	case "EntityGroup.byType":
+		if e.ComplexityRoot.EntityGroup.ByType == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityGroup.ByType(childComplexity), true
+	case "EntityGroup.count":
+		if e.ComplexityRoot.EntityGroup.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityGroup.Count(childComplexity), true
+	case "EntityGroup.direct":
+		if e.ComplexityRoot.EntityGroup.Direct == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityGroup.Direct(childComplexity), true
+	case "EntityGroup.internalRelations":
+		if e.ComplexityRoot.EntityGroup.InternalRelations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityGroup.InternalRelations(childComplexity), true
+	case "EntityGroup.value":
+		if e.ComplexityRoot.EntityGroup.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityGroup.Value(childComplexity), true
+
 	case "GraphDiff.covered":
 		if e.ComplexityRoot.GraphDiff.Covered == nil {
 			break
@@ -878,6 +939,62 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GraphScope.TenantName(childComplexity), true
+
+	case "GroupLink.byType":
+		if e.ComplexityRoot.GroupLink.ByType == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupLink.ByType(childComplexity), true
+	case "GroupLink.count":
+		if e.ComplexityRoot.GroupLink.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupLink.Count(childComplexity), true
+	case "GroupLink.from":
+		if e.ComplexityRoot.GroupLink.From == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupLink.From(childComplexity), true
+	case "GroupLink.to":
+		if e.ComplexityRoot.GroupLink.To == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupLink.To(childComplexity), true
+
+	case "GroupSummary.groups":
+		if e.ComplexityRoot.GroupSummary.Groups == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupSummary.Groups(childComplexity), true
+	case "GroupSummary.key":
+		if e.ComplexityRoot.GroupSummary.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupSummary.Key(childComplexity), true
+	case "GroupSummary.links":
+		if e.ComplexityRoot.GroupSummary.Links == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupSummary.Links(childComplexity), true
+	case "GroupSummary.totalEntities":
+		if e.ComplexityRoot.GroupSummary.TotalEntities == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupSummary.TotalEntities(childComplexity), true
+	case "GroupSummary.totalRelations":
+		if e.ComplexityRoot.GroupSummary.TotalRelations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GroupSummary.TotalRelations(childComplexity), true
 
 	case "Impact.aliases":
 		if e.ComplexityRoot.Impact.Aliases == nil {
@@ -1064,6 +1181,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.GraphScope(childComplexity, args["asOf"].(*string)), true
+	case "Query.groupSummary":
+		if e.ComplexityRoot.Query.GroupSummary == nil {
+			break
+		}
+
+		args, err := ec.field_Query_groupSummary_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.GroupSummary(childComplexity, args["key"].(string), args["inherit"].(*bool), args["includeTypes"].([]string), args["excludeTypes"].([]string), args["asOf"].(*string)), true
 	case "Query.impact":
 		if e.ComplexityRoot.Query.Impact == nil {
 			break
@@ -1258,6 +1386,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Subscription.RelationChanged(childComplexity, args["filter"].(*ChangeFilter)), true
+
+	case "TypeCount.count":
+		if e.ComplexityRoot.TypeCount.Count == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TypeCount.Count(childComplexity), true
+	case "TypeCount.type":
+		if e.ComplexityRoot.TypeCount.Type == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TypeCount.Type(childComplexity), true
 
 	}
 	return 0, false
@@ -2031,6 +2172,20 @@ type Query {
   graphScope(asOf: String): GraphScope!
 
   """
+  Entities counted per value of one attribute, and relations counted within
+  and between those groups: the overview a map opens on before it lists
+  anything. ` + "`" + `key` + "`" + ` is read like ` + "`" + `EntityFilter.match` + "`" + ` (identifying and
+  descriptive attributes, every spelling of a renamed key). With ` + "`" + `inherit` + "`" + `, an
+  entity without a value takes the value of what it is placed on — along
+  runs_on, scheduled_on, installed_on, bound_to, listens_on (toward the target)
+  and has_interface, has_route (toward the source) — and its own value always
+  wins. Membership is decided on the whole graph; ` + "`" + `includeTypes` + "`" + ` and
+  ` + "`" + `excludeTypes` + "`" + ` only decide what is counted, and a relation counts when both
+  its ends do. ` + "`" + `asOf` + "`" + ` replays the log (same cost as ` + "`" + `entities` + "`" + `).
+  """
+  groupSummary(key: String!, inherit: Boolean = true, includeTypes: [String!], excludeTypes: [String!], asOf: String): GroupSummary!
+
+  """
   Fetch a single entity by its logical id. Returns null if unknown. Provide
   ` + "`" + `asOf` + "`" + ` (RFC 3339) to read the entity as it was at that instant (event-time).
 
@@ -2320,6 +2475,48 @@ type ProducerSeen {
   "Whole seconds between lastSeen and the time of the answer, never negative."
   ageSeconds: Int!
 }
+
+"Entities grouped by the value of one attribute. See ` + "`" + `groupSummary` + "`" + `."
+type GroupSummary {
+  "The key the entities were grouped by, as asked."
+  key: String!
+  "Entities counted: the sum of every group's ` + "`" + `count` + "`" + `."
+  totalEntities: Int!
+  "Relations counted: the sum of every group's ` + "`" + `internalRelations` + "`" + ` and every link's ` + "`" + `count` + "`" + `."
+  totalRelations: Int!
+  "Most populated first, then by value; the group without a value (` + "`" + `\"\"` + "`" + `) comes last."
+  groups: [EntityGroup!]!
+  "Relations from one group to a different one, most numerous first."
+  links: [GroupLink!]!
+}
+
+"The entities that share one value of the grouping key."
+type EntityGroup {
+  "The value; empty for entities that have none, even by inheritance."
+  value: String!
+  count: Int!
+  "Of ` + "`" + `count` + "`" + `, the entities that carry the value themselves rather than inherit it."
+  direct: Int!
+  "Entities per type, most frequent first."
+  byType: [TypeCount!]!
+  "Relations with both ends in this group."
+  internalRelations: Int!
+}
+
+"Relations whose source is in group ` + "`" + `from` + "`" + ` and whose target is in group ` + "`" + `to` + "`" + `."
+type GroupLink {
+  from: String!
+  to: String!
+  count: Int!
+  "Relations per relation type, most frequent first."
+  byType: [TypeCount!]!
+}
+
+"A count for one entity or relation type."
+type TypeCount {
+  type: String!
+  count: Int!
+}
 `, BuiltIn: false},
 }
 var parsedSchema = gqlparser.MustLoadSchema(sources...)
@@ -2536,6 +2733,22 @@ func (ec *executionContext) childFields_EntityEdge(ctx context.Context, field gr
 	return nil, fmt.Errorf("no field named %q was found under type EntityEdge", field.Name)
 }
 
+func (ec *executionContext) childFields_EntityGroup(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "value":
+		return ec.fieldContext_EntityGroup_value(ctx, field)
+	case "count":
+		return ec.fieldContext_EntityGroup_count(ctx, field)
+	case "direct":
+		return ec.fieldContext_EntityGroup_direct(ctx, field)
+	case "byType":
+		return ec.fieldContext_EntityGroup_byType(ctx, field)
+	case "internalRelations":
+		return ec.fieldContext_EntityGroup_internalRelations(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type EntityGroup", field.Name)
+}
+
 func (ec *executionContext) childFields_GraphDiff(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "from":
@@ -2610,6 +2823,36 @@ func (ec *executionContext) childFields_GraphScope(ctx context.Context, field gr
 		return ec.fieldContext_GraphScope_asOf(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type GraphScope", field.Name)
+}
+
+func (ec *executionContext) childFields_GroupLink(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "from":
+		return ec.fieldContext_GroupLink_from(ctx, field)
+	case "to":
+		return ec.fieldContext_GroupLink_to(ctx, field)
+	case "count":
+		return ec.fieldContext_GroupLink_count(ctx, field)
+	case "byType":
+		return ec.fieldContext_GroupLink_byType(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GroupLink", field.Name)
+}
+
+func (ec *executionContext) childFields_GroupSummary(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "key":
+		return ec.fieldContext_GroupSummary_key(ctx, field)
+	case "totalEntities":
+		return ec.fieldContext_GroupSummary_totalEntities(ctx, field)
+	case "totalRelations":
+		return ec.fieldContext_GroupSummary_totalRelations(ctx, field)
+	case "groups":
+		return ec.fieldContext_GroupSummary_groups(ctx, field)
+	case "links":
+		return ec.fieldContext_GroupSummary_links(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GroupSummary", field.Name)
 }
 
 func (ec *executionContext) childFields_Impact(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -2746,6 +2989,16 @@ func (ec *executionContext) childFields_SameAsLink(ctx context.Context, field gr
 		return ec.fieldContext_SameAsLink_basis(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type SameAsLink", field.Name)
+}
+
+func (ec *executionContext) childFields_TypeCount(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "type":
+		return ec.fieldContext_TypeCount_type(ctx, field)
+	case "count":
+		return ec.fieldContext_TypeCount_count(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type TypeCount", field.Name)
 }
 
 func (ec *executionContext) childFields___Directive(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3101,6 +3354,52 @@ func (ec *executionContext) field_Query_graphScope_args(ctx context.Context, raw
 		return nil, err
 	}
 	args["asOf"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_groupSummary_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "key",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["key"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "inherit",
+		func(ctx context.Context, v any) (*bool, error) {
+			return ec.unmarshalOBoolean2ᚖbool(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["inherit"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "includeTypes",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["includeTypes"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "excludeTypes",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["excludeTypes"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "asOf",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["asOf"] = arg4
 	return args, nil
 }
 
@@ -4938,6 +5237,130 @@ func (ec *executionContext) fieldContext_EntityEdge_node(_ context.Context, fiel
 	return fc, nil
 }
 
+func (ec *executionContext) _EntityGroup_value(ctx context.Context, field graphql.CollectedField, obj *EntityGroup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntityGroup_value(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntityGroup_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntityGroup", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _EntityGroup_count(ctx context.Context, field graphql.CollectedField, obj *EntityGroup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntityGroup_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntityGroup_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntityGroup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _EntityGroup_direct(ctx context.Context, field graphql.CollectedField, obj *EntityGroup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntityGroup_direct(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Direct, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntityGroup_direct(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntityGroup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _EntityGroup_byType(ctx context.Context, field graphql.CollectedField, obj *EntityGroup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntityGroup_byType(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ByType, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []TypeCount) graphql.Marshaler {
+			return ec.marshalNTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTypeCountᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntityGroup_byType(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "EntityGroup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TypeCount(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _EntityGroup_internalRelations(ctx context.Context, field graphql.CollectedField, obj *EntityGroup) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntityGroup_internalRelations(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.InternalRelations, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntityGroup_internalRelations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntityGroup", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
 func (ec *executionContext) _GraphDiff_from(ctx context.Context, field graphql.CollectedField, obj *GraphDiff) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -5686,6 +6109,240 @@ func (ec *executionContext) fieldContext_GraphScope_asOf(_ context.Context, fiel
 	return graphql.NewScalarFieldContext("GraphScope", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _GroupLink_from(ctx context.Context, field graphql.CollectedField, obj *GroupLink) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupLink_from(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.From, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupLink_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GroupLink", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GroupLink_to(ctx context.Context, field graphql.CollectedField, obj *GroupLink) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupLink_to(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.To, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupLink_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GroupLink", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GroupLink_count(ctx context.Context, field graphql.CollectedField, obj *GroupLink) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupLink_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupLink_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GroupLink", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _GroupLink_byType(ctx context.Context, field graphql.CollectedField, obj *GroupLink) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupLink_byType(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ByType, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []TypeCount) graphql.Marshaler {
+			return ec.marshalNTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTypeCountᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupLink_byType(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GroupLink",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TypeCount(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _GroupSummary_key(ctx context.Context, field graphql.CollectedField, obj *GroupSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupSummary_key(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupSummary_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GroupSummary", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GroupSummary_totalEntities(ctx context.Context, field graphql.CollectedField, obj *GroupSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupSummary_totalEntities(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TotalEntities, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupSummary_totalEntities(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GroupSummary", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _GroupSummary_totalRelations(ctx context.Context, field graphql.CollectedField, obj *GroupSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupSummary_totalRelations(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TotalRelations, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupSummary_totalRelations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GroupSummary", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _GroupSummary_groups(ctx context.Context, field graphql.CollectedField, obj *GroupSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupSummary_groups(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Groups, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []EntityGroup) graphql.Marshaler {
+			return ec.marshalNEntityGroup2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntityGroupᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupSummary_groups(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GroupSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_EntityGroup(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _GroupSummary_links(ctx context.Context, field graphql.CollectedField, obj *GroupSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GroupSummary_links(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Links, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []GroupLink) graphql.Marshaler {
+			return ec.marshalNGroupLink2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupLinkᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GroupSummary_links(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GroupSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GroupLink(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Impact_root(ctx context.Context, field graphql.CollectedField, obj *Impact) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -6195,6 +6852,50 @@ func (ec *executionContext) fieldContext_Query_graphScope(ctx context.Context, f
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_graphScope_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_groupSummary(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_groupSummary(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().GroupSummary(ctx, fc.Args["key"].(string), fc.Args["inherit"].(*bool), fc.Args["includeTypes"].([]string), fc.Args["excludeTypes"].([]string), fc.Args["asOf"].(*string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *GroupSummary) graphql.Marshaler {
+			return ec.marshalNGroupSummary2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupSummary(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_groupSummary(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GroupSummary(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_groupSummary_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -7266,6 +7967,52 @@ func (ec *executionContext) fieldContext_Subscription_relationChanged(ctx contex
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _TypeCount_type(ctx context.Context, field graphql.CollectedField, obj *TypeCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TypeCount_type(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Type, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TypeCount_type(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TypeCount", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TypeCount_count(ctx context.Context, field graphql.CollectedField, obj *TypeCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TypeCount_count(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Count, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TypeCount_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TypeCount", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
 func (ec *executionContext) ___Directive_name(ctx context.Context, field graphql.CollectedField, obj *introspection.Directive) (ret graphql.Marshaler) {
@@ -9454,6 +10201,65 @@ func (ec *executionContext) _EntityEdge(ctx context.Context, sel ast.SelectionSe
 	return out
 }
 
+var entityGroupImplementors = []string{"EntityGroup"}
+
+func (ec *executionContext) _EntityGroup(ctx context.Context, sel ast.SelectionSet, obj *EntityGroup) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, entityGroupImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("EntityGroup")
+		case "value":
+			out.Values[i] = ec._EntityGroup_value(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._EntityGroup_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "direct":
+			out.Values[i] = ec._EntityGroup_direct(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "byType":
+			out.Values[i] = ec._EntityGroup_byType(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "internalRelations":
+			out.Values[i] = ec._EntityGroup_internalRelations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var graphDiffImplementors = []string{"GraphDiff"}
 
 func (ec *executionContext) _GraphDiff(ctx context.Context, sel ast.SelectionSet, obj *GraphDiff) graphql.Marshaler {
@@ -9660,6 +10466,119 @@ func (ec *executionContext) _GraphScope(ctx context.Context, sel ast.SelectionSe
 			out.Values[i] = ec._GraphScope_oldestAnswerable(ctx, field, obj)
 		case "asOf":
 			out.Values[i] = ec._GraphScope_asOf(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var groupLinkImplementors = []string{"GroupLink"}
+
+func (ec *executionContext) _GroupLink(ctx context.Context, sel ast.SelectionSet, obj *GroupLink) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, groupLinkImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GroupLink")
+		case "from":
+			out.Values[i] = ec._GroupLink_from(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "to":
+			out.Values[i] = ec._GroupLink_to(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._GroupLink_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "byType":
+			out.Values[i] = ec._GroupLink_byType(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var groupSummaryImplementors = []string{"GroupSummary"}
+
+func (ec *executionContext) _GroupSummary(ctx context.Context, sel ast.SelectionSet, obj *GroupSummary) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, groupSummaryImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GroupSummary")
+		case "key":
+			out.Values[i] = ec._GroupSummary_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "totalEntities":
+			out.Values[i] = ec._GroupSummary_totalEntities(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "totalRelations":
+			out.Values[i] = ec._GroupSummary_totalRelations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "groups":
+			out.Values[i] = ec._GroupSummary_groups(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "links":
+			out.Values[i] = ec._GroupSummary_links(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -10013,6 +10932,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_graphScope(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "groupSummary":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_groupSummary(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -10596,6 +11537,50 @@ func (ec *executionContext) _Subscription(ctx context.Context, sel ast.Selection
 	default:
 		panic("unknown field " + strconv.Quote(fields[0].Name))
 	}
+}
+
+var typeCountImplementors = []string{"TypeCount"}
+
+func (ec *executionContext) _TypeCount(ctx context.Context, sel ast.SelectionSet, obj *TypeCount) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, typeCountImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TypeCount")
+		case "type":
+			out.Values[i] = ec._TypeCount_type(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "count":
+			out.Values[i] = ec._TypeCount_count(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
 }
 
 var __DirectiveImplementors = []string{"__Directive"}
@@ -11234,6 +12219,26 @@ func (ec *executionContext) marshalNEntityEdge2ᚕgithubᚗcomᚋtoiseᚑdevᚋt
 	return ret
 }
 
+func (ec *executionContext) marshalNEntityGroup2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntityGroup(ctx context.Context, sel ast.SelectionSet, v EntityGroup) graphql.Marshaler {
+	return ec._EntityGroup(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNEntityGroup2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntityGroupᚄ(ctx context.Context, sel ast.SelectionSet, v []EntityGroup) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNEntityGroup2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntityGroup(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) unmarshalNFloat2float64(ctx context.Context, v any) (float64, error) {
 	res, err := graphql.UnmarshalFloatContext(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -11286,6 +12291,40 @@ func (ec *executionContext) marshalNGraphScope2ᚖgithubᚗcomᚋtoiseᚑdevᚋt
 		return graphql.Null
 	}
 	return ec._GraphScope(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNGroupLink2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupLink(ctx context.Context, sel ast.SelectionSet, v GroupLink) graphql.Marshaler {
+	return ec._GroupLink(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNGroupLink2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupLinkᚄ(ctx context.Context, sel ast.SelectionSet, v []GroupLink) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNGroupLink2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupLink(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNGroupSummary2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupSummary(ctx context.Context, sel ast.SelectionSet, v GroupSummary) graphql.Marshaler {
+	return ec._GroupSummary(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNGroupSummary2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGroupSummary(ctx context.Context, sel ast.SelectionSet, v *GroupSummary) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._GroupSummary(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNID2string(ctx context.Context, v any) (string, error) {
@@ -11510,6 +12549,26 @@ func (ec *executionContext) marshalNString2ᚕstringᚄ(ctx context.Context, sel
 	for i := range v {
 		ret[i] = ec.marshalNString2string(ctx, sel, v[i])
 	}
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNTypeCount2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTypeCount(ctx context.Context, sel ast.SelectionSet, v TypeCount) graphql.Marshaler {
+	return ec._TypeCount(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTypeCountᚄ(ctx context.Context, sel ast.SelectionSet, v []TypeCount) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNTypeCount2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTypeCount(ctx, sel, v[i])
+	})
 
 	for _, e := range ret {
 		if e == graphql.Null {

@@ -422,6 +422,15 @@ func (s *Server) register(srv *mcpsdk.Server) {
 	}, observe(s, "describe_schema", s.describeSchema))
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name: "group_summary",
+		Description: "Count the graph per value of one attribute key (a site, a team, a criticality): " +
+			"entities per group, how many carry the value themselves, per type, and relations within " +
+			"and between groups. Use it for an overview before listing anything; drill into one group " +
+			"with find_entities and match. An entity without the value takes it from what it is placed " +
+			"on unless no_inherit is set. Set as_of (RFC 3339) to summarize the graph as it was then.",
+	}, observe(s, "group_summary", s.groupSummary))
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "annotate_entity",
 		Description: "Attach operator annotations (free-form key/value notes — owner, runbook " +
 			"link, ticket, a remark) to an entity. These are an OVERLAY, not producer truth: " +

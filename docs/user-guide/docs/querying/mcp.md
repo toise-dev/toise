@@ -29,6 +29,7 @@ question without a second lookup.
 | --- | --- |
 | `describe_schema()` | a natural-language description of the entity and relation types currently in the graph, to bootstrap the model's understanding |
 | `describe_type(type)` | zoom on one type: observed attribute keys with examples, empirical relation shapes and peers — or, for a relation type, endpoint shapes and failure-propagation direction |
+| `group_summary(key, no_inherit, include_types, exclude_types)` | entities counted per value of one attribute key (a site, a team), how many carry it themselves, per type, and relations within and between the groups; an entity without the value takes it from what it is placed on. The overview before listing anything; GraphQL `groupSummary` answers the same |
 | `find_entities(type, match, limit, verbosity)` | entities matching a type / attribute filter, with `total`/`truncated` |
 | `get_entity(entity_id, verbosity)` | a full entity with its attributes, plus any operator `annotations`, plus a `canonical` group — other entities that high-confidence `same_as` edges assert are the same real thing (ADR 0020; a read-time view, the entities are not merged) |
 | `annotate_entity(entity_id, annotations)` | attach operator notes (an overlay, **not** producer truth) to an entity — merge key/values, an empty value removes a key; the one **write** tool, so it needs a write-capable token |

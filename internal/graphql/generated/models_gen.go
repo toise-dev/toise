@@ -377,6 +377,19 @@ type EntityFilter struct {
 	ExcludeTypes []string `json:"excludeTypes,omitempty"`
 }
 
+// The entities that share one value of the grouping key.
+type EntityGroup struct {
+	// The value; empty for entities that have none, even by inheritance.
+	Value string `json:"value"`
+	Count int    `json:"count"`
+	// Of `count`, the entities that carry the value themselves rather than inherit it.
+	Direct int `json:"direct"`
+	// Entities per type, most frequent first.
+	ByType []TypeCount `json:"byType"`
+	// Relations with both ends in this group.
+	InternalRelations int `json:"internalRelations"`
+}
+
 // Net difference between the graph at two instants.
 type GraphDiff struct {
 	From    string `json:"from"`
@@ -437,6 +450,29 @@ type GraphScope struct {
 	// answer about a past instant whose scope describes the present is the mute
 	// source this block exists to end, wearing a provenance block.
 	AsOf *string `json:"asOf,omitempty"`
+}
+
+// Relations whose source is in group `from` and whose target is in group `to`.
+type GroupLink struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Count int    `json:"count"`
+	// Relations per relation type, most frequent first.
+	ByType []TypeCount `json:"byType"`
+}
+
+// Entities grouped by the value of one attribute. See `groupSummary`.
+type GroupSummary struct {
+	// The key the entities were grouped by, as asked.
+	Key string `json:"key"`
+	// Entities counted: the sum of every group's `count`.
+	TotalEntities int `json:"totalEntities"`
+	// Relations counted: the sum of every group's `internalRelations` and every link's `count`.
+	TotalRelations int `json:"totalRelations"`
+	// Most populated first, then by value; the group without a value (`""`) comes last.
+	Groups []EntityGroup `json:"groups"`
+	// Relations from one group to a different one, most numerous first.
+	Links []GroupLink `json:"links"`
 }
 
 // The blast radius of one entity's failure, nearest first.
@@ -612,6 +648,12 @@ type SameAsLink struct {
 }
 
 type Subscription struct {
+}
+
+// A count for one entity or relation type.
+type TypeCount struct {
+	Type  string `json:"type"`
+	Count int    `json:"count"`
 }
 
 // Whether a canonical group member is still there, and if not, in which way.
