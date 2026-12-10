@@ -243,3 +243,88 @@ func TestLongChainSettlesInOneWalk(t *testing.T) {
 		t.Fatalf("chain of %d not settled: %+v", n, s.Groups)
 	}
 }
+
+func TestCycleTerminatesAndInherits(t *testing.T) {
+	entities := []model.Entity{
+		ent(model.TypeHost, "h", site("paris")),
+		ent(model.TypeHost, "a"),
+		ent(model.TypeHost, "b"),
+	}
+	relations := []model.Relation{
+		rel(model.RelRunsOn, "a", "b"),
+		rel(model.RelRunsOn, "b", "a"),
+		rel(model.RelRunsOn, "a", "h"),
+	}
+
+	s := summarize(t, entities, relations, Options{Key: siteKey, Inherit: true})
+
+	g, ok := groupOf(s, "paris")
+	if !ok {
+		t.Fatalf("expected group %q, got %+v", "paris", s)
+	}
+	if g.Count != 3 {
+		t.Errorf("Count = %d, want 3", g.Count)
+	}
+	if g.Direct != 1 {
+		t.Errorf("Direct = %d, want 1", g.Direct)
+	}
+	if g.InternalRelations != 3 {
+		t.Errorf("InternalRelations = %d, want 3", g.InternalRelations)
+	}
+
+	// A cycle with no valued entity at all settles in the empty group.
+	entities = []model.Entity{
+		ent(model.TypeHost, "x"),
+		ent(model.TypeHost, "y"),
+	}
+	relations = []model.Relation{
+		rel(model.RelRunsOn, "x", "y"),
+		rel(model.RelRunsOn, "y", "x"),
+	}
+
+	s = summarize(t, entities, relations, Options{Key: siteKey, Inherit: true})
+
+	g, ok = groupOf(s, "")
+	if !ok {
+		t.Fatalf("expected group %q, got %+v", "", s)
+	}
+	if g.Count != 2 {
+		t.Errorf("Count = %d, want 2", g.Count)
+	}
+}
+
+func TestLayerOrderDecidesNotParentOrder(t *testing.T) {
+	entities := []model.Entity{
+		ent(model.TypeHost, "h1", site("paris")),
+		ent(model.TypeHost, "h2", site("lyon")),
+		ent("container", "m"),
+		ent("container", "c"),
+	}
+	base := []model.Relation{
+		rel(model.RelRunsOn, "m", "h2"),
+	}
+	cToH1 := rel(model.RelRunsOn, "c", "h1")
+	cToM := rel(model.RelRunsOn, "c", "m")
+
+	for name, rs := range map[string][]model.Relation{
+		"h1 first": append(append([]model.Relation{}, base...), cToH1, cToM),
+		"m first":  append(append([]model.Relation{}, base...), cToM, cToH1),
+	} {
+		s := summarize(t, entities, rs, Options{Key: siteKey, Inherit: true})
+
+		paris, ok := groupOf(s, "paris")
+		if !ok {
+			t.Fatalf("%s: expected group %q, got %+v", name, "paris", s)
+		}
+		if paris.Count != 2 {
+			t.Errorf("%s: paris Count = %d, want 2", name, paris.Count)
+		}
+		lyon, ok := groupOf(s, "lyon")
+		if !ok {
+			t.Fatalf("%s: expected group %q, got %+v", name, "lyon", s)
+		}
+		if lyon.Count != 2 {
+			t.Errorf("%s: lyon Count = %d, want 2", name, lyon.Count)
+		}
+	}
+}
