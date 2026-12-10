@@ -14,6 +14,14 @@ below. See the [API stability policy](../api-stability.md).
 
 - [**0.31.0**](0.31.0.md) — 2026-12-10 — **the release that lets a client draw a large graph**.
 
+- [**0.30.0**](0.30.0.md) — 2026-12-09 — **the release that counts `recentChanges` per change type**.
+
+- [**0.29.0**](0.29.0.md) — 2026-12-07 — **the release that adds the endpoint scenario to `toise-probe`**.
+
+- [**0.28.0**](0.28.0.md) — 2026-12-04 — **the release that brings `impact`, `graphDiff` and `producers` to the GraphQL API**.
+
+- [**0.27.0**](0.27.0.md) — 2026-12-01 — **the release that accepts OpenTelemetry entity types and key names as they are**.
+
 - [**0.26.0**](0.26.0.md) — 2026-11-16 — **the release that lets you decide how much history each tenant keeps, and who may write unlabeled data**.
 
 - [**0.25.0**](0.25.0.md) — 2026-11-13 — **the release that explains itself**.
