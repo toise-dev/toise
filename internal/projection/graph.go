@@ -702,13 +702,11 @@ func (g *Graph) PageRelationsExcept(typ string, from, to model.EntityID, exclude
 }
 
 func (g *Graph) ListEntitiesByFingerprint(typ string) []model.Entity {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-
 	type keyed struct {
 		fp string
-		id model.EntityID
+		e  model.Entity
 	}
+	g.mu.RLock()
 	keys := make([]keyed, 0, len(g.byHash))
 	for fp, id := range g.byHash {
 		if g.deleted[id] {
@@ -718,20 +716,21 @@ func (g *Graph) ListEntitiesByFingerprint(typ string) []model.Entity {
 		if !ok || (typ != "" && e.Type != typ) {
 			continue
 		}
-		keys = append(keys, keyed{fp: fp, id: id})
+		keys = append(keys, keyed{fp: fp, e: e})
 	}
+	g.mu.RUnlock()
+
 	sort.Slice(keys, func(i, j int) bool { return keys[i].fp < keys[j].fp })
 
 	out := make([]model.Entity, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, g.entities[k.id])
+		out = append(out, k.e)
 	}
 	return out
 }
 
 func (g *Graph) ListEntities(typ string) []model.Entity {
 	g.mu.RLock()
-	defer g.mu.RUnlock()
 	out := make([]model.Entity, 0, len(g.entities))
 	for id, e := range g.entities {
 		if g.deleted[id] {
@@ -742,6 +741,8 @@ func (g *Graph) ListEntities(typ string) []model.Entity {
 		}
 		out = append(out, e)
 	}
+	g.mu.RUnlock()
+
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
@@ -750,7 +751,6 @@ func (g *Graph) ListEntities(typ string) []model.Entity {
 // arguments match any), sorted by id for stable pagination.
 func (g *Graph) ListRelations(typ string, from, to model.EntityID) []model.Relation {
 	g.mu.RLock()
-	defer g.mu.RUnlock()
 	out := make([]model.Relation, 0, len(g.relations))
 	for _, r := range g.relations {
 		if typ != "" && r.Type != typ {
@@ -764,6 +764,8 @@ func (g *Graph) ListRelations(typ string, from, to model.EntityID) []model.Relat
 		}
 		out = append(out, r)
 	}
+	g.mu.RUnlock()
+
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A long read no longer stalls ingestion for seconds.** Listing entities or
+  relations (behind `groupSummary`, the first page of `entities`, and the
+  relations listing) sorted the whole result while holding the projection's
+  read lock, so every incoming event waited for the sort. The sort now runs
+  after the lock is released. At one million entities, the longest event
+  application during a group summary falls from 427 ms to 22 ms, and
+  ingestion during the read from about 100,000 to 460,000 events/s.
 - **`groupSummary` without inheritance answers from counters.** For the
   governance keys (`service.namespace`, `service.criticality`, the owner,
   location and lifecycle keys, under any of their spellings), the projection
