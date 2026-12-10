@@ -7,34 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-10
+
 ### Added
 
 - **Relations name their endpoints by fingerprint.** Every relation the
-  GraphQL API returns carries `fromFingerprint` and `toFingerprint`, and every
-  MCP relation `from_fingerprint` and `to_fingerprint`: the
-  `identityFingerprint` of each end. A client that joins relations to entities
-  on them no longer breaks when two reads land on different replicas or an
-  entity is re-minted after a silence, which a join on the local id did. They
-  resolve against the graph that answers, the as-of graph included; in a diff,
-  an endpoint created and deleted inside the window is still named. They are
+  GraphQL API returns carries `fromFingerprint` and `toFingerprint`, and the
+  MCP relations of `recent_changes`, `entity_history` and `graph_diff` carry
+  `from_fingerprint` and `to_fingerprint`: the `identityFingerprint` of each
+  end. A client can join relations to entities on them whichever replica
+  answers, and across an entity re-minted after a silence. They resolve
+  against the graph that answers, the as-of graph included; in a diff, an
+  endpoint created and deleted inside the window is still named. They are
   null only when the answering replica does not know the endpoint.
 - **`entities` and `relations` leave out types on the server.**
   `EntityFilter.excludeTypes` drops entities of the given types, and
   `RelationFilter.excludeEndpointTypes` drops relations with either end of one
   of them, before paging: every page of `first` is full, and `totalCount` is
-  what a client hiding those types shows. A client that dropped them from each
-  page itself got pages nearly empty and a total that counted what it never
-  drew.
+  exactly what a client hiding those types will draw.
 - **`groupSummary` counts the graph per value of one attribute.** GraphQL
   `groupSummary(key, inherit, includeTypes, excludeTypes, asOf)` and MCP
-  `group_summary` group the entities by a key such as `senhub.location.site`,
-  every spelling of a renamed key included, and count them per group and type,
-  with how many carry the value themselves, then count relations within each
-  group and between groups. An entity without the value takes it from what it
-  is placed on (`runs_on`, `scheduled_on`, `installed_on`, `bound_to`,
-  `listens_on`, `has_interface`, `has_route`), never along a dependency. The
+  `group_summary` group the entities by one attribute key, a site, a team or
+  `service.namespace`, every spelling of a renamed key included, and count them
+  per group and type, with how many carry the value themselves, then count
+  relations within each group and between groups. The counts add up to the totals. An entity without
+  the value takes it from what it is placed on (`runs_on`, `scheduled_on`,
+  `installed_on`, `bound_to`, `listens_on`, `has_interface`, `has_route`),
+  never along a dependency, and the answer is the same on every replica. The
   type filters decide what is counted, not which group an entity belongs to.
-  A map opens on it before listing a graph too large to draw.
+  A client can open a graph too large to draw on this summary.
 
 ## [0.30.0] - 2026-12-09
 

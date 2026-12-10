@@ -38,6 +38,8 @@ curl -s http://127.0.0.1:8080/graphql \
 | `relations(filter, first = 50, after)` | `RelationConnection!` | current relations, paginated |
 | `entityHistory(id!, since, until, asKnownAt, includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | one entity's change timeline (bi-temporal); heartbeats excluded by default |
 | `recentChanges(window = "1h", includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | changes across all entities within a window; heartbeats excluded by default |
+| `groupSummary(key!, inherit = true, includeTypes, excludeTypes, asOf)` | `GroupSummary!` | entities counted per value of one attribute key, with relations within and between groups (see [Grouping](#grouping-the-graph-by-an-attribute)) |
+| `graphDiff(from!, to, entityType, relationType, limit = 50)` | `GraphDiff!` | the folded net difference between two instants: created, deleted, changed and transient entities and relations |
 | `canonical(id!, asOf)` | `CanonicalGroup` | what is believed to be the same real thing as this entity (null if nothing is) |
 
 ### Subscriptions
@@ -67,6 +69,7 @@ type Entity {
   id: ID!              # replica-local logical id (ULID); re-minted after 15 min of
                        # silence, and an identity change yields a DIFFERENT entity.
                        # Carry identityFingerprint between calls, not this.
+  identityFingerprint: String!  # names the entity on every replica, across re-mints
   type: String!        # e.g. "host", "process", "network.interface"
   identity: [Attribute!]!
   attributes: [Attribute!]!
@@ -86,6 +89,8 @@ type Relation {
   type: String!        # e.g. "runs_on", "has_interface", "connected_to"
   fromId: ID!
   toId: ID!
+  fromFingerprint: String  # identityFingerprint of each end: the same on every
+  toFingerprint: String    # replica, so join relations to entities on these
   attributes: [Attribute!]!
   structural: Boolean! # add/remove is significant (alertable)
 }
@@ -200,6 +205,43 @@ query EntityWithEdges($id: ID!) {
 }
 ```
 
+**Join relations to entities on fingerprints.** An `id` belongs to the replica
+that answered; two pages read from two replicas, or an entity re-minted after a
+silence, give ids that do not match. `fromFingerprint` and `toFingerprint`
+carry the `identityFingerprint` of each end, on every relation the API returns:
+`relations`, `ChangeEvent.relation` and the `graphDiff` lists. In a diff, an end
+created and deleted inside the window is still named. They are null only when
+the replica that answers does not know that end.
+
+```graphql
+query Edges {
+  entities(first: 500) { edges { node { identityFingerprint type } } }
+  relations(first: 500) { edges { node { type fromFingerprint toFingerprint } } }
+}
+```
+
+**Leave types out on the server.** `EntityFilter.excludeTypes` drops entities of
+the listed types, and `RelationFilter.excludeEndpointTypes` drops relations with
+either end of one of them. Both apply before paging, so every page of `first`
+is full and `totalCount` counts what you will draw:
+
+```graphql
+query Drawable {
+  entities(filter: { excludeTypes: ["host.service"] }, first: 200) {
+    totalCount
+    edges { node { identityFingerprint type } }
+    pageInfo { endCursor hasNextPage }
+  }
+  relations(filter: { excludeEndpointTypes: ["host.service"] }, first: 200) {
+    totalCount
+    edges { node { type fromFingerprint toFingerprint } }
+  }
+}
+```
+
+To show how many items a filter hides, ask for the count alone:
+`entities(filter: { type: "host.service" }, first: 0) { totalCount }`.
+
 **Recent structural churn across the fleet:**
 
 ```graphql
@@ -229,6 +271,49 @@ subscription {
   entityChanged { changeType eventTime entity { id type } }
 }
 ```
+
+## Grouping the graph by an attribute
+
+A graph too large to draw opens better on a summary. `groupSummary` groups the
+entities by the value of one attribute key, such as a site or a team key, or
+`service.namespace`, and counts:
+
+- for each group: the entities, how many carry the value themselves (`direct`),
+  the count per type, and the relations with both ends inside the group;
+- for each pair of groups: the relations from one to the other, per relation
+  type (`links`).
+
+The counts add up: the groups' `count` sum to `totalEntities`, and the groups'
+`internalRelations` plus the links' `count` sum to `totalRelations`. The group
+without a value (`""`) comes last. Every spelling of a renamed governance key is
+read, so data written before a rename lands in the same group.
+
+```graphql
+query Namespaces {
+  groupSummary(key: "service.namespace", excludeTypes: ["host.service"]) {
+    totalEntities totalRelations
+    groups { value count direct internalRelations byType { type count } }
+    links { from to count byType { type count } }
+  }
+}
+```
+
+**Inheritance.** By default (`inherit: true`), an entity without the value takes
+it from what it is placed on: a process from the host it runs on, an interface
+from its device. The placement relations are `runs_on`, `scheduled_on`,
+`installed_on`, `bound_to` and `listens_on` (toward their target), and
+`has_interface` and `has_route` (toward their source). A dependency never
+carries a value: a client does not land on its server's site. An entity's own
+value always wins; between two parents with different values, the one with the
+smaller `identityFingerprint` wins, so the answer is the same on every replica
+and every call. `direct` tells the carried values from the inherited ones.
+
+**Type filters count, they do not regroup.** Membership is decided on the whole
+graph; `includeTypes` and `excludeTypes` only choose what is counted. Hiding
+hosts does not move the processes that run on them out of their site. A relation
+is counted when both of its ends are. `asOf` reads the graph at a past instant.
+
+The MCP tool `group_summary` gives the same numbers.
 
 ## Aliases — when one machine is observed twice
 
