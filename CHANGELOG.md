@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The server sets a memory limit for the Go runtime by default.** On
+  Linux it uses 90 % of the container's limit, or of the machine's memory,
+  so the garbage collector tightens near the limit instead of letting the
+  heap double and the kernel kill the process. `GOMEMLIMIT`, when set,
+  always wins (including `off`). The boot log names the limit and its
+  source.
 - **The projection keeps one copy of the graph instead of two.** The
   persistent maps that serve lock-free snapshots are now the only store of
   live entities, relations and the fingerprint index; the Go maps that

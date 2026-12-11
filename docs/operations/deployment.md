@@ -67,6 +67,19 @@ dropped capabilities). It reads secrets from `/etc/toise/toise.env` (so bearer
 tokens never appear on the command line) and the config from
 `/etc/toise/toise-server.yaml`. The header of the file lists the setup steps.
 
+## Memory limit
+
+The server keeps its whole graph in memory. At startup on Linux it sets a
+soft memory limit for the Go runtime at 90 % of the memory it can use: the
+container's limit (cgroup v2, then v1), otherwise the machine's memory. Near
+that limit the garbage collector works harder instead of letting the heap
+grow to about twice its live size, which would get the process killed on a
+machine whose live heap already fills most of the memory. The boot log says
+which limit was set and where it came from.
+
+An operator who sets `GOMEMLIMIT` keeps full control: any value, including
+`off`, is left as is.
+
 ## Backup & restore
 
 The whole state is the Pebble **data-dir**. To back it up:
