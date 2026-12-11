@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   placement edges. With the key spelling no longer copying the governance
   table per entity, a summary with inheritance over one million entities
   allocates 0.6 GB instead of 2.0 GB and runs about twice as fast.
+- **A group summary with inheritance is several times faster.** Entities
+  get a dense index in one pass, relations are walked once, and the
+  inheritance walk and the counting run over flat arrays instead of maps
+  of per-entity slices; the persistent store is no longer queried for each
+  relation endpoint. At one million entities the summary of every entity
+  by site falls from 8.8 s to under a second, and allocates 193 MiB instead
+  of 571 MiB. The result is unchanged.
 - **Long listings read a snapshot and no longer block ingestion at all.** The
   projection keeps an immutable copy of the live entities, the relations and
   the fingerprint index, kept up to date by each applied event and published

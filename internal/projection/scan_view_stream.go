@@ -24,3 +24,8 @@ func (v *ScanView) RangeRelations(fn func(model.Relation) bool) {
 func (v *ScanView) Entity(id model.EntityID) (model.Entity, bool) {
 	return v.ents.Get(id)
 }
+
+// StreamSizes reports the view's entity and relation counts as size hints.
+func (v *ScanView) StreamSizes() (entities, relations int) {
+	return v.ents.Len(), v.rels.Len()
+}

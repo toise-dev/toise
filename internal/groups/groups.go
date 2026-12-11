@@ -121,155 +121,297 @@ func (o Options) counted(e model.Entity) bool {
 	return !excluded
 }
 
-// groupState is the group value an entity ends up in; own marks entities
-// that carry the value themselves rather than inheriting it.
-type groupState struct {
-	value string
-	own   bool
+// streamIndex is the dense working state for one stream walk: every live
+// entity id gets an int32 index, and per-index state lives in flat slices.
+type streamIndex struct {
+	ids      []model.EntityID
+	byID     map[model.EntityID]int32
+	valueOf  []int32 // index into values; -1 = no value (reads as "")
+	own      []bool  // carries its own value rather than an inherited one
+	counted  []bool  // per id; the last visit wins
+	values   []string
+	valueAt  map[string]int32
+	types    []string
+	visitEnt []int32 // one entry per entity visit, in visit order
+	visitTyp []int32 // index into types, per visit
+	visitCnt []bool  // per visit
 }
 
-// inheritValues settles, for every live entity without a value of its own,
-// the value inherited over placement edges, adding entries to state. The
-// adjacency and fingerprints are keyed by entity id only, so no entity is
-// copied while walking.
-func inheritValues(src Streamer, state map[model.EntityID]groupState) {
-	parents := map[model.EntityID][]model.EntityID{}
-	children := map[model.EntityID][]model.EntityID{}
-	src.RangeRelations(func(r model.Relation) bool {
-		childIsFrom, ok := model.PlacementChild(r.Type)
+func (ix *streamIndex) valueIndex(v string) int32 {
+	if i, ok := ix.valueAt[v]; ok {
+		return i
+	}
+	i := int32(len(ix.values)) // #nosec G115 -- distinct group values, a few per key in practice; an int32 table holds 2^31
+	ix.valueAt[v] = i
+	ix.values = append(ix.values, v)
+	return i
+}
+
+// sizeHinter may be implemented by a Streamer so working state can be
+// allocated once at the right size. The returned values are hints only and
+// are never trusted for correctness.
+type sizeHinter interface {
+	StreamSizes() (entities, relations int)
+}
+
+func indexStream(src Streamer, opt Options) *streamIndex {
+	capEnts := 0
+	if sh, ok := src.(sizeHinter); ok {
+		if n, _ := sh.StreamSizes(); n > 0 {
+			capEnts = n
+		}
+	}
+	ix := &streamIndex{
+		byID:     make(map[model.EntityID]int32, capEnts),
+		valueAt:  make(map[string]int32),
+		ids:      make([]model.EntityID, 0, capEnts),
+		valueOf:  make([]int32, 0, capEnts),
+		own:      make([]bool, 0, capEnts),
+		counted:  make([]bool, 0, capEnts),
+		visitEnt: make([]int32, 0, capEnts),
+		visitTyp: make([]int32, 0, capEnts),
+		visitCnt: make([]bool, 0, capEnts),
+	}
+	typeAt := make(map[string]int32)
+	spellings := model.KeySpellings(opt.Key)
+	src.RangeEntities(func(e model.Entity) bool {
+		i, ok := ix.byID[e.ID]
 		if !ok {
-			return true
+			i = int32(len(ix.ids)) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
+			ix.byID[e.ID] = i
+			ix.ids = append(ix.ids, e.ID)
+			ix.valueOf = append(ix.valueOf, -1)
+			ix.own = append(ix.own, false)
+			ix.counted = append(ix.counted, false)
 		}
-		child, parent := r.To, r.From
-		if childIsFrom {
-			child, parent = r.From, r.To
+		if v, has := e.GroupValueIn(spellings); has {
+			ix.valueOf[i] = ix.valueIndex(v)
+			ix.own[i] = true
 		}
-		if child == parent {
-			return true
+		cnt := opt.counted(e)
+		ix.counted[i] = cnt
+		t := model.PublicType(e.Type)
+		ti, ok := typeAt[t]
+		if !ok {
+			ti = int32(len(ix.types)) // #nosec G115 -- entity types are a small registry
+			typeAt[t] = ti
+			ix.types = append(ix.types, t)
 		}
-		if gs, has := state[child]; has && gs.own {
-			return true
-		}
-		if _, live := src.Entity(child); !live {
-			return true
-		}
-		if _, live := src.Entity(parent); !live {
-			return true
-		}
-		parents[child] = append(parents[child], parent)
-		children[parent] = append(children[parent], child)
+		ix.visitEnt = append(ix.visitEnt, i)
+		ix.visitTyp = append(ix.visitTyp, ti)
+		ix.visitCnt = append(ix.visitCnt, cnt)
 		return true
 	})
-	hash := make(map[model.EntityID]string, len(parents))
-	for _, ps := range parents {
-		for _, p := range ps {
-			if _, done := hash[p]; !done {
-				if pe, live := src.Entity(p); live {
-					hash[p] = pe.IdentityHash()
+	return ix
+}
+
+// relEdges holds the placement edges kept for inheritance (as child/parent
+// index pairs) and the countable relation triples, all as flat int32 slices.
+type relEdges struct {
+	child, parent []int32
+	from, to, rel []int32
+	relTypes      []string
+}
+
+func collectRelations(src Streamer, ix *streamIndex, opt Options) *relEdges {
+	capRels := 0
+	if sh, ok := src.(sizeHinter); ok {
+		if _, n := sh.StreamSizes(); n > 0 {
+			capRels = n
+		}
+	}
+	re := &relEdges{
+		from: make([]int32, 0, capRels),
+		to:   make([]int32, 0, capRels),
+		rel:  make([]int32, 0, capRels),
+	}
+	relAt := make(map[string]int32)
+	src.RangeRelations(func(r model.Relation) bool {
+		if opt.Inherit {
+			if childIsFrom, ok := model.PlacementChild(r.Type); ok {
+				child, parent := r.To, r.From
+				if childIsFrom {
+					child, parent = r.From, r.To
+				}
+				if child != parent {
+					ci, okC := ix.byID[child]
+					pi, okP := ix.byID[parent]
+					if okC && okP && !ix.own[ci] {
+						re.child = append(re.child, ci)
+						re.parent = append(re.parent, pi)
+					}
 				}
 			}
 		}
+		fi, okF := ix.byID[r.From]
+		if !okF || !ix.counted[fi] {
+			return true
+		}
+		ti, okT := ix.byID[r.To]
+		if !okT || !ix.counted[ti] {
+			return true
+		}
+		ri, ok := relAt[r.Type]
+		if !ok {
+			ri = int32(len(re.relTypes)) // #nosec G115 -- relation types are a small registry
+			relAt[r.Type] = ri
+			re.relTypes = append(re.relTypes, r.Type)
+		}
+		re.from = append(re.from, fi)
+		re.to = append(re.to, ti)
+		re.rel = append(re.rel, ri)
+		return true
+	})
+	return re
+}
+
+// inheritIndexed settles, for every live entity without a value of its own,
+// the value inherited over placement edges, writing into ix.valueOf. It is
+// the same breadth-first layered walk as before, over CSR adjacency.
+func inheritIndexed(src Streamer, ix *streamIndex, re *relEdges) {
+	if len(re.child) == 0 {
+		return
+	}
+	n := int32(len(ix.ids)) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
+
+	// Order-preserving CSR: parents of each child, children of each parent.
+	pcOff := make([]int32, n+1)
+	cpOff := make([]int32, n+1)
+	for _, c := range re.child {
+		pcOff[c+1]++
+	}
+	for _, p := range re.parent {
+		cpOff[p+1]++
+	}
+	for i := int32(0); i < n; i++ {
+		pcOff[i+1] += pcOff[i]
+		cpOff[i+1] += cpOff[i]
+	}
+	pcCur := make([]int32, n)
+	cpCur := make([]int32, n)
+	copy(pcCur, pcOff)
+	copy(cpCur, cpOff)
+	pcNodes := make([]int32, len(re.child))
+	cpNodes := make([]int32, len(re.parent))
+	for i, c := range re.child {
+		pcNodes[pcCur[c]] = re.parent[i]
+		pcCur[c]++
+	}
+	for i, p := range re.parent {
+		cpNodes[cpCur[p]] = re.child[i]
+		cpCur[p]++
 	}
 
-	// A breadth-first walk out of the entities that carry the value: a child
-	// is settled in the layer that first reaches it, from whichever of its
-	// parents already hold a value then, the smallest fingerprint winning. The
-	// layers make the answer independent of map order, and every child and
-	// every placement edge is visited once, cycles included.
-	frontier := make([]model.EntityID, 0, len(state))
-	for id := range state {
-		frontier = append(frontier, id)
+	hash := make(map[int32]string)
+	mark := make([]int32, n)
+	var frontier, settled, newVal []int32
+	for i := int32(0); i < n; i++ {
+		if ix.valueOf[i] >= 0 {
+			frontier = append(frontier, i)
+		}
 	}
+	layer := int32(1)
 	for len(frontier) > 0 {
-		reached := map[model.EntityID]struct{}{}
+		settled = settled[:0]
 		for _, p := range frontier {
-			for _, c := range children[p] {
-				if _, has := state[c]; !has {
-					reached[c] = struct{}{}
+			for k := cpOff[p]; k < cpOff[p+1]; k++ {
+				c := cpNodes[k]
+				if ix.valueOf[c] < 0 && mark[c] != layer {
+					mark[c] = layer
+					settled = append(settled, c)
 				}
 			}
 		}
-		settled := make(map[model.EntityID]string, len(reached))
-		for c := range reached {
-			best, bestValue := "", ""
-			for _, p := range parents[c] {
-				gs, ok := state[p]
-				if ok && (best == "" || hash[p] < best) {
-					best, bestValue = hash[p], gs.value
+		// Values are computed against the start-of-layer state and assigned
+		// only afterwards, so same-layer settlements are never visible.
+		newVal = newVal[:0]
+		for _, c := range settled {
+			best := ""
+			bestVal := int32(-1)
+			have := false
+			for k := pcOff[c]; k < pcOff[c+1]; k++ {
+				p := pcNodes[k]
+				if ix.valueOf[p] < 0 {
+					continue
+				}
+				h, cached := hash[p]
+				if !cached {
+					if pe, live := src.Entity(ix.ids[p]); live {
+						h = pe.IdentityHash()
+					}
+					hash[p] = h
+				}
+				if !have || h < best {
+					best, bestVal, have = h, ix.valueOf[p], true
 				}
 			}
-			settled[c] = bestValue
+			if !have {
+				bestVal = ix.valueIndex("")
+			}
+			newVal = append(newVal, bestVal)
 		}
-		frontier = frontier[:0]
-		for c, v := range settled {
-			state[c] = groupState{value: v}
-			frontier = append(frontier, c)
+		for k, c := range settled {
+			ix.valueOf[c] = newVal[k]
 		}
+		frontier = append(frontier[:0], settled...)
+		layer++
 	}
 }
 
 // SummarizeStream returns exactly what Summarize returns for the same graph,
-// walking src in place. Its working state is one entry per entity that has or
-// inherits a value, the placement adjacency, and the counters — never a copy
-// of the entities or relations. Membership is decided on the whole graph,
-// whatever opt later counts, so an excluded host still passes its value to
-// what runs on it.
+// walking src in place. Its working state is a dense int32 index per live
+// entity id plus flat slices for per-visit state, placement edges and
+// relation triples — never a copy of the entities or relations. Membership
+// is decided on the whole graph, whatever opt later counts, so an excluded
+// host still passes its value to what runs on it.
 func SummarizeStream(src Streamer, opt Options) Summary {
-	state := make(map[model.EntityID]groupState)
-	src.RangeEntities(func(e model.Entity) bool {
-		if v, ok := e.GroupValue(opt.Key); ok {
-			state[e.ID] = groupState{value: v, own: true}
-		}
-		return true
-	})
+	ix := indexStream(src, opt)
+	re := collectRelations(src, ix, opt)
 	if opt.Inherit {
-		inheritValues(src, state)
+		inheritIndexed(src, ix, re)
+	}
+
+	val := func(i int32) string {
+		if ix.valueOf[i] < 0 {
+			return ""
+		}
+		return ix.values[ix.valueOf[i]]
 	}
 
 	byType := map[string]map[string]int{}
 	direct := map[string]int{}
 	internal := map[string]int{}
 	totalEntities := 0
-	src.RangeEntities(func(e model.Entity) bool {
-		if !opt.counted(e) {
-			return true
+	for vi, i := range ix.visitEnt {
+		if !ix.visitCnt[vi] {
+			continue
 		}
-		v := state[e.ID].value
+		v := val(i)
 		if byType[v] == nil {
 			byType[v] = map[string]int{}
 		}
-		byType[v][model.PublicType(e.Type)]++
-		if state[e.ID].own {
+		byType[v][ix.types[ix.visitTyp[vi]]]++
+		if ix.own[i] {
 			direct[v]++
 		}
 		totalEntities++
-		return true
-	})
+	}
 
 	links := map[[2]string]map[string]int{}
 	totalRelations := 0
-	src.RangeRelations(func(r model.Relation) bool {
-		from, okFrom := src.Entity(r.From)
-		if !okFrom || !opt.counted(from) {
-			return true
-		}
-		to, okTo := src.Entity(r.To)
-		if !okTo || !opt.counted(to) {
-			return true
-		}
+	for k := range re.from {
 		totalRelations++
-		fv, tv := state[r.From].value, state[r.To].value
+		fv, tv := val(re.from[k]), val(re.to[k])
 		if fv == tv {
 			internal[fv]++
-			return true
+			continue
 		}
-		k := [2]string{fv, tv}
-		if links[k] == nil {
-			links[k] = map[string]int{}
+		pair := [2]string{fv, tv}
+		if links[pair] == nil {
+			links[pair] = map[string]int{}
 		}
-		links[k][r.Type]++
-		return true
-	})
+		links[pair][re.relTypes[re.rel[k]]]++
+	}
 
 	return Assemble(opt.Key, byType, direct, internal, links, totalEntities, totalRelations)
 }
