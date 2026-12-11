@@ -228,17 +228,16 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 				gone, wasLive = e, true
 			}
 		}
-		if !g.deleted[id] {
+		// Only a live body becomes a tombstone. An id with no stored body (never
+		// seen, or its create aged out of retention) would take a slot under the
+		// cap and be written to snapshots as an empty entity (#709).
+		if wasLive {
 			g.deleted[id] = true
-			if wasLive {
-				// The body moves out of the live store so snapshots stop
-				// listing it, but stays readable by id until eviction.
-				g.dead[id] = gone
-				g.st.ents = g.st.ents.Delete(id)
-			}
-			if wasLive {
-				g.gc.entityDeleted(g, gone)
-			}
+			// The body moves out of the live store so snapshots stop listing it,
+			// but stays readable by id until eviction.
+			g.dead[id] = gone
+			g.st.ents = g.st.ents.Delete(id)
+			g.gc.entityDeleted(g, gone)
 			g.tombstones = append(g.tombstones, id)
 			g.liveTombstones++
 			if g.tombstoneTTL > 0 {
@@ -450,9 +449,7 @@ func (g *Graph) GetRelation(id model.RelationID) (model.Relation, bool) {
 
 // EntityCount returns the number of live (non-deleted) entities. The live
 // store holds exactly the live entities — a soft delete moves the body out of
-// it — so its size is the count directly. A delete whose create aged out of
-// retention leaves a phantom tombstone (an id in deleted that never had a
-// body), which likewise never enters the live store.
+// it — so its size is the count directly.
 func (g *Graph) EntityCount() int {
 	g.mu.RLock()
 	defer g.mu.RUnlock()

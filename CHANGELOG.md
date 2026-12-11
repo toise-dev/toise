@@ -69,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Deleting an entity the projection does not hold no longer leaves a
+  phantom tombstone (#709).** A delete whose create had aged out of
+  retention, or of an id never seen, took a slot under the tombstone cap,
+  so it could evict a real tombstone and break the resurrection of that
+  identity; snapshots also wrote it out as an entity with an empty id. Such
+  a delete now changes nothing.
 - **Lookup by identity fingerprint could miss or misdirect (#706).** When an
   entity changed identity through an event other than `identity_changed`,
   its old fingerprint kept pointing to it. And when two live entities shared
