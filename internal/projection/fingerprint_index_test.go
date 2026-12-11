@@ -22,9 +22,7 @@ func mkEntityEvent(ct model.ChangeType, e model.Entity) model.Event {
 
 func applyEvent(t *testing.T, g *Graph, ev model.Event) {
 	t.Helper()
-	g.mu.Lock()
-	g.applyEntity(ev.Entity)
-	g.mu.Unlock()
+	g.Apply(ev)
 }
 
 // checkIndex asserts the two structural invariants of the identity index:
@@ -85,6 +83,16 @@ func TestFingerprintIndexIdentityDrift(t *testing.T) {
 			g.mu.RUnlock()
 			if stale {
 				t.Fatalf("stale fingerprint for host.id=a still indexed after %v", ct)
+			}
+
+			listed := 0
+			for _, e := range g.ListEntitiesByFingerprint("") {
+				if e.ID == "x" {
+					listed++
+				}
+			}
+			if listed != 1 {
+				t.Fatalf("x listed %d times by fingerprint after %v, want once", listed, ct)
 			}
 		})
 	}

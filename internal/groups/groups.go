@@ -271,5 +271,8 @@ func SummarizeFrom(src Source, opt Options) Summary {
 			return s
 		}
 	}
+	if l, ok := src.(interface{ Listing() Source }); ok {
+		src = l.Listing()
+	}
 	return Summarize(src.ListEntities(""), src.ListRelations("", "", ""), opt)
 }

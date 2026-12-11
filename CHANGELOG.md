@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Long listings read a snapshot and no longer block ingestion at all.** The
+  projection keeps an immutable copy of the live entities, the relations and
+  the fingerprint index, kept up to date by each applied event and published
+  atomically when a reader asks for it. Listing entities or relations, and
+  the group summary, read that snapshot without taking the projection's
+  lock, and the summary takes entities and relations from the same instant.
+  Measured at five million entities: the longest event application during
+  a long read falls from 297 ms to 0.17 ms, and ingestion during the read
+  equals ingestion alone. The cost: about 20 % more heap per entity, and
+  ingestion without a reader drops from about 400,000 to 177,000 events/s,
+  still several times what the journal sustains.
 - **A long read no longer stalls ingestion for seconds.** Listing entities or
   relations (behind `groupSummary`, the first page of `entities`, and the
   relations listing) sorted the whole result while holding the projection's
