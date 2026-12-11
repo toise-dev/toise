@@ -4,7 +4,10 @@ package groups
 
 import (
 	"cmp"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/toise-dev/toise/internal/model"
 )
@@ -129,33 +132,66 @@ type uniqueEntities interface {
 	UniqueEntityIDs() bool
 }
 
+// partitionedStream may be implemented by a Streamer whose walks can be
+// split into numbered parts. Walking entity parts 0..EntityParts()-1 in
+// order yields exactly what RangeEntities yields, in the same order; the
+// same holds for relation parts versus RangeRelations. Distinct parts may be
+// walked concurrently. EntityPartOf returns the part holding id when the id
+// is live, and any valid part otherwise.
+type partitionedStream interface {
+	EntityParts() int
+	RangeEntityPart(p int, fn func(model.Entity) bool)
+	EntityPartOf(id model.EntityID) int
+	RelationParts() int
+	RangeRelationPart(p int, fn func(model.Relation) bool)
+}
+
 // streamIndex is the dense working state for one stream walk: every live
 // entity id gets an int32 index, and per-index state lives in flat slices.
 type streamIndex struct {
 	ids      []model.EntityID
 	byID     map[model.EntityID]int32
-	valueOf  []int32 // index into values; -1 = no value (reads as "")
-	own      []bool  // carries its own value rather than an inherited one
-	counted  []bool  // per id; the last visit wins
+	shards   []map[model.EntityID]int32 // parallel path: one id->index shard per part; byID is nil there
+	partOf   func(model.EntityID) int   // parallel path: routes a lookup to the shard that holds the id
+	valueOf  []int32                    // index into values; -1 = no value (reads as "")
+	own      []bool                     // carries its own value rather than an inherited one
+	counted  []bool                     // per id; the last visit wins
 	values   []string
 	valueAt  map[string]int32
 	types    []string
-	typeOf   []int32 // per index, fast path only (unique ids); nil otherwise
+	typeOf   []int32 // per index, fast paths only (unique ids); nil otherwise
 	visitEnt []int32 // one entry per entity visit, in visit order
 	visitTyp []int32 // index into types, per visit
 	visitCnt []bool  // per visit
 }
 
+// lookup resolves an entity id to its index. In the parallel case the shards
+// are fully built before the first lookup and are read-only from then on, so
+// concurrent lookups are safe.
+func (ix *streamIndex) lookup(id model.EntityID) (int32, bool) {
+	if ix.shards != nil {
+		i, ok := ix.shards[ix.partOf(id)][id]
+		return i, ok
+	}
+	i, ok := ix.byID[id]
+	return i, ok
+}
+
 func indexStream(src Streamer, opt Options) *streamIndex {
+	unique := false
+	if ue, ok := src.(uniqueEntities); ok {
+		unique = ue.UniqueEntityIDs()
+	}
+	if unique {
+		if ps, ok := src.(partitionedStream); ok && ps.EntityParts() > 1 {
+			return indexStreamPartitioned(ps, opt)
+		}
+	}
 	capEnts := 0
 	if sh, ok := src.(sizeHinter); ok {
 		if n, _ := sh.StreamSizes(); n > 0 {
 			capEnts = n
 		}
-	}
-	unique := false
-	if ue, ok := src.(uniqueEntities); ok {
-		unique = ue.UniqueEntityIDs()
 	}
 	ix := &streamIndex{
 		byID:    make(map[model.EntityID]int32, capEnts),
@@ -232,61 +268,294 @@ func indexStream(src Streamer, opt Options) *streamIndex {
 	return ix
 }
 
+// indexStreamPartitioned builds the index by walking entity parts on several
+// goroutines. Parts are drawn from a shared atomic counter; each part's
+// shard and intern tables have a single writer (the goroutine that drew the
+// part), and the flat per-index slices are written at disjoint index ranges,
+// so workers never touch shared maps. Global value ids may differ from the
+// sequential path's; that is harmless because values are only ever compared
+// as strings.
+func indexStreamPartitioned(src partitionedStream, opt Options) *streamIndex {
+	parts := src.EntityParts()
+	workers := min(runtime.GOMAXPROCS(0), parts)
+	spellings := model.KeySpellings(opt.Key)
+
+	counts := make([]int, parts)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				p := int(next.Add(1)) - 1
+				if p >= parts {
+					return
+				}
+				src.RangeEntityPart(p, func(e model.Entity) bool {
+					counts[p]++
+					return true
+				})
+			}
+		}()
+	}
+	wg.Wait()
+
+	base := make([]int, parts+1)
+	for p := 0; p < parts; p++ {
+		base[p+1] = base[p] + counts[p]
+	}
+	n := base[parts]
+	ix := &streamIndex{
+		ids:     make([]model.EntityID, n),
+		valueOf: make([]int32, n),
+		own:     make([]bool, n),
+		counted: make([]bool, n),
+		typeOf:  make([]int32, n),
+		shards:  make([]map[model.EntityID]int32, parts),
+		partOf:  src.EntityPartOf,
+		valueAt: make(map[string]int32),
+	}
+	valTables := make([][]string, parts)
+	typTables := make([][]string, parts)
+
+	next.Store(0)
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				p := int(next.Add(1)) - 1
+				if p >= parts {
+					return
+				}
+				// Single writer per part: only this goroutine touches
+				// shards[p] and the local intern tables, and it writes the
+				// flat slices only inside [base[p], base[p+1]).
+				shard := make(map[model.EntityID]int32, counts[p])
+				vals := []string{}
+				vAt := make(map[string]int32)
+				typs := []string{}
+				tAt := make(map[string]int32)
+				k := 0
+				src.RangeEntityPart(p, func(e model.Entity) bool {
+					i := base[p] + k
+					k++
+					ix.ids[i] = e.ID
+					shard[e.ID] = int32(i) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
+					if v, has := e.GroupValueIn(spellings); has {
+						vi, ok := vAt[v]
+						if !ok {
+							vi = int32(len(vals)) // #nosec G115 -- distinct group values, a few per key in practice; an int32 table holds 2^31
+							vAt[v] = vi
+							vals = append(vals, v)
+						}
+						ix.valueOf[i] = vi
+						ix.own[i] = true
+					} else {
+						ix.valueOf[i] = -1
+						ix.own[i] = false
+					}
+					ix.counted[i] = opt.counted(e)
+					t := model.PublicType(e.Type)
+					ti, ok := tAt[t]
+					if !ok {
+						ti = int32(len(typs)) // #nosec G115 -- entity types are a small registry
+						tAt[t] = ti
+						typs = append(typs, t)
+					}
+					ix.typeOf[i] = ti
+					return true
+				})
+				ix.shards[p] = shard
+				valTables[p] = vals
+				typTables[p] = typs
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Merge the per-part intern tables into the global ones in part order,
+	// then remap the per-index local ids over each part's index range.
+	typeAt := make(map[string]int32)
+	for p := 0; p < parts; p++ {
+		vmap := make([]int32, len(valTables[p]))
+		for li, v := range valTables[p] {
+			vmap[li] = ix.valueIndex(v)
+		}
+		tmap := make([]int32, len(typTables[p]))
+		for li, t := range typTables[p] {
+			gi, ok := typeAt[t]
+			if !ok {
+				gi = int32(len(ix.types)) // #nosec G115 -- entity types are a small registry
+				typeAt[t] = gi
+				ix.types = append(ix.types, t)
+			}
+			tmap[li] = gi
+		}
+		for i := base[p]; i < base[p+1]; i++ {
+			if ix.valueOf[i] >= 0 {
+				ix.valueOf[i] = vmap[ix.valueOf[i]]
+			}
+			ix.typeOf[i] = tmap[ix.typeOf[i]]
+		}
+	}
+	return ix
+}
+
 // relEdges holds the placement edges kept for inheritance (as child/parent
 // index pairs) and the countable relation triples, all as flat int32 slices.
+// parts are kept in part order; walking parts in order and then edges in
+// order inside each part reproduces the sequential single-walk edge order
+// exactly. relTypes is the merged global relation-type table.
 type relEdges struct {
+	parts    []relPart
+	relTypes []string
+}
+
+// relPart is the edge and triple state produced by one walk (a sequential
+// walk produces exactly one part).
+type relPart struct {
 	child, parent []int32
 	from, to, rel []int32
-	relTypes      []string
+}
+
+// appendRelation applies the placement-edge and countable-triple filters to
+// one relation, appending kept entries to rp. Relation-type ids are interned
+// in the caller-supplied relAt/relTypes pair, a walk-local table that is
+// merged into the global one afterwards.
+func appendRelation(rp *relPart, relTypes *[]string, relAt map[string]int32, ix *streamIndex, opt Options, r model.Relation) {
+	fi, okF := ix.lookup(r.From)
+	ti, okT := ix.lookup(r.To)
+	if opt.Inherit {
+		if childIsFrom, ok := model.PlacementChild(r.Type); ok {
+			child, parent := r.To, r.From
+			ci, pi, okC, okP := ti, fi, okT, okF
+			if childIsFrom {
+				child, parent = r.From, r.To
+				ci, pi, okC, okP = fi, ti, okF, okT
+			}
+			if child != parent && okC && okP && !ix.own[ci] {
+				rp.child = append(rp.child, ci)
+				rp.parent = append(rp.parent, pi)
+			}
+		}
+	}
+	if !okF || !ix.counted[fi] {
+		return
+	}
+	if !okT || !ix.counted[ti] {
+		return
+	}
+	ri, ok := relAt[r.Type]
+	if !ok {
+		ri = int32(len(*relTypes)) // #nosec G115 -- relation types are a small registry
+		relAt[r.Type] = ri
+		*relTypes = append(*relTypes, r.Type)
+	}
+	rp.from = append(rp.from, fi)
+	rp.to = append(rp.to, ti)
+	rp.rel = append(rp.rel, ri)
 }
 
 func collectRelations(src Streamer, ix *streamIndex, opt Options) *relEdges {
+	if ps, ok := src.(partitionedStream); ok && ix.shards != nil {
+		return collectRelationsPartitioned(ps, ix, opt)
+	}
 	capRels := 0
 	if sh, ok := src.(sizeHinter); ok {
 		if _, n := sh.StreamSizes(); n > 0 {
 			capRels = n
 		}
 	}
-	re := &relEdges{
-		from: make([]int32, 0, capRels),
-		to:   make([]int32, 0, capRels),
-		rel:  make([]int32, 0, capRels),
-	}
+	re := &relEdges{parts: make([]relPart, 1)}
+	rp := &re.parts[0]
+	rp.from = make([]int32, 0, capRels)
+	rp.to = make([]int32, 0, capRels)
+	rp.rel = make([]int32, 0, capRels)
 	relAt := make(map[string]int32)
 	src.RangeRelations(func(r model.Relation) bool {
-		fi, okF := ix.byID[r.From]
-		ti, okT := ix.byID[r.To]
-		if opt.Inherit {
-			if childIsFrom, ok := model.PlacementChild(r.Type); ok {
-				child, parent := r.To, r.From
-				ci, pi, okC, okP := ti, fi, okT, okF
-				if childIsFrom {
-					child, parent = r.From, r.To
-					ci, pi, okC, okP = fi, ti, okF, okT
-				}
-				if child != parent && okC && okP && !ix.own[ci] {
-					re.child = append(re.child, ci)
-					re.parent = append(re.parent, pi)
-				}
-			}
-		}
-		if !okF || !ix.counted[fi] {
-			return true
-		}
-		if !okT || !ix.counted[ti] {
-			return true
-		}
-		ri, ok := relAt[r.Type]
-		if !ok {
-			ri = int32(len(re.relTypes)) // #nosec G115 -- relation types are a small registry
-			relAt[r.Type] = ri
-			re.relTypes = append(re.relTypes, r.Type)
-		}
-		re.from = append(re.from, fi)
-		re.to = append(re.to, ti)
-		re.rel = append(re.rel, ri)
+		appendRelation(rp, &re.relTypes, relAt, ix, opt, r)
 		return true
 	})
+	return re
+}
+
+// collectRelationsPartitioned walks the relation parts on several goroutines,
+// each producing its own relPart with a walk-local relation-type table, then
+// merges those tables into the global one in part order, remapping each
+// part's rel ids in place. Lookups race only on the read-only shards.
+func collectRelationsPartitioned(src partitionedStream, ix *streamIndex, opt Options) *relEdges {
+	parts := src.RelationParts()
+	workers := min(runtime.GOMAXPROCS(0), parts)
+	re := &relEdges{parts: make([]relPart, parts)}
+	partTypes := make([][]string, parts)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	// Sizing each part's triples up front (a relation yields at most one)
+	// keeps append from over-allocating, which would raise the peak.
+	counts := make([]int, parts)
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				p := int(next.Add(1)) - 1
+				if p >= parts {
+					return
+				}
+				src.RangeRelationPart(p, func(model.Relation) bool {
+					counts[p]++
+					return true
+				})
+			}
+		}()
+	}
+	wg.Wait()
+	for p := range re.parts {
+		re.parts[p].from = make([]int32, 0, counts[p])
+		re.parts[p].to = make([]int32, 0, counts[p])
+		re.parts[p].rel = make([]int32, 0, counts[p])
+	}
+	next.Store(0)
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				p := int(next.Add(1)) - 1
+				if p >= parts {
+					return
+				}
+				// Single writer per part: parts[p] and partTypes[p] are only
+				// touched by the goroutine that drew part p.
+				rp := &re.parts[p]
+				relAt := make(map[string]int32)
+				src.RangeRelationPart(p, func(r model.Relation) bool {
+					appendRelation(rp, &partTypes[p], relAt, ix, opt, r)
+					return true
+				})
+			}
+		}()
+	}
+	wg.Wait()
+	relAt := make(map[string]int32)
+	for p := range re.parts {
+		m := make([]int32, len(partTypes[p]))
+		for li, t := range partTypes[p] {
+			gi, ok := relAt[t]
+			if !ok {
+				gi = int32(len(re.relTypes)) // #nosec G115 -- relation types are a small registry
+				relAt[t] = gi
+				re.relTypes = append(re.relTypes, t)
+			}
+			m[li] = gi
+		}
+		rp := &re.parts[p]
+		for k := range rp.rel {
+			rp.rel[k] = m[rp.rel[k]]
+		}
+	}
 	return re
 }
 
@@ -294,7 +563,11 @@ func collectRelations(src Streamer, ix *streamIndex, opt Options) *relEdges {
 // the value inherited over placement edges, writing into ix.valueOf. It is
 // the same breadth-first layered walk as before, over CSR adjacency.
 func inheritIndexed(src Streamer, ix *streamIndex, re *relEdges) {
-	if len(re.child) == 0 {
+	nEdges := 0
+	for i := range re.parts {
+		nEdges += len(re.parts[i].child)
+	}
+	if nEdges == 0 {
 		return
 	}
 	n := int32(len(ix.ids)) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
@@ -303,28 +576,34 @@ func inheritIndexed(src Streamer, ix *streamIndex, re *relEdges) {
 	// The offset arrays double as fill cursors: after the prefix sum each
 	// slot holds the start of its row; the forward fill bumps it to the row's
 	// end, and a one-slot right shift restores standard CSR offsets — so no
-	// separate cursor array is needed per adjacency.
+	// separate cursor array is needed per adjacency. Filling part by part
+	// keeps the sequential edge order inside each CSR row.
 	pcOff := make([]int32, n+1)
 	cpOff := make([]int32, n+1)
-	for _, c := range re.child {
-		pcOff[c+1]++
-	}
-	for _, p := range re.parent {
-		cpOff[p+1]++
+	for i := range re.parts {
+		for _, c := range re.parts[i].child {
+			pcOff[c+1]++
+		}
+		for _, p := range re.parts[i].parent {
+			cpOff[p+1]++
+		}
 	}
 	for i := int32(0); i < n; i++ {
 		pcOff[i+1] += pcOff[i]
 		cpOff[i+1] += cpOff[i]
 	}
-	pcNodes := make([]int32, len(re.child))
-	cpNodes := make([]int32, len(re.parent))
-	for i, c := range re.child {
-		pcNodes[pcOff[c]] = re.parent[i]
-		pcOff[c]++
-	}
-	for i, p := range re.parent {
-		cpNodes[cpOff[p]] = re.child[i]
-		cpOff[p]++
+	pcNodes := make([]int32, nEdges)
+	cpNodes := make([]int32, nEdges)
+	for i := range re.parts {
+		part := &re.parts[i]
+		for k, c := range part.child {
+			pcNodes[pcOff[c]] = part.parent[k]
+			pcOff[c]++
+		}
+		for k, p := range part.parent {
+			cpNodes[cpOff[p]] = part.child[k]
+			cpOff[p]++
+		}
 	}
 	for i := n; i > 0; i-- {
 		pcOff[i] = pcOff[i-1]
@@ -393,7 +672,9 @@ func inheritIndexed(src Streamer, ix *streamIndex, re *relEdges) {
 // entity id plus flat slices for per-visit state, placement edges and
 // relation triples — never a copy of the entities or relations. Membership
 // is decided on the whole graph, whatever opt later counts, so an excluded
-// host still passes its value to what runs on it.
+// host still passes its value to what runs on it. When src is a
+// partitionedStream with unique entity ids, the walk is split into parts
+// that are processed on several goroutines without changing the result.
 func SummarizeStream(src Streamer, opt Options) Summary {
 	ix := indexStream(src, opt)
 	re := collectRelations(src, ix, opt)
@@ -447,18 +728,21 @@ func SummarizeStream(src Streamer, opt Options) Summary {
 
 	links := map[[2]string]map[string]int{}
 	totalRelations := 0
-	for k := range re.from {
-		totalRelations++
-		fv, tv := val(re.from[k]), val(re.to[k])
-		if fv == tv {
-			internal[fv]++
-			continue
+	for pi := range re.parts {
+		part := &re.parts[pi]
+		for k := range part.from {
+			totalRelations++
+			fv, tv := val(part.from[k]), val(part.to[k])
+			if fv == tv {
+				internal[fv]++
+				continue
+			}
+			pair := [2]string{fv, tv}
+			if links[pair] == nil {
+				links[pair] = map[string]int{}
+			}
+			links[pair][re.relTypes[part.rel[k]]]++
 		}
-		pair := [2]string{fv, tv}
-		if links[pair] == nil {
-			links[pair] = map[string]int{}
-		}
-		links[pair][re.relTypes[re.rel[k]]]++
 	}
 
 	return Assemble(opt.Key, byType, direct, internal, links, totalEntities, totalRelations)
