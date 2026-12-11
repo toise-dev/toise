@@ -356,6 +356,9 @@ func (g *Graph) putEntity(e model.Entity) {
 	hadOld := hadBody && !g.deleted[e.ID]
 	if hadOld {
 		g.resolve.remove(prev)
+		if prev.Type != e.Type {
+			delete(g.byType[prev.Type], e.ID)
+		}
 	}
 	if hadBody {
 		// Identity can drift without an explicit EntityIdentityChanged event

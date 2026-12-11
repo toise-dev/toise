@@ -75,6 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so it could evict a real tombstone and break the resurrection of that
   identity; snapshots also wrote it out as an entity with an empty id. Such
   a delete now changes nothing.
+- **An entity whose type changed was still counted and listed under its old
+  type.** The per-type index only ever gained ids, so `CountByType`,
+  `EntitiesOfType` and identity lookups by type kept the entity under every
+  type it had held. It now leaves its previous type's set when its type
+  changes.
 - **Lookup by identity fingerprint could miss or misdirect (#706).** When an
   entity changed identity through an event other than `identity_changed`,
   its old fingerprint kept pointing to it. And when two live entities shared
