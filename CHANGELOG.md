@@ -69,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Deleting an entity the projection does not hold no longer leaves a
+  phantom tombstone (#709).** A delete whose create had aged out of
+  retention, or of an id never seen, took a slot under the tombstone cap,
+  so it could evict a real tombstone and break the resurrection of that
+  identity; snapshots also wrote it out as an entity with an empty id. Such
+  a delete now changes nothing.
 - **An entity whose type changed was still counted and listed under its old
   type.** The per-type index only ever gained ids, so `CountByType`,
   `EntitiesOfType` and identity lookups by type kept the entity under every
