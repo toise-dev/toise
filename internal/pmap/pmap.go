@@ -1,5 +1,10 @@
 // Package pmap implements an immutable (persistent) hash map with structural
-// sharing, based on a bitmap-compressed hash array mapped trie (HAMT).
+// sharing, based on a compressed hash-array mapped prefix-tree (CHAMP).
+//
+// Key/value pairs are stored inline in the trie nodes (flat slices per node)
+// instead of one heap object per entry, so the number of objects the garbage
+// collector has to track grows with the number of nodes, not the number of
+// entries.
 //
 // Every operation returns a new Map and never mutates the receiver or any
 // node reachable from it. This allows a writer holding a lock to derive and
@@ -25,10 +30,7 @@ var seed = maphash.MakeSeed()
 
 const (
 	chunkBits = 5
-	chunkMask = uint32(1)<<chunkBits - 1
-	// Beyond this depth all 64 hash bits have been consumed (13*5 >= 64), so
-	// remaining collisions are resolved by comparing keys.
-	maxDepth = 13
+	chunkMask = uint64(1)<<chunkBits - 1
 )
 
 // editToken identifies one ownership epoch of a mutable map lineage. Nodes
@@ -39,7 +41,7 @@ type editToken struct{ _ byte }
 
 // Map is an immutable hash map. The zero value is a valid empty map.
 type Map[K ~string, V any] struct {
-	root node[K, V]
+	root *node[K, V]
 	n    int
 	// owner is nil for a regular (immutable or frozen) map: every write
 	// copies the path. It is non-nil for a map obtained from Mutable: nodes
@@ -50,38 +52,26 @@ type Map[K ~string, V any] struct {
 	hash func(string) uint64
 }
 
-type node[K ~string, V any] interface {
-	isNode()
-}
-
-// entry is a single key/value child stored directly in a parent's slot.
-type entry[K ~string, V any] struct {
-	key   K
-	val   V
-	hash  uint64
-	owner *editToken
-}
-
-func (*entry[K, V]) isNode() {}
-
-// bitmapNode maps 5-bit chunks of the hash to children. A set bit at position
-// i means a child exists for chunk i; children are stored in chunk order.
-type bitmapNode[K ~string, V any] struct {
-	bitmap   uint32
-	children []node[K, V]
+// node is one trie level. A set bit at position i in datamap means an inline
+// key/value pair exists for chunk i; a set bit in nodemap means a sub-node
+// exists for chunk i. Entries and children are stored in chunk order, so the
+// position of an entry is the population count of the map bits below it.
+type node[K ~string, V any] struct {
+	datamap uint32
+	nodemap uint32
+	keys    []K
+	vals    []V
+	// hashes caches each inline entry's full hash: when a different key
+	// lands on an occupied data slot, the two entries must be pushed one
+	// level down and re-split by their remaining hash bits, and the hash
+	// function is not available at that point.
+	hashes   []uint64
+	children []*node[K, V]
 	owner    *editToken
+	// collision is set when every entry shares the same full 64-bit hash;
+	// datamap, nodemap and children are unused in that case.
+	collision bool
 }
-
-func (*bitmapNode[K, V]) isNode() {}
-
-// collisionNode holds entries whose hashes agree on every chunk; they are
-// disambiguated by key comparison.
-type collisionNode[K ~string, V any] struct {
-	entries []entry[K, V]
-	owner   *editToken
-}
-
-func (*collisionNode[K, V]) isNode() {}
 
 func newWithHash[K ~string, V any](h func(string) uint64) Map[K, V] {
 	return Map[K, V]{hash: h}
@@ -124,38 +114,69 @@ func (m Map[K, V]) Freeze() Map[K, V] {
 }
 
 func chunk(h uint64, depth int) uint32 {
-	return uint32(h >> (chunkBits * depth) & uint64(chunkMask))
+	return uint32(h >> (chunkBits * depth) & chunkMask)
+}
+
+// clone returns a copy of n bound to ownership own. The backing arrays are
+// always fresh: a node carrying a live edit token may be edited in place
+// later, and no backing array may be shared between two versions of which
+// either can still be written to.
+func (n *node[K, V]) clone(own *editToken) *node[K, V] {
+	return &node[K, V]{
+		datamap:   n.datamap,
+		nodemap:   n.nodemap,
+		keys:      slices.Clone(n.keys),
+		vals:      slices.Clone(n.vals),
+		hashes:    slices.Clone(n.hashes),
+		children:  slices.Clone(n.children),
+		owner:     own,
+		collision: n.collision,
+	}
+}
+
+func insertAt[T any](s []T, i int, v T) []T {
+	var zero T
+	s = append(s, zero)
+	copy(s[i+1:], s[i:])
+	s[i] = v
+	return s
+}
+
+func removeAt[T any](s []T, i int) []T {
+	copy(s[i:], s[i+1:])
+	var zero T
+	s[len(s)-1] = zero
+	return s[:len(s)-1]
 }
 
 // Get returns the value stored for k.
-func (m Map[K, V]) Get(k K) (V, bool) {
+func (m Map[K, V]) Get(k K) (v V, ok bool) {
 	h := m.hashKey(string(k))
 	n := m.root
-	var zero V
-	for depth := 0; ; depth++ {
-		switch t := n.(type) {
-		case nil:
-			return zero, false
-		case *entry[K, V]:
-			if t.hash == h && t.key == k {
-				return t.val, true
-			}
-			return zero, false
-		case *collisionNode[K, V]:
-			for i := range t.entries {
-				if t.entries[i].key == k {
-					return t.entries[i].val, true
+	for depth := 0; n != nil; depth++ {
+		if n.collision {
+			for i := range n.keys {
+				if n.keys[i] == k {
+					return n.vals[i], true
 				}
 			}
-			return zero, false
-		case *bitmapNode[K, V]:
-			bit := uint32(1) << chunk(h, depth)
-			if t.bitmap&bit == 0 {
-				return zero, false
-			}
-			n = t.children[bits.OnesCount32(t.bitmap&(bit-1))]
+			return v, false
 		}
+		bit := uint32(1) << chunk(h, depth)
+		if n.datamap&bit != 0 {
+			i := bits.OnesCount32(n.datamap & (bit - 1))
+			if n.hashes[i] == h && n.keys[i] == k {
+				return n.vals[i], true
+			}
+			return v, false
+		}
+		if n.nodemap&bit != 0 {
+			n = n.children[bits.OnesCount32(n.nodemap&(bit-1))]
+			continue
+		}
+		return v, false
 	}
+	return v, false
 }
 
 // Set returns a new map with k bound to v. On a map with a nil owner (the
@@ -168,95 +189,145 @@ func (m Map[K, V]) Set(k K, v V) Map[K, V] {
 	return Map[K, V]{root: root, n: m.n + delta, owner: m.owner, hash: m.hash}
 }
 
-func setNode[K ~string, V any](n node[K, V], k K, v V, h uint64, depth int, own *editToken) (out node[K, V], delta int) {
-	switch t := n.(type) {
-	case nil:
-		return &entry[K, V]{key: k, val: v, hash: h, owner: own}, 1
-	case *entry[K, V]:
-		if t.key == k {
-			if own != nil && t.owner == own {
-				t.val = v
-				return t, 0
-			}
-			return &entry[K, V]{key: k, val: v, hash: h, owner: own}, 0
-		}
-		return combine(t, &entry[K, V]{key: k, val: v, hash: h, owner: own}, depth, own), 1
-	case *collisionNode[K, V]:
-		for i := range t.entries {
-			if t.entries[i].key == k {
-				if own != nil && t.owner == own {
-					t.entries[i].val = v
-					return t, 0
-				}
-				entries := slices.Clone(t.entries)
-				entries[i].val = v
-				return &collisionNode[K, V]{entries: entries, owner: own}, 0
-			}
-		}
-		if own != nil && t.owner == own {
-			// In-place growth: append reuses the existing backing array
-			// when capacity allows, otherwise allocates for this node only.
-			t.entries = append(t.entries, entry[K, V]{key: k, val: v, hash: h, owner: own})
-			return t, 1
-		}
-		entries := make([]entry[K, V], 0, len(t.entries)+1)
-		entries = append(entries, t.entries...)
-		entries = append(entries, entry[K, V]{key: k, val: v, hash: h, owner: own})
-		return &collisionNode[K, V]{entries: entries, owner: own}, 1
-	case *bitmapNode[K, V]:
-		bit := uint32(1) << chunk(h, depth)
-		idx := bits.OnesCount32(t.bitmap & (bit - 1))
-		if t.bitmap&bit == 0 {
-			if own != nil && t.owner == own {
-				if cap(t.children) > len(t.children) {
-					t.children = t.children[:len(t.children)+1]
-					copy(t.children[idx+1:], t.children[idx:])
-				} else {
-					children := make([]node[K, V], len(t.children)+1)
-					copy(children, t.children[:idx])
-					copy(children[idx+1:], t.children[idx:])
-					t.children = children
-				}
-				t.children[idx] = &entry[K, V]{key: k, val: v, hash: h, owner: own}
-				t.bitmap |= bit
-				return t, 1
-			}
-			children := make([]node[K, V], len(t.children)+1)
-			copy(children, t.children[:idx])
-			children[idx] = &entry[K, V]{key: k, val: v, hash: h, owner: own}
-			copy(children[idx+1:], t.children[idx:])
-			return &bitmapNode[K, V]{bitmap: t.bitmap | bit, children: children, owner: own}, 1
-		}
-		child, delta := setNode(t.children[idx], k, v, h, depth+1, own)
-		if own != nil && t.owner == own {
-			t.children[idx] = child
-			return t, delta
-		}
-		children := slices.Clone(t.children)
-		children[idx] = child
-		return &bitmapNode[K, V]{bitmap: t.bitmap, children: children, owner: own}, delta
+func setNode[K ~string, V any](n *node[K, V], k K, v V, h uint64, depth int, own *editToken) (out *node[K, V], delta int) {
+	if n == nil {
+		return &node[K, V]{
+			datamap: uint32(1) << chunk(h, depth),
+			keys:    []K{k},
+			vals:    []V{v},
+			hashes:  []uint64{h},
+			owner:   own,
+		}, 1
 	}
-	return n, 0
+	owned := own != nil && n.owner == own
+	if n.collision {
+		for i := range n.keys {
+			if n.keys[i] != k {
+				continue
+			}
+			if owned {
+				n.vals[i] = v
+				return n, 0
+			}
+			c := n.clone(own)
+			c.vals[i] = v
+			return c, 0
+		}
+		if owned {
+			n.keys = append(n.keys, k)
+			n.vals = append(n.vals, v)
+			n.hashes = append(n.hashes, h)
+			return n, 1
+		}
+		c := n.clone(own)
+		c.keys = append(c.keys, k)
+		c.vals = append(c.vals, v)
+		c.hashes = append(c.hashes, h)
+		return c, 1
+	}
+	bit := uint32(1) << chunk(h, depth)
+	if n.datamap&bit != 0 {
+		i := bits.OnesCount32(n.datamap & (bit - 1))
+		if n.keys[i] == k {
+			if owned {
+				n.vals[i] = v
+				return n, 0
+			}
+			c := n.clone(own)
+			c.vals[i] = v
+			return c, 0
+		}
+		// A different key occupies the slot: push both entries one level
+		// down and re-split them by the remaining hash bits.
+		sub := split(n.keys[i], n.vals[i], n.hashes[i], k, v, h, depth+1, own)
+		if owned {
+			target := n
+			target.keys = removeAt(target.keys, i)
+			target.vals = removeAt(target.vals, i)
+			target.hashes = removeAt(target.hashes, i)
+			target.datamap &^= bit
+			j := bits.OnesCount32(target.nodemap & (bit - 1))
+			target.children = insertAt(target.children, j, sub)
+			target.nodemap |= bit
+			return target, 1
+		}
+		c := n.clone(own)
+		c.keys = removeAt(c.keys, i)
+		c.vals = removeAt(c.vals, i)
+		c.hashes = removeAt(c.hashes, i)
+		c.datamap &^= bit
+		j := bits.OnesCount32(c.nodemap & (bit - 1))
+		c.children = insertAt(c.children, j, sub)
+		c.nodemap |= bit
+		return c, 1
+	}
+	if n.nodemap&bit != 0 {
+		i := bits.OnesCount32(n.nodemap & (bit - 1))
+		child, delta := setNode(n.children[i], k, v, h, depth+1, own)
+		if child == n.children[i] {
+			return n, delta
+		}
+		if owned {
+			n.children[i] = child
+			return n, delta
+		}
+		c := n.clone(own)
+		c.children[i] = child
+		return c, delta
+	}
+	// The slot is free: store the pair inline.
+	i := bits.OnesCount32(n.datamap & (bit - 1))
+	if owned {
+		n.keys = insertAt(n.keys, i, k)
+		n.vals = insertAt(n.vals, i, v)
+		n.hashes = insertAt(n.hashes, i, h)
+		n.datamap |= bit
+		return n, 1
+	}
+	c := n.clone(own)
+	c.keys = insertAt(c.keys, i, k)
+	c.vals = insertAt(c.vals, i, v)
+	c.hashes = insertAt(c.hashes, i, h)
+	c.datamap |= bit
+	return c, 1
 }
 
-// combine merges two entries whose hashes agree on all chunks below depth.
-func combine[K ~string, V any](a, b *entry[K, V], depth int, own *editToken) node[K, V] {
-	if depth == maxDepth {
-		return &collisionNode[K, V]{entries: []entry[K, V]{*a, *b}, owner: own}
+// split builds the sub-node that disambiguates two entries whose hashes agree
+// on every chunk below depth. Equal full hashes can never be separated, so
+// they yield a collision node; otherwise the recursion ends because all 64
+// hash bits are consumed by the first 13 levels.
+func split[K ~string, V any](k1 K, v1 V, h1 uint64, k2 K, v2 V, h2 uint64, depth int, own *editToken) *node[K, V] {
+	if h1 == h2 {
+		return &node[K, V]{
+			keys:      []K{k1, k2},
+			vals:      []V{v1, v2},
+			hashes:    []uint64{h1, h2},
+			owner:     own,
+			collision: true,
+		}
 	}
-	ca, cb := chunk(a.hash, depth), chunk(b.hash, depth)
-	if ca == cb {
-		return &bitmapNode[K, V]{
-			bitmap:   uint32(1) << ca,
-			children: []node[K, V]{combine(a, b, depth+1, own)},
+	c1, c2 := chunk(h1, depth), chunk(h2, depth)
+	if c1 == c2 {
+		return &node[K, V]{
+			nodemap:  uint32(1) << c1,
+			children: []*node[K, V]{split(k1, v1, h1, k2, v2, h2, depth+1, own)},
 			owner:    own,
 		}
 	}
-	bm := uint32(1)<<ca | uint32(1)<<cb
-	if ca < cb {
-		return &bitmapNode[K, V]{bitmap: bm, children: []node[K, V]{a, b}, owner: own}
+	// Entries are stored in chunk order, as popcount-based indexing relies on.
+	if c1 > c2 {
+		k1, k2 = k2, k1
+		v1, v2 = v2, v1
+		h1, h2 = h2, h1
+		c1, c2 = c2, c1
 	}
-	return &bitmapNode[K, V]{bitmap: bm, children: []node[K, V]{b, a}, owner: own}
+	return &node[K, V]{
+		datamap: uint32(1)<<c1 | uint32(1)<<c2,
+		keys:    []K{k1, k2},
+		vals:    []V{v1, v2},
+		hashes:  []uint64{h1, h2},
+		owner:   own,
+	}
 }
 
 // Delete returns a new map without k. If k is absent, the receiver itself is
@@ -265,91 +336,104 @@ func combine[K ~string, V any](a, b *entry[K, V], depth int, own *editToken) nod
 // returned map keeps the same owner.
 func (m Map[K, V]) Delete(k K) Map[K, V] {
 	h := m.hashKey(string(k))
-	root, delta := deleteNode[K, V](m.root, k, h, 0, m.owner)
+	root, delta := deleteNode(m.root, k, h, 0, m.owner)
 	if delta == 0 {
 		return m
 	}
 	return Map[K, V]{root: root, n: m.n + delta, owner: m.owner, hash: m.hash}
 }
 
-func deleteNode[K ~string, V any](n node[K, V], k K, h uint64, depth int, own *editToken) (out node[K, V], delta int) {
-	switch t := n.(type) {
-	case nil:
+func deleteNode[K ~string, V any](n *node[K, V], k K, h uint64, depth int, own *editToken) (out *node[K, V], delta int) {
+	if n == nil {
 		return nil, 0
-	case *entry[K, V]:
-		if t.hash == h && t.key == k {
-			return nil, -1
-		}
-		return t, 0
-	case *collisionNode[K, V]:
-		for i := range t.entries {
-			if t.entries[i].key != k {
+	}
+	owned := own != nil && n.owner == own
+	if n.collision {
+		for i := range n.keys {
+			if n.keys[i] != k {
 				continue
 			}
-			if len(t.entries) == 2 {
-				other := t.entries[1-i]
-				return &entry[K, V]{key: other.key, val: other.val, hash: other.hash, owner: own}, -1
-			}
-			if own != nil && t.owner == own {
-				copy(t.entries[i:], t.entries[i+1:])
-				t.entries[len(t.entries)-1] = entry[K, V]{}
-				t.entries = t.entries[:len(t.entries)-1]
-				return t, -1
-			}
-			entries := make([]entry[K, V], 0, len(t.entries)-1)
-			entries = append(entries, t.entries[:i]...)
-			entries = append(entries, t.entries[i+1:]...)
-			return &collisionNode[K, V]{entries: entries, owner: own}, -1
-		}
-		return t, 0
-	case *bitmapNode[K, V]:
-		bit := uint32(1) << chunk(h, depth)
-		if t.bitmap&bit == 0 {
-			return t, 0
-		}
-		idx := bits.OnesCount32(t.bitmap & (bit - 1))
-		child, delta := deleteNode[K, V](t.children[idx], k, h, depth+1, own)
-		if delta == 0 {
-			return t, 0
-		}
-		owned := own != nil && t.owner == own
-		if child == nil {
-			if len(t.children) == 1 {
-				return nil, -1
+			if len(n.keys) == 2 {
+				// A single leftover entry becomes a regular inline node so
+				// the parent can fold it into itself (canonical form).
+				other := 1 - i
+				return &node[K, V]{
+					datamap: uint32(1) << chunk(h, depth),
+					keys:    []K{n.keys[other]},
+					vals:    []V{n.vals[other]},
+					hashes:  []uint64{n.hashes[other]},
+					owner:   own,
+				}, -1
 			}
 			if owned {
-				copy(t.children[idx:], t.children[idx+1:])
-				t.children[len(t.children)-1] = nil
-				t.children = t.children[:len(t.children)-1]
-				t.bitmap &^= bit
-				return t, -1
+				n.keys = removeAt(n.keys, i)
+				n.vals = removeAt(n.vals, i)
+				n.hashes = removeAt(n.hashes, i)
+				return n, -1
 			}
-			children := make([]node[K, V], 0, len(t.children)-1)
-			children = append(children, t.children[:idx]...)
-			children = append(children, t.children[idx+1:]...)
-			return &bitmapNode[K, V]{bitmap: t.bitmap &^ bit, children: children, owner: own}, -1
+			c := n.clone(own)
+			c.keys = removeAt(c.keys, i)
+			c.vals = removeAt(c.vals, i)
+			c.hashes = removeAt(c.hashes, i)
+			return c, -1
+		}
+		return n, 0
+	}
+	bit := uint32(1) << chunk(h, depth)
+	if n.datamap&bit != 0 {
+		i := bits.OnesCount32(n.datamap & (bit - 1))
+		if n.keys[i] != k {
+			return n, 0
+		}
+		if len(n.keys) == 1 && len(n.children) == 0 {
+			return nil, -1
 		}
 		if owned {
-			t.children[idx] = child
-			// Collapse a node left with a single entry child so the
-			// structure stays canonical enough; Get still works because
-			// entries are matched by key regardless of depth. The caller
-			// replaces this node's slot with the returned entry.
-			if len(t.children) == 1 {
-				if e, ok := child.(*entry[K, V]); ok {
-					return e, -1
-				}
-			}
-			return t, -1
+			n.keys = removeAt(n.keys, i)
+			n.vals = removeAt(n.vals, i)
+			n.hashes = removeAt(n.hashes, i)
+			n.datamap &^= bit
+			return n, -1
 		}
-		children := slices.Clone(t.children)
-		children[idx] = child
-		if len(children) == 1 {
-			if e, ok := children[0].(*entry[K, V]); ok {
-				return e, -1
-			}
+		c := n.clone(own)
+		c.keys = removeAt(c.keys, i)
+		c.vals = removeAt(c.vals, i)
+		c.hashes = removeAt(c.hashes, i)
+		c.datamap &^= bit
+		return c, -1
+	}
+	if n.nodemap&bit != 0 {
+		i := bits.OnesCount32(n.nodemap & (bit - 1))
+		child, delta := deleteNode(n.children[i], k, h, depth+1, own)
+		if delta == 0 {
+			return n, 0
 		}
-		return &bitmapNode[K, V]{bitmap: t.bitmap, children: children, owner: own}, -1
+		target := n
+		if !owned {
+			target = n.clone(own)
+		}
+		if child == nil {
+			target.children = removeAt(target.children, i)
+			target.nodemap &^= bit
+			if len(target.children) == 0 && len(target.keys) == 0 {
+				return nil, -1
+			}
+			return target, -1
+		}
+		if len(child.keys) == 1 && len(child.children) == 0 && !child.collision {
+			// Fold a sub-node left with a single entry back into this node
+			// so the structure stays canonical.
+			target.children = removeAt(target.children, i)
+			target.nodemap &^= bit
+			j := bits.OnesCount32(target.datamap & (bit - 1))
+			target.keys = insertAt(target.keys, j, child.keys[0])
+			target.vals = insertAt(target.vals, j, child.vals[0])
+			target.hashes = insertAt(target.hashes, j, child.hashes[0])
+			target.datamap |= bit
+			return target, -1
+		}
+		target.children[i] = child
+		return target, -1
 	}
 	return n, 0
 }
@@ -360,26 +444,19 @@ func (m Map[K, V]) Range(fn func(k K, v V) bool) {
 	rangeNode(m.root, fn)
 }
 
-func rangeNode[K ~string, V any](n node[K, V], fn func(K, V) bool) bool {
-	switch t := n.(type) {
-	case nil:
+func rangeNode[K ~string, V any](n *node[K, V], fn func(K, V) bool) bool {
+	if n == nil {
 		return true
-	case *entry[K, V]:
-		return fn(t.key, t.val)
-	case *collisionNode[K, V]:
-		for i := range t.entries {
-			if !fn(t.entries[i].key, t.entries[i].val) {
-				return false
-			}
+	}
+	for i := range n.keys {
+		if !fn(n.keys[i], n.vals[i]) {
+			return false
 		}
-		return true
-	case *bitmapNode[K, V]:
-		for _, c := range t.children {
-			if !rangeNode(c, fn) {
-				return false
-			}
+	}
+	for _, c := range n.children {
+		if !rangeNode(c, fn) {
+			return false
 		}
-		return true
 	}
 	return true
 }
