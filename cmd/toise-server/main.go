@@ -121,6 +121,7 @@ func main() {
 	storeCfg.AcceptUnknownTypes = cfg.AcceptUnknownTypes
 
 	logger := slog.New(cfg.NewLogHandler(os.Stderr))
+	applyDefaultMemoryLimit(defaultMemEnv(), logger)
 	load := func() (config.Config, error) { return config.Load(os.Args[1:], os.Getenv) }
 	if err := runReloadable(cfg, storeCfg, logger, load); err != nil {
 		logger.Error("server failed", "err", err)
