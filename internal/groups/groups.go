@@ -695,7 +695,8 @@ func SummarizeStream(src Streamer, opt Options) Summary {
 	totalEntities := 0
 	if ix.visitEnt == nil {
 		// Fast path (unique ids): one visit per index, so walk indices.
-		for i := int32(0); i < int32(len(ix.ids)); i++ {
+		n := int32(len(ix.ids)) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
+		for i := int32(0); i < n; i++ {
 			if !ix.counted[i] {
 				continue
 			}
