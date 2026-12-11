@@ -45,6 +45,16 @@ type Summary struct {
 	Links          []Link
 }
 
+// Streamer exposes a graph as walkable in place. RangeEntities and
+// RangeRelations visit every live entity and every relation once, in any
+// order, stopping early when fn returns false; Entity answers a live entity
+// by id.
+type Streamer interface {
+	RangeEntities(fn func(model.Entity) bool)
+	RangeRelations(fn func(model.Relation) bool)
+	Entity(id model.EntityID) (model.Entity, bool)
+}
+
 func sortedTypeCounts(tc map[string]int) []TypeCount {
 	out := make([]TypeCount, 0, len(tc))
 	for t, c := range tc {
@@ -111,50 +121,52 @@ func (o Options) counted(e model.Entity) bool {
 	return !excluded
 }
 
-// groupValues returns each entity's group value and the set of entities that
-// carry it themselves. Membership is decided on the whole graph, whatever is
-// later counted, so an excluded host still passes its value to what runs on it.
-func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relation, opt Options) (values map[model.EntityID]string, own map[model.EntityID]bool) {
-	values = make(map[model.EntityID]string, len(byID))
-	own = make(map[model.EntityID]bool, len(byID))
-	for id, e := range byID {
-		if v, ok := e.GroupValue(opt.Key); ok {
-			values[id] = v
-			own[id] = true
-		}
-	}
-	if !opt.Inherit {
-		return values, own
-	}
+// groupState is the group value an entity ends up in; own marks entities
+// that carry the value themselves rather than inheriting it.
+type groupState struct {
+	value string
+	own   bool
+}
 
+// inheritValues settles, for every live entity without a value of its own,
+// the value inherited over placement edges, adding entries to state. The
+// adjacency and fingerprints are keyed by entity id only, so no entity is
+// copied while walking.
+func inheritValues(src Streamer, state map[model.EntityID]groupState) {
 	parents := map[model.EntityID][]model.EntityID{}
 	children := map[model.EntityID][]model.EntityID{}
-	for _, r := range relations {
+	src.RangeRelations(func(r model.Relation) bool {
 		childIsFrom, ok := model.PlacementChild(r.Type)
 		if !ok {
-			continue
+			return true
 		}
 		child, parent := r.To, r.From
 		if childIsFrom {
 			child, parent = r.From, r.To
 		}
-		if child == parent || own[child] {
-			continue
+		if child == parent {
+			return true
 		}
-		if _, ok := byID[child]; !ok {
-			continue
+		if gs, has := state[child]; has && gs.own {
+			return true
 		}
-		if _, ok := byID[parent]; !ok {
-			continue
+		if _, live := src.Entity(child); !live {
+			return true
+		}
+		if _, live := src.Entity(parent); !live {
+			return true
 		}
 		parents[child] = append(parents[child], parent)
 		children[parent] = append(children[parent], child)
-	}
+		return true
+	})
 	hash := make(map[model.EntityID]string, len(parents))
 	for _, ps := range parents {
 		for _, p := range ps {
 			if _, done := hash[p]; !done {
-				hash[p] = byID[p].IdentityHash()
+				if pe, live := src.Entity(p); live {
+					hash[p] = pe.IdentityHash()
+				}
 			}
 		}
 	}
@@ -164,15 +176,15 @@ func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relatio
 	// parents already hold a value then, the smallest fingerprint winning. The
 	// layers make the answer independent of map order, and every child and
 	// every placement edge is visited once, cycles included.
-	frontier := make([]model.EntityID, 0, len(values))
-	for id := range values {
+	frontier := make([]model.EntityID, 0, len(state))
+	for id := range state {
 		frontier = append(frontier, id)
 	}
 	for len(frontier) > 0 {
 		reached := map[model.EntityID]struct{}{}
 		for _, p := range frontier {
 			for _, c := range children[p] {
-				if _, has := values[c]; !has {
+				if _, has := state[c]; !has {
 					reached[c] = struct{}{}
 				}
 			}
@@ -181,20 +193,122 @@ func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relatio
 		for c := range reached {
 			best, bestValue := "", ""
 			for _, p := range parents[c] {
-				v, ok := values[p]
+				gs, ok := state[p]
 				if ok && (best == "" || hash[p] < best) {
-					best, bestValue = hash[p], v
+					best, bestValue = hash[p], gs.value
 				}
 			}
 			settled[c] = bestValue
 		}
 		frontier = frontier[:0]
 		for c, v := range settled {
-			values[c] = v
+			state[c] = groupState{value: v}
 			frontier = append(frontier, c)
 		}
 	}
-	return values, own
+}
+
+// SummarizeStream returns exactly what Summarize returns for the same graph,
+// walking src in place. Its working state is one entry per entity that has or
+// inherits a value, the placement adjacency, and the counters — never a copy
+// of the entities or relations. Membership is decided on the whole graph,
+// whatever opt later counts, so an excluded host still passes its value to
+// what runs on it.
+func SummarizeStream(src Streamer, opt Options) Summary {
+	state := make(map[model.EntityID]groupState)
+	src.RangeEntities(func(e model.Entity) bool {
+		if v, ok := e.GroupValue(opt.Key); ok {
+			state[e.ID] = groupState{value: v, own: true}
+		}
+		return true
+	})
+	if opt.Inherit {
+		inheritValues(src, state)
+	}
+
+	byType := map[string]map[string]int{}
+	direct := map[string]int{}
+	internal := map[string]int{}
+	totalEntities := 0
+	src.RangeEntities(func(e model.Entity) bool {
+		if !opt.counted(e) {
+			return true
+		}
+		v := state[e.ID].value
+		if byType[v] == nil {
+			byType[v] = map[string]int{}
+		}
+		byType[v][model.PublicType(e.Type)]++
+		if state[e.ID].own {
+			direct[v]++
+		}
+		totalEntities++
+		return true
+	})
+
+	links := map[[2]string]map[string]int{}
+	totalRelations := 0
+	src.RangeRelations(func(r model.Relation) bool {
+		from, okFrom := src.Entity(r.From)
+		if !okFrom || !opt.counted(from) {
+			return true
+		}
+		to, okTo := src.Entity(r.To)
+		if !okTo || !opt.counted(to) {
+			return true
+		}
+		totalRelations++
+		fv, tv := state[r.From].value, state[r.To].value
+		if fv == tv {
+			internal[fv]++
+			return true
+		}
+		k := [2]string{fv, tv}
+		if links[k] == nil {
+			links[k] = map[string]int{}
+		}
+		links[k][r.Type]++
+		return true
+	})
+
+	return Assemble(opt.Key, byType, direct, internal, links, totalEntities, totalRelations)
+}
+
+// sliceSource adapts the legacy slice API to Streamer. Building byID once is
+// acceptable only on this path: the caller already holds the copies.
+type sliceSource struct {
+	entities  []model.Entity
+	relations []model.Relation
+	byID      map[model.EntityID]model.Entity
+}
+
+func newSliceSource(entities []model.Entity, relations []model.Relation) *sliceSource {
+	byID := make(map[model.EntityID]model.Entity, len(entities))
+	for _, e := range entities {
+		byID[e.ID] = e
+	}
+	return &sliceSource{entities: entities, relations: relations, byID: byID}
+}
+
+func (s *sliceSource) RangeEntities(fn func(model.Entity) bool) {
+	for _, e := range s.entities {
+		if !fn(e) {
+			return
+		}
+	}
+}
+
+func (s *sliceSource) RangeRelations(fn func(model.Relation) bool) {
+	for _, r := range s.relations {
+		if !fn(r) {
+			return
+		}
+	}
+}
+
+func (s *sliceSource) Entity(id model.EntityID) (model.Entity, bool) {
+	e, ok := s.byID[id]
+	return e, ok
 }
 
 // Summarize groups the live entities of a graph by opt.Key and counts the
@@ -202,53 +316,7 @@ func groupValues(byID map[model.EntityID]model.Entity, relations []model.Relatio
 // TotalEntities; every InternalRelations and Link Count adds up to
 // TotalRelations.
 func Summarize(entities []model.Entity, relations []model.Relation, opt Options) Summary {
-	byID := make(map[model.EntityID]model.Entity, len(entities))
-	for _, e := range entities {
-		byID[e.ID] = e
-	}
-	values, own := groupValues(byID, relations, opt)
-
-	byType := map[string]map[string]int{}
-	direct := map[string]int{}
-	internal := map[string]int{}
-	totalEntities := 0
-	for _, e := range entities {
-		if !opt.counted(e) {
-			continue
-		}
-		v := values[e.ID]
-		if byType[v] == nil {
-			byType[v] = map[string]int{}
-		}
-		byType[v][model.PublicType(e.Type)]++
-		if own[e.ID] {
-			direct[v]++
-		}
-		totalEntities++
-	}
-
-	links := map[[2]string]map[string]int{}
-	totalRelations := 0
-	for _, r := range relations {
-		from, okFrom := byID[r.From]
-		to, okTo := byID[r.To]
-		if !okFrom || !okTo || !opt.counted(from) || !opt.counted(to) {
-			continue
-		}
-		totalRelations++
-		fv, tv := values[r.From], values[r.To]
-		if fv == tv {
-			internal[fv]++
-			continue
-		}
-		k := [2]string{fv, tv}
-		if links[k] == nil {
-			links[k] = map[string]int{}
-		}
-		links[k][r.Type]++
-	}
-
-	return Assemble(opt.Key, byType, direct, internal, links, totalEntities, totalRelations)
+	return SummarizeStream(newSliceSource(entities, relations), opt)
 }
 
 // Source is the graph a summary is read from.
@@ -264,7 +332,8 @@ type Counted interface {
 }
 
 // SummarizeFrom answers from the counters when the source keeps them for these
-// options, and otherwise lists the whole graph.
+// options, and otherwise streams the graph when it can, listing the whole
+// graph only as a last resort.
 func SummarizeFrom(src Source, opt Options) Summary {
 	if c, ok := src.(Counted); ok {
 		if s, ok := c.GroupSummaryCounted(opt); ok {
@@ -273,6 +342,9 @@ func SummarizeFrom(src Source, opt Options) Summary {
 	}
 	if l, ok := src.(interface{ Listing() Source }); ok {
 		src = l.Listing()
+	}
+	if s, ok := src.(Streamer); ok {
+		return SummarizeStream(s, opt)
 	}
 	return Summarize(src.ListEntities(""), src.ListRelations("", "", ""), opt)
 }

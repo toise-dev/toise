@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Group summaries walk the graph snapshot in place.** A summary that the
+  ingestion counters cannot answer, inheritance included, no longer copies
+  every entity and relation into lists first: it ranges the immutable
+  snapshot and keeps only one small entry per grouped entity and the
+  placement edges. With the key spelling no longer copying the governance
+  table per entity, a summary with inheritance over one million entities
+  allocates 0.6 GB instead of 2.0 GB and runs about twice as fast.
 - **Long listings read a snapshot and no longer block ingestion at all.** The
   projection keeps an immutable copy of the live entities, the relations and
   the fingerprint index, kept up to date by each applied event and published

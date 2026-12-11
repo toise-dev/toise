@@ -1,0 +1,26 @@
+package projection
+
+import (
+	"github.com/toise-dev/toise/internal/groups"
+	"github.com/toise-dev/toise/internal/model"
+)
+
+var _ groups.Streamer = (*ScanView)(nil)
+
+// RangeEntities walks the snapshot's entities in place; no copy of the graph
+// is made, so summaries of very large graphs stay affordable.
+func (v *ScanView) RangeEntities(fn func(model.Entity) bool) {
+	v.ents.Range(func(_ model.EntityID, e model.Entity) bool {
+		return fn(e)
+	})
+}
+
+func (v *ScanView) RangeRelations(fn func(model.Relation) bool) {
+	v.rels.Range(func(_ model.RelationID, r model.Relation) bool {
+		return fn(r)
+	})
+}
+
+func (v *ScanView) Entity(id model.EntityID) (model.Entity, bool) {
+	return v.ents.Get(id)
+}
