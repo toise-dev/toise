@@ -19,16 +19,13 @@ var scanRelationTypes = []string{"depends_on", "connects_to"}
 // from the graph maps, as the reference the snapshot must match.
 func refListEntities(g *Graph, typ string) []model.Entity {
 	g.mu.RLock()
-	out := make([]model.Entity, 0, len(g.entities))
-	for id, e := range g.entities {
-		if g.deleted[id] {
-			continue
+	out := make([]model.Entity, 0, g.st.ents.Len())
+	g.st.ents.Range(func(_ model.EntityID, e model.Entity) bool {
+		if typ == "" || e.Type == typ {
+			out = append(out, e)
 		}
-		if typ != "" && e.Type != typ {
-			continue
-		}
-		out = append(out, e)
-	}
+		return true
+	})
 	g.mu.RUnlock()
 
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -43,17 +40,14 @@ func refListEntitiesByFingerprint(g *Graph, typ string) []model.Entity {
 		e  model.Entity
 	}
 	g.mu.RLock()
-	keys := make([]keyed, 0, len(g.byHash))
-	for fp, id := range g.byHash {
-		if g.deleted[id] {
-			continue
+	keys := make([]keyed, 0, g.st.fps.Len())
+	g.st.fps.Range(func(fp string, id model.EntityID) bool {
+		e, ok := g.liveEntity(id)
+		if ok && (typ == "" || e.Type == typ) {
+			keys = append(keys, keyed{fp: fp, e: e})
 		}
-		e, ok := g.entities[id]
-		if !ok || (typ != "" && e.Type != typ) {
-			continue
-		}
-		keys = append(keys, keyed{fp: fp, e: e})
-	}
+		return true
+	})
 	g.mu.RUnlock()
 
 	sort.Slice(keys, func(i, j int) bool { return keys[i].fp < keys[j].fp })
@@ -69,19 +63,13 @@ func refListEntitiesByFingerprint(g *Graph, typ string) []model.Entity {
 // straight from the graph maps.
 func refListRelations(g *Graph, typ string, from, to model.EntityID) []model.Relation {
 	g.mu.RLock()
-	out := make([]model.Relation, 0, len(g.relations))
-	for _, r := range g.relations {
-		if typ != "" && r.Type != typ {
-			continue
+	out := make([]model.Relation, 0, g.st.rels.Len())
+	g.st.rels.Range(func(_ model.RelationID, r model.Relation) bool {
+		if (typ == "" || r.Type == typ) && (from == "" || r.From == from) && (to == "" || r.To == to) {
+			out = append(out, r)
 		}
-		if from != "" && r.From != from {
-			continue
-		}
-		if to != "" && r.To != to {
-			continue
-		}
-		out = append(out, r)
-	}
+		return true
+	})
 	g.mu.RUnlock()
 
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

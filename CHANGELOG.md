@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The projection keeps one copy of the graph instead of two.** The
+  persistent maps that serve lock-free snapshots are now the only store of
+  live entities, relations and the fingerprint index; the Go maps that
+  duplicated them are gone. Heap per entity falls below its level before
+  the snapshot work (1,248 bytes against 1,427 at one million entities),
+  and counting live entities no longer walks the whole graph.
 - **Group summaries walk the graph snapshot in place.** A summary that the
   ingestion counters cannot answer, inheritance included, no longer copies
   every entity and relation into lists first: it ranges the immutable

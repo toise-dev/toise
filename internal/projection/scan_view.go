@@ -8,12 +8,13 @@ import (
 	"github.com/toise-dev/toise/internal/pmap"
 )
 
-// scanState is the writer-side working version of the scan snapshot. It is
-// mutated only while g.mu is held for writing. fps mirrors g.byHash
-// (fingerprint -> entity id) so the snapshot can list entities in
-// fingerprint order exactly like the reference, including the case where
-// several live entities share one identity fingerprint.
-type scanState struct {
+// store is the graph's ONLY storage of entities, relations and the fingerprint
+// index, kept in mutable (writer-owned) form while g.mu is held for writing.
+// fps maps fingerprint -> entity id (one owner per fingerprint) so the
+// snapshot can list entities in fingerprint order exactly like the reference,
+// including the case where several live entities share one identity
+// fingerprint.
+type store struct {
 	ents pmap.Map[model.EntityID, model.Entity]
 	rels pmap.Map[model.RelationID, model.Relation]
 	fps  pmap.Map[string, model.EntityID]
@@ -28,51 +29,15 @@ type ScanView struct {
 	fps  pmap.Map[string, model.EntityID]
 }
 
-// scanPutEntity records a live entity (stored or replaced). The caller must
-// hold g.mu for writing.
-func (g *Graph) scanPutEntity(e model.Entity) {
-	g.scan.ents = g.scan.ents.Set(e.ID, e)
-}
-
-// scanDeleteEntity removes an entity that is no longer live. The caller must
-// hold g.mu for writing.
-func (g *Graph) scanDeleteEntity(id model.EntityID) {
-	g.scan.ents = g.scan.ents.Delete(id)
-}
-
-// scanSetFP mirrors a write to g.byHash in the scan snapshot. The caller must
-// hold g.mu for writing.
-func (g *Graph) scanSetFP(fp string, id model.EntityID) {
-	g.scan.fps = g.scan.fps.Set(fp, id)
-}
-
-// scanDeleteFP mirrors a delete from g.byHash in the scan snapshot. The
-// caller must hold g.mu for writing.
-func (g *Graph) scanDeleteFP(fp string) {
-	g.scan.fps = g.scan.fps.Delete(fp)
-}
-
-// scanPutRelation records a relation (stored or replaced). The caller must
-// hold g.mu for writing.
-func (g *Graph) scanPutRelation(r model.Relation) {
-	g.scan.rels = g.scan.rels.Set(r.ID, r)
-}
-
-// scanDeleteRelation removes a relation. The caller must hold g.mu for
-// writing.
-func (g *Graph) scanDeleteRelation(id model.RelationID) {
-	g.scan.rels = g.scan.rels.Delete(id)
-}
-
-// publishScan makes the current scan state visible to lock-free readers. It
-// must run at the end of each Apply, still under the write lock, so that a
+// publishScan makes the current store visible to lock-free readers. It must
+// run at the end of each Apply, still under the write lock, so that a
 // published view is never a mix of two applies.
 func (g *Graph) publishScan() {
-	v := &ScanView{ents: g.scan.ents.Freeze(), rels: g.scan.rels.Freeze(), fps: g.scan.fps.Freeze()}
+	v := &ScanView{ents: g.st.ents.Freeze(), rels: g.st.rels.Freeze(), fps: g.st.fps.Freeze()}
 	g.scanPub.Store(v)
 	// The published nodes must never be edited in place again: the writer
 	// continues under fresh edit tokens.
-	g.scan = scanState{ents: v.ents.Mutable(), rels: v.rels.Mutable(), fps: v.fps.Mutable()}
+	g.st = store{ents: v.ents.Mutable(), rels: v.rels.Mutable(), fps: v.fps.Mutable()}
 	g.scanDirty.Store(false)
 }
 

@@ -101,8 +101,8 @@ func riIndexRemove(index map[string]map[model.EntityID]struct{}, e model.Entity,
 func (g *Graph) collectIndex(ids map[model.EntityID]struct{}) []model.Entity {
 	result := make([]model.Entity, 0, len(ids))
 	for id := range ids {
-		entity, ok := g.entities[id]
-		if !ok || g.deleted[id] {
+		entity, ok := g.liveEntity(id)
+		if !ok {
 			continue
 		}
 		result = append(result, entity)

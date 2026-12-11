@@ -47,7 +47,7 @@ func TestResolveIndexListenerBindFollowsAttributeUpdate(t *testing.T) {
 		t.Fatalf("ListenersByBindAddress(10.0.0.1) = %v, want exactly [%s] right after creation", got, id)
 	}
 
-	e := g.entities[id]
+	e, _ := g.stored(id)
 	e.Attributes = []model.KeyValue{kv("listen.address", "10.0.0.2")}
 	mustApply(t, g, model.Event{Entity: &model.EntityEvent{ChangeType: model.EntityAttributeUpdated, Entity: e}})
 
@@ -80,7 +80,7 @@ func TestResolveIndexDeleteRemovesKey(t *testing.T) {
 	)
 
 	for _, id := range []model.EntityID{hostID, addrID, epID, listID} {
-		mustApply(t, g, model.Event{Entity: &model.EntityEvent{ChangeType: model.EntityDeleted, Entity: g.entities[id]}})
+		mustApply(t, g, model.Event{Entity: &model.EntityEvent{ChangeType: model.EntityDeleted, Entity: mustStored(t, g, id)}})
 	}
 
 	if got := g.HostsByHostID("h1"); len(got) != 0 {
@@ -113,7 +113,7 @@ func TestResolveIndexResurrection(t *testing.T) {
 	const id = model.EntityID("l1")
 	g := newGraphWith(t, listenerCreated(id, "10.0.0.1"))
 
-	mustApply(t, g, model.Event{Entity: &model.EntityEvent{ChangeType: model.EntityDeleted, Entity: g.entities[id]}})
+	mustApply(t, g, model.Event{Entity: &model.EntityEvent{ChangeType: model.EntityDeleted, Entity: mustStored(t, g, id)}})
 	assertIndexKeyAbsent(t, g.resolve.listenersByBind, "10.0.0.1", "listenersByBind after delete")
 
 	mustApply(t, g, listenerCreated(id, "10.0.0.1"))
@@ -135,7 +135,7 @@ func TestResolveIndexIdentityChange(t *testing.T) {
 	const id = model.EntityID("e1")
 	g := newGraphWith(t, entityCreated(id, model.TypeNetworkEndpoint, kv("server.address", "10.0.0.9")))
 
-	e := g.entities[id]
+	e, _ := g.stored(id)
 	e.Identity = []model.KeyValue{kv("server.address", "10.0.0.8")}
 	mustApply(t, g, model.Event{Entity: &model.EntityEvent{ChangeType: model.EntityIdentityChanged, Entity: e}})
 
@@ -181,4 +181,13 @@ func TestResolveIndexOrderAndTypes(t *testing.T) {
 			t.Fatalf("%s contains empty-string key %v; empty values must not be indexed", name, index[""])
 		}
 	}
+}
+
+func mustStored(t *testing.T, g *Graph, id model.EntityID) model.Entity {
+	t.Helper()
+	e, ok := g.stored(id)
+	if !ok {
+		t.Fatalf("entity %q not stored", id)
+	}
+	return e
 }
