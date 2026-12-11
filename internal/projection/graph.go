@@ -44,7 +44,10 @@ type Graph struct {
 	in  map[model.EntityID]map[model.RelationID]struct{}
 
 	byHash map[string]model.EntityID
-	byType map[string]map[model.EntityID]struct{}
+	// fpOthers holds, per fingerprint, the other live ids carrying it besides
+	// byHash[fp], so one can take over when the indexed owner leaves.
+	fpOthers map[string]map[model.EntityID]struct{}
+	byType   map[string]map[model.EntityID]struct{}
 
 	resolve resolveIndex
 	gc      groupCounters
@@ -84,6 +87,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 		out:          make(map[model.EntityID]map[model.RelationID]struct{}),
 		in:           make(map[model.EntityID]map[model.RelationID]struct{}),
 		byHash:       make(map[string]model.EntityID),
+		fpOthers:     make(map[string]map[model.EntityID]struct{}),
 		byType:       make(map[string]map[model.EntityID]struct{}),
 		resolve:      newResolveIndex(),
 		gc:           newGroupCounters(),
@@ -159,7 +163,7 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 		g.putEntity(ee.Entity)
 	case model.EntityIdentityChanged:
 		if old, ok := g.entities[id]; ok {
-			delete(g.byHash, old.IdentityHash())
+			g.fpDetach(old.IdentityHash(), id)
 		}
 		g.putEntity(ee.Entity)
 	case model.EntityAttributeUpdated, model.EntityStateChanged:
@@ -176,7 +180,7 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 			// Retain the identity->id mapping as a tombstone so a re-asserted
 			// identity resurrects this id rather than minting a new one (#183).
 			h := e.IdentityHash()
-			delete(g.byHash, h)
+			g.fpDetach(h, id)
 			g.tombByHash[h] = id
 			if set := g.byType[e.Type]; set != nil {
 				delete(set, id)
@@ -310,6 +314,15 @@ func (g *Graph) putEntity(e model.Entity) {
 	if hadOld {
 		g.resolve.remove(old)
 	}
+	if prev, ok := g.entities[e.ID]; ok {
+		// Identity can drift without an explicit EntityIdentityChanged event
+		// (replay pruning, #107), so unhook the previous fingerprint here too.
+		// fpDetach hands ownership to another live holder of that fingerprint
+		// if there is one, so the mapping never silently disappears.
+		if oh := prev.IdentityHash(); oh != e.IdentityHash() {
+			g.fpDetach(oh, e.ID)
+		}
+	}
 	g.resolve.add(e)
 	g.entities[e.ID] = e
 	h := e.IdentityHash()
@@ -319,7 +332,7 @@ func (g *Graph) putEntity(e model.Entity) {
 	}
 	delete(g.deleted, e.ID)
 	delete(g.tombByHash, h) // identity is live again (or owned by this id now)
-	g.byHash[h] = e.ID
+	g.fpAttach(h, e.ID)
 	set := g.byType[e.Type]
 	if set == nil {
 		set = make(map[model.EntityID]struct{})
@@ -1091,4 +1104,62 @@ func (g *Graph) EntitiesOfType(typ string) []model.Entity {
 		}
 	}
 	return entities
+}
+
+// fpAttach records id as the index owner of fingerprint fp. If a different
+// live entity currently owns fp, it is moved aside into fpOthers[fp] so it
+// can be promoted back if id later detaches. Sharing a fingerprint is rare,
+// so fpOthers stays empty in the common case.
+func (g *Graph) fpAttach(fp string, id model.EntityID) {
+	if prev, ok := g.byHash[fp]; ok && prev != id {
+		if _, stored := g.entities[prev]; stored && !g.deleted[prev] {
+			others := g.fpOthers[fp]
+			if others == nil {
+				others = make(map[model.EntityID]struct{})
+				g.fpOthers[fp] = others
+			}
+			others[prev] = struct{}{}
+		}
+	}
+	g.byHash[fp] = id
+	if others := g.fpOthers[fp]; others != nil {
+		delete(others, id)
+		if len(others) == 0 {
+			delete(g.fpOthers, fp)
+		}
+	}
+}
+
+// fpDetach removes id's claim on fingerprint fp. If id was the index owner,
+// the smallest remaining live holder in fpOthers[fp] is promoted (smallest
+// for determinism) so the fingerprint stays resolvable; otherwise id is
+// simply dropped from the overflow set.
+func (g *Graph) fpDetach(fp string, id model.EntityID) {
+	if g.byHash[fp] == id {
+		delete(g.byHash, fp)
+		others := g.fpOthers[fp]
+		if len(others) == 0 {
+			return
+		}
+		var next model.EntityID
+		for oid := range others {
+			if next == "" || oid < next {
+				next = oid
+			}
+		}
+		delete(others, next)
+		if len(others) == 0 {
+			delete(g.fpOthers, fp)
+		}
+		g.byHash[fp] = next
+		return
+	}
+	others := g.fpOthers[fp]
+	if others == nil {
+		return
+	}
+	delete(others, id)
+	if len(others) == 0 {
+		delete(g.fpOthers, fp)
+	}
 }

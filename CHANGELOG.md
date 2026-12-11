@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are unchanged, including order; the resolution is still computed at read
   time and never written to the log. The indexes add about 2 % to memory.
 
+### Fixed
+
+- **Lookup by identity fingerprint could miss or misdirect (#706).** When an
+  entity changed identity through an event other than `identity_changed`,
+  its old fingerprint kept pointing to it. And when two live entities shared
+  a fingerprint, deleting the indexed one dropped the other from the index.
+  The index now removes a fingerprint only for the entity it points to, and
+  hands it to another live holder when there is one.
+
 ## [0.31.0] - 2026-12-10
 
 ### Added
