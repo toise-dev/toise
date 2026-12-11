@@ -37,23 +37,27 @@ const defaultTombstoneTTL = 15 * time.Minute
 type Graph struct {
 	mu sync.RWMutex
 
-	entities  map[model.EntityID]model.Entity
-	deleted   map[model.EntityID]bool
-	relations map[model.RelationID]model.Relation
+	// deleted may mark ids that have no stored body at all (their create aged
+	// out of retention); that quirk is load-bearing for tombstone accounting.
+	deleted map[model.EntityID]bool
+	// dead holds the stored body of a soft-deleted entity; a live body lives
+	// only in st.ents. An id is in st.ents iff it has a body and is not
+	// deleted, in dead iff it has a body and is deleted.
+	dead map[model.EntityID]model.Entity
 
 	out map[model.EntityID]map[model.RelationID]struct{}
 	in  map[model.EntityID]map[model.RelationID]struct{}
 
-	byHash map[string]model.EntityID
 	// fpOthers holds, per fingerprint, the other live ids carrying it besides
-	// byHash[fp], so one can take over when the indexed owner leaves.
+	// the indexed owner (st.fps), so one can take over when the indexed owner
+	// leaves.
 	fpOthers map[string]map[model.EntityID]struct{}
 	byType   map[string]map[model.EntityID]struct{}
 
 	resolve resolveIndex
 	gc      groupCounters
 
-	scan      scanState
+	st        store
 	scanPub   atomic.Pointer[ScanView]
 	scanDirty atomic.Bool
 
@@ -66,7 +70,8 @@ type Graph struct {
 
 	// tombByHash keeps the identity->id mapping of soft-deleted entities so a
 	// re-asserted identity resurrects its original logical id (#183). It mirrors
-	// byHash but for tombstones; an id leaves it on resurrection or eviction.
+	// the fingerprint index but for tombstones; an id leaves it on resurrection
+	// or eviction.
 	tombByHash map[string]model.EntityID
 	// tombDeadline is when each tombstone leaves the resurrection grace window.
 	tombDeadline map[model.EntityID]time.Time
@@ -86,12 +91,10 @@ func NewWithTombstoneCap(limit int) *Graph {
 		limit = defaultTombstoneCap
 	}
 	g := &Graph{
-		entities:     make(map[model.EntityID]model.Entity),
 		deleted:      make(map[model.EntityID]bool),
-		relations:    make(map[model.RelationID]model.Relation),
+		dead:         make(map[model.EntityID]model.Entity),
 		out:          make(map[model.EntityID]map[model.RelationID]struct{}),
 		in:           make(map[model.EntityID]map[model.RelationID]struct{}),
-		byHash:       make(map[string]model.EntityID),
 		fpOthers:     make(map[string]map[model.EntityID]struct{}),
 		byType:       make(map[string]map[model.EntityID]struct{}),
 		resolve:      newResolveIndex(),
@@ -104,6 +107,33 @@ func NewWithTombstoneCap(limit int) *Graph {
 	}
 	g.publishScan()
 	return g
+}
+
+// stored returns the entity body whether live or soft-deleted — the
+// equivalent of a lookup in the old single entities map. The caller must hold
+// g.mu.
+func (g *Graph) stored(id model.EntityID) (model.Entity, bool) {
+	if e, ok := g.liveEntity(id); ok {
+		return e, true
+	}
+	e, ok := g.dead[id]
+	return e, ok
+}
+
+func (g *Graph) liveEntity(id model.EntityID) (model.Entity, bool) {
+	return g.st.ents.Get(id)
+}
+
+func (g *Graph) relation(id model.RelationID) (model.Relation, bool) {
+	return g.st.rels.Get(id)
+}
+
+func (g *Graph) fingerprintOwner(fp string) (model.EntityID, bool) {
+	return g.st.fps.Get(fp)
+}
+
+func (g *Graph) storedCount() int {
+	return g.st.ents.Len() + len(g.dead)
 }
 
 // SetClock overrides the clock backing the tombstone grace window (for tests
@@ -170,21 +200,21 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 	case model.EntityCreated:
 		g.putEntity(ee.Entity)
 	case model.EntityIdentityChanged:
-		if old, ok := g.entities[id]; ok {
+		if old, ok := g.stored(id); ok {
 			g.fpDetach(old.IdentityHash(), id)
 		}
 		g.putEntity(ee.Entity)
 	case model.EntityAttributeUpdated, model.EntityStateChanged:
 		// Identity is unchanged, but route through putEntity anyway (it is
 		// idempotent): after retention pruning this can be the entity's first
-		// surviving event on replay, and skipping the byHash/byType indexes
-		// here would leave the entity unmatchable — the next observation would
-		// mint a permanent duplicate (#107).
+		// surviving event on replay, and skipping the fingerprint/byType
+		// indexes here would leave the entity unmatchable — the next
+		// observation would mint a permanent duplicate (#107).
 		g.putEntity(ee.Entity)
 	case model.EntityDeleted:
 		var gone model.Entity
 		wasLive := false
-		if e, ok := g.entities[id]; ok {
+		if e, ok := g.stored(id); ok {
 			// Retain the identity->id mapping as a tombstone so a re-asserted
 			// identity resurrects this id rather than minting a new one (#183).
 			h := e.IdentityHash()
@@ -200,7 +230,12 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 		}
 		if !g.deleted[id] {
 			g.deleted[id] = true
-			g.scanDeleteEntity(id)
+			if wasLive {
+				// The body moves out of the live store so snapshots stop
+				// listing it, but stays readable by id until eviction.
+				g.dead[id] = gone
+				g.st.ents = g.st.ents.Delete(id)
+			}
 			if wasLive {
 				g.gc.entityDeleted(g, gone)
 			}
@@ -227,7 +262,7 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 		}
 	case model.EntityUnchanged:
 		// heartbeat: ensure presence, no state change
-		if _, ok := g.entities[id]; !ok {
+		if _, ok := g.stored(id); !ok {
 			g.putEntity(ee.Entity)
 		}
 	}
@@ -252,13 +287,13 @@ func (g *Graph) evictTombstones() {
 // readable by id and is no longer resurrectable by identity. The caller must
 // hold the write lock and have confirmed g.deleted[id].
 func (g *Graph) dropTombstone(id model.EntityID) {
-	if e, ok := g.entities[id]; ok {
+	if e, ok := g.dead[id]; ok {
 		h := e.IdentityHash()
 		if g.tombByHash[h] == id { // a newer incarnation may already own the hash
 			delete(g.tombByHash, h)
 		}
 	}
-	delete(g.entities, id)
+	delete(g.dead, id)
 	delete(g.deleted, id)
 	delete(g.tombDeadline, id)
 	g.liveTombstones--
@@ -318,12 +353,15 @@ func (g *Graph) compactTombstones() {
 }
 
 func (g *Graph) putEntity(e model.Entity) {
-	old, hadOld := g.entities[e.ID]
-	hadOld = hadOld && !g.deleted[e.ID]
+	prev, hadBody := g.stored(e.ID)
+	hadOld := hadBody && !g.deleted[e.ID]
 	if hadOld {
-		g.resolve.remove(old)
+		g.resolve.remove(prev)
+		if prev.Type != e.Type {
+			delete(g.byType[prev.Type], e.ID)
+		}
 	}
-	if prev, ok := g.entities[e.ID]; ok {
+	if hadBody {
 		// Identity can drift without an explicit EntityIdentityChanged event
 		// (replay pruning, #107), so unhook the previous fingerprint here too.
 		// fpDetach hands ownership to another live holder of that fingerprint
@@ -333,14 +371,14 @@ func (g *Graph) putEntity(e model.Entity) {
 		}
 	}
 	g.resolve.add(e)
-	g.entities[e.ID] = e
+	g.st.ents = g.st.ents.Set(e.ID, e)
 	h := e.IdentityHash()
-	g.scanPutEntity(e)
 	if g.deleted[e.ID] {
 		g.liveTombstones-- // resurrection un-tombstones; its queue entry goes stale
 		delete(g.tombDeadline, e.ID)
 	}
 	delete(g.deleted, e.ID)
+	delete(g.dead, e.ID)    // the body is live again; it lives only in st.ents now
 	delete(g.tombByHash, h) // identity is live again (or owned by this id now)
 	g.fpAttach(h, e.ID)
 	set := g.byType[e.Type]
@@ -349,16 +387,15 @@ func (g *Graph) putEntity(e model.Entity) {
 		g.byType[e.Type] = set
 	}
 	set[e.ID] = struct{}{}
-	g.gc.entityPut(g, old, hadOld, e)
+	g.gc.entityPut(g, prev, hadOld, e)
 }
 
 func (g *Graph) applyRelation(re *model.RelationEvent) {
 	r := re.Relation
 	switch re.ChangeType {
 	case model.RelationAdded:
-		_, existed := g.relations[r.ID]
-		g.relations[r.ID] = r
-		g.scanPutRelation(r)
+		_, existed := g.relation(r.ID)
+		g.st.rels = g.st.rels.Set(r.ID, r)
 		g.addAdjacency(r)
 		if !existed {
 			g.gc.relationAdded(g, r)
@@ -367,17 +404,15 @@ func (g *Graph) applyRelation(re *model.RelationEvent) {
 		// Same replay-after-pruning shape as for entities: this can be the
 		// relation's first surviving event, so (re-)index the adjacency too;
 		// addAdjacency is idempotent (#107).
-		_, existed := g.relations[r.ID]
-		g.relations[r.ID] = r
-		g.scanPutRelation(r)
+		_, existed := g.relation(r.ID)
+		g.st.rels = g.st.rels.Set(r.ID, r)
 		g.addAdjacency(r)
 		if !existed {
 			g.gc.relationAdded(g, r)
 		}
 	case model.RelationRemoved:
-		old, existed := g.relations[r.ID]
-		delete(g.relations, r.ID)
-		g.scanDeleteRelation(r.ID)
+		old, existed := g.relation(r.ID)
+		g.st.rels = g.st.rels.Delete(r.ID)
 		if s := g.out[r.From]; s != nil {
 			delete(s, r.ID)
 		}
@@ -405,7 +440,7 @@ func (g *Graph) addAdjacency(r model.Relation) {
 func (g *Graph) GetEntity(id model.EntityID) (model.Entity, bool, bool) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	e, ok := g.entities[id]
+	e, ok := g.stored(id)
 	return e, ok, g.deleted[id]
 }
 
@@ -413,32 +448,25 @@ func (g *Graph) GetEntity(id model.EntityID) (model.Entity, bool, bool) {
 func (g *Graph) GetRelation(id model.RelationID) (model.Relation, bool) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	r, ok := g.relations[id]
-	return r, ok
+	return g.relation(id)
 }
 
-// EntityCount returns the number of live (non-deleted) entities. It counts live
-// entities by membership rather than len(entities)-len(deleted): a delete whose
-// create aged out of retention leaves a phantom tombstone (an id in deleted but
-// never in entities), and the subtraction would undercount — even go negative
-// when phantoms outnumber live entities, which a clamp alone would not fix.
+// EntityCount returns the number of live (non-deleted) entities. The live
+// store holds exactly the live entities — a soft delete moves the body out of
+// it — so its size is the count directly. A delete whose create aged out of
+// retention leaves a phantom tombstone (an id in deleted that never had a
+// body), which likewise never enters the live store.
 func (g *Graph) EntityCount() int {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	n := 0
-	for id := range g.entities {
-		if !g.deleted[id] {
-			n++
-		}
-	}
-	return n
+	return g.st.ents.Len()
 }
 
 // RelationCount returns the number of relations.
 func (g *Graph) RelationCount() int {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return len(g.relations)
+	return g.st.rels.Len()
 }
 
 // CountByType returns the count of live entities per type.
@@ -476,10 +504,14 @@ func (g *Graph) Neighbors(id model.EntityID, relType string, depth int) []model.
 		var next []model.EntityID
 		for _, cur := range frontier {
 			for rid := range g.out[cur] {
-				g.visitNeighbor(g.relations[rid].To, relType, g.relations[rid].Type, visited, &next, &result)
+				if r, ok := g.relation(rid); ok {
+					g.visitNeighbor(r.To, relType, r.Type, visited, &next, &result)
+				}
 			}
 			for rid := range g.in[cur] {
-				g.visitNeighbor(g.relations[rid].From, relType, g.relations[rid].Type, visited, &next, &result)
+				if r, ok := g.relation(rid); ok {
+					g.visitNeighbor(r.From, relType, r.Type, visited, &next, &result)
+				}
 			}
 		}
 		frontier = next
@@ -496,7 +528,7 @@ func (g *Graph) visitNeighbor(nb model.EntityID, relType, edgeType string, visit
 	}
 	visited[nb] = struct{}{}
 	*next = append(*next, nb)
-	if e, ok := g.entities[nb]; ok && !g.deleted[nb] {
+	if e, ok := g.liveEntity(nb); ok {
 		*result = append(*result, e)
 	}
 }
@@ -508,7 +540,7 @@ func (g *Graph) visitNeighbor(nb model.EntityID, relType, edgeType string, visit
 // against: every replica computes the same fingerprint, and it does not move
 // when an entity is re-minted after a silence, where the local id does both.
 //
-// It reads the fingerprints from the byHash index instead of recomputing them.
+// It reads the fingerprints from the fingerprint index instead of recomputing them.
 // Hashing every candidate to order a page of fifty cost 11k allocations where
 // 1k sufficed, and hashing inside a sort comparator cost 278k — the comparator
 // runs O(n log n) times. The index already holds the answer.
@@ -520,9 +552,9 @@ func (g *Graph) visitNeighbor(nb model.EntityID, relType, edgeType string, visit
 // gate measured as a 24-to-40% slowdown — under the threshold on a quiet runner
 // and over it on a noisy one, which is the worst place for a number to sit.
 //
-// Ordering keys are read from the byHash index, never recomputed: hashing every
-// candidate cost 11k allocations where 1k sufficed, and hashing inside a sort
-// comparator cost 278k, because a comparator runs O(n log n) times.
+// Ordering keys are read from the fingerprint index, never recomputed: hashing
+// every candidate cost 11k allocations where 1k sufficed, and hashing inside a
+// sort comparator cost 278k, because a comparator runs O(n log n) times.
 // total counts the WHOLE matching set, independent of the cursor: a page that
 // reported its own size as the total would be the lying answer this surface
 // exists to remove.
@@ -600,34 +632,54 @@ func (g *Graph) PageEntitiesExcept(typ string, exclude map[string]struct{}, afte
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
+	var byType map[model.EntityID]struct{}
+	filterByType := typ != ""
+	if filterByType {
+		if _, skipped := exclude[typ]; skipped {
+			return make([]model.Entity, 0), "", 0
+		}
+		byType = g.byType[typ]
+	}
+
 	top := newBoundedTop[string](limit)
 	seen := 0
-	for fp, id := range g.byHash {
+	g.st.fps.Range(func(fp string, id model.EntityID) bool {
 		if g.deleted[id] {
-			continue
+			return true
 		}
-		e, ok := g.entities[id]
-		if !ok || (typ != "" && e.Type != typ) {
-			continue
-		}
-		if _, skipped := exclude[e.Type]; skipped {
-			continue
+		if filterByType {
+			if _, ok := byType[id]; !ok {
+				return true
+			}
+		} else {
+			e, ok := g.liveEntity(id)
+			if !ok {
+				return true
+			}
+			if _, skipped := exclude[e.Type]; skipped {
+				return true
+			}
 		}
 		total++
 		if after != "" && fp <= after {
-			continue
+			return true
 		}
 		seen++
 		if limit > 0 {
 			top.offer(fp)
 		}
-	}
+		return true
+	})
 
 	keys := top.sorted()
 
 	page = make([]model.Entity, 0, len(keys))
 	for _, fp := range keys {
-		page = append(page, g.entities[g.byHash[fp]])
+		if id, ok := g.fingerprintOwner(fp); ok {
+			if e, ok := g.liveEntity(id); ok {
+				page = append(page, e)
+			}
+		}
 	}
 	if seen > limit && limit > 0 {
 		next = keys[len(keys)-1]
@@ -647,7 +699,7 @@ func (g *Graph) PageRelationsExcept(typ string, from, to model.EntityID, exclude
 	defer g.mu.RUnlock()
 
 	excludedEnd := func(id model.EntityID) bool {
-		e, ok := g.entities[id]
+		e, ok := g.stored(id)
 		if !ok {
 			return false
 		}
@@ -698,7 +750,7 @@ func (g *Graph) PageRelationsExcept(typ string, from, to model.EntityID, exclude
 			ids = g.in[to]
 		}
 		for rid := range ids {
-			r, ok := g.relations[rid]
+			r, ok := g.relation(rid)
 			if !ok || !match(r) {
 				continue
 			}
@@ -706,20 +758,23 @@ func (g *Graph) PageRelationsExcept(typ string, from, to model.EntityID, exclude
 			offer(rid)
 		}
 	} else {
-		for rid, r := range g.relations {
+		g.st.rels.Range(func(rid model.RelationID, r model.Relation) bool {
 			if !match(r) {
-				continue
+				return true
 			}
 			total++
 			offer(rid)
-		}
+			return true
+		})
 	}
 
 	keys := top.sorted()
 
 	page = make([]model.Relation, 0, len(keys))
 	for _, key := range keys {
-		page = append(page, g.relations[model.RelationID(key)])
+		if r, ok := g.relation(model.RelationID(key)); ok {
+			page = append(page, r)
+		}
 	}
 	if seen > limit && limit > 0 {
 		next = keys[len(keys)-1]
@@ -756,7 +811,7 @@ func (g *Graph) RelationsTouching(id model.EntityID, relType string) []model.Rel
 		if _, dup := seen[rid]; dup {
 			return
 		}
-		r, ok := g.relations[rid]
+		r, ok := g.relation(rid)
 		if !ok || (relType != "" && r.Type != relType) {
 			return
 		}
@@ -782,7 +837,7 @@ func (g *Graph) MatchIdentity(typ string, identity []model.KeyValue) (model.Enti
 	defer g.mu.RUnlock()
 
 	hash := model.Entity{Type: typ, Identity: identity}.IdentityHash()
-	if id, ok := g.byHash[hash]; ok && !g.deleted[id] {
+	if id, ok := g.fingerprintOwner(hash); ok && !g.deleted[id] {
 		return id, true
 	}
 	return "", false
@@ -822,7 +877,7 @@ func (g *Graph) ResolveFingerprint(fingerprint string) (model.EntityID, bool) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	if id, ok := g.byHash[fingerprint]; ok {
+	if id, ok := g.fingerprintOwner(fingerprint); ok {
 		return id, true
 	}
 	if id, ok := g.tombByHash[fingerprint]; ok {
@@ -858,7 +913,7 @@ func (g *Graph) ResolveIdentity(typ string, identity map[string]string) (model.E
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	for id := range g.byType[typ] {
-		e, ok := g.entities[id]
+		e, ok := g.stored(id)
 		if !ok || len(e.Identity) != len(identity) {
 			continue
 		}
@@ -927,7 +982,7 @@ func (g *Graph) ResolveHandle(handle string) (model.EntityID, bool) {
 func (g *Graph) SnapshotEvents(when time.Time) []model.Event {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	out := make([]model.Event, 0, len(g.entities)+len(g.relations))
+	out := make([]model.Event, 0, g.storedCount()+g.st.rels.Len())
 	// Tombstone pairs come FIRST: a tombstone and a live entity can share an
 	// identity (the producer came back after the grace window and got a new
 	// id). Applying the pair after the live entity would clear the live
@@ -944,7 +999,7 @@ func (g *Graph) SnapshotEvents(when time.Time) []model.Event {
 			continue
 		}
 		seen[id] = struct{}{}
-		e := g.entities[id]
+		e := g.dead[id]
 		deletedAt := when
 		if g.tombstoneTTL > 0 {
 			if deadline, ok := g.tombDeadline[id]; ok {
@@ -973,15 +1028,12 @@ func (g *Graph) SnapshotEvents(when time.Time) []model.Event {
 			}},
 		)
 	}
-	for id, e := range g.entities {
-		if g.deleted[id] {
-			// A soft-deleted entity must not be written to the snapshot as a
-			// live entity: its EntityDeleted predates the snapshot sequence and
-			// is never replayed, so a bare EntityCreated here resurrects it on
-			// restore (#106). Tombstoned entities are emitted as
-			// create/delete pairs above instead.
-			continue
-		}
+	// Only the live store is written back as live entities: a soft-deleted
+	// entity must not be written to the snapshot as live, since its
+	// EntityDeleted predates the snapshot sequence and is never replayed, so a
+	// bare EntityCreated here resurrects it on restore (#106). Tombstoned
+	// entities are emitted as create/delete pairs above instead.
+	g.st.ents.Range(func(_ model.EntityID, e model.Entity) bool {
 		out = append(out, model.Event{Entity: &model.EntityEvent{
 			EventID:       model.NewEventID(),
 			ChangeType:    model.EntityCreated,
@@ -990,8 +1042,9 @@ func (g *Graph) SnapshotEvents(when time.Time) []model.Event {
 			RecordedAt:    when,
 			SchemaVersion: model.SchemaVersion,
 		}})
-	}
-	for _, r := range g.relations {
+		return true
+	})
+	g.st.rels.Range(func(_ model.RelationID, r model.Relation) bool {
 		out = append(out, model.Event{Relation: &model.RelationEvent{
 			EventID:       model.NewEventID(),
 			ChangeType:    model.RelationAdded,
@@ -1000,7 +1053,8 @@ func (g *Graph) SnapshotEvents(when time.Time) []model.Event {
 			RecordedAt:    when,
 			SchemaVersion: model.SchemaVersion,
 		}})
-	}
+		return true
+	})
 	return out
 }
 
@@ -1016,7 +1070,7 @@ func (g *Graph) CountByIdentityValue(typ, key string) map[string]int {
 		if g.deleted[id] {
 			continue
 		}
-		e, ok := g.entities[id]
+		e, ok := g.liveEntity(id)
 		if !ok {
 			continue
 		}
@@ -1059,7 +1113,7 @@ func (g *Graph) EntitiesOfType(typ string) []model.Entity {
 		if g.deleted[id] {
 			continue
 		}
-		if e, ok := g.entities[id]; ok {
+		if e, ok := g.liveEntity(id); ok {
 			entities = append(entities, e)
 		}
 	}
@@ -1071,8 +1125,8 @@ func (g *Graph) EntitiesOfType(typ string) []model.Entity {
 // can be promoted back if id later detaches. Sharing a fingerprint is rare,
 // so fpOthers stays empty in the common case.
 func (g *Graph) fpAttach(fp string, id model.EntityID) {
-	if prev, ok := g.byHash[fp]; ok && prev != id {
-		if _, stored := g.entities[prev]; stored && !g.deleted[prev] {
+	if prev, ok := g.fingerprintOwner(fp); ok && prev != id {
+		if _, live := g.liveEntity(prev); live {
 			others := g.fpOthers[fp]
 			if others == nil {
 				others = make(map[model.EntityID]struct{})
@@ -1081,8 +1135,7 @@ func (g *Graph) fpAttach(fp string, id model.EntityID) {
 			others[prev] = struct{}{}
 		}
 	}
-	g.byHash[fp] = id
-	g.scanSetFP(fp, id)
+	g.st.fps = g.st.fps.Set(fp, id)
 	if others := g.fpOthers[fp]; others != nil {
 		delete(others, id)
 		if len(others) == 0 {
@@ -1096,9 +1149,8 @@ func (g *Graph) fpAttach(fp string, id model.EntityID) {
 // for determinism) so the fingerprint stays resolvable; otherwise id is
 // simply dropped from the overflow set.
 func (g *Graph) fpDetach(fp string, id model.EntityID) {
-	if g.byHash[fp] == id {
-		delete(g.byHash, fp)
-		g.scanDeleteFP(fp)
+	if owner, ok := g.fingerprintOwner(fp); ok && owner == id {
+		g.st.fps = g.st.fps.Delete(fp)
 		others := g.fpOthers[fp]
 		if len(others) == 0 {
 			return
@@ -1113,8 +1165,7 @@ func (g *Graph) fpDetach(fp string, id model.EntityID) {
 		if len(others) == 0 {
 			delete(g.fpOthers, fp)
 		}
-		g.byHash[fp] = next
-		g.scanSetFP(fp, next)
+		g.st.fps = g.st.fps.Set(fp, next)
 		return
 	}
 	others := g.fpOthers[fp]

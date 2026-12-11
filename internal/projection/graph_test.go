@@ -229,7 +229,7 @@ func TestTombstoneCacheBounded(t *testing.T) {
 	if g.EntityCount() != 0 {
 		t.Fatalf("EntityCount = %d, want 0", g.EntityCount())
 	}
-	if n := len(g.entities); n != 4 {
+	if n := g.storedCount(); n != 4 {
 		t.Fatalf("retained payloads = %d, want 4 (the tombstone cap, not the 12 churned)", n)
 	}
 	// The most recent deletions read back with deleted=true.
@@ -269,7 +269,7 @@ func TestEntityCountIgnoresPhantomTombstone(t *testing.T) {
 	// B's create aged out of retention; only its delete is replayed.
 	apply(model.EntityDeleted, model.Entity{ID: "B", Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", "b")}})
 
-	if _, ok := g.entities["B"]; ok {
+	if _, ok := g.stored("B"); ok {
 		t.Fatal("B must not be in entities (its create never replayed)")
 	}
 	if got := g.EntityCount(); got != 1 {

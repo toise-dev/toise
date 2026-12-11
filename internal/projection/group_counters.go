@@ -77,11 +77,6 @@ func (gc *groupCounters) storedKeysFor(typ string) [][]string {
 	return sks
 }
 
-func isLive(g *Graph, id model.EntityID) bool {
-	_, ok := g.entities[id]
-	return ok && !g.deleted[id]
-}
-
 // valuesOf computes the group values of all tracked keys for e in one pass,
 // indexed like gc.keys. It has the exact semantics of Entity.GroupValue. It
 // writes into dst[:0] (grown as needed) and returns it.
@@ -179,12 +174,12 @@ func (kc *keyCounters) addRelValues(fromV, toV, fromType, toType, relType string
 // appears in both adjacency sets).
 func incident(g *Graph, id model.EntityID, visit func(r model.Relation)) {
 	for rid := range g.out[id] {
-		if r, ok := g.relations[rid]; ok {
+		if r, ok := g.relation(rid); ok {
 			visit(r)
 		}
 	}
 	for rid := range g.in[id] {
-		if r, ok := g.relations[rid]; ok {
+		if r, ok := g.relation(rid); ok {
 			if r.From == id && r.To == id {
 				continue // self-loop already visited from g.out
 			}
@@ -199,15 +194,15 @@ func incident(g *Graph, id model.EntityID, visit func(r model.Relation)) {
 func endpoints(g *Graph, r model.Relation, id model.EntityID, ent model.Entity) (from, to model.Entity, ok bool) {
 	from, to = ent, ent
 	if r.From != id {
-		f, live := g.entities[r.From]
-		if !live || g.deleted[r.From] {
+		f, live := g.liveEntity(r.From)
+		if !live {
 			return from, to, false
 		}
 		from = f
 	}
 	if r.To != id {
-		t, live := g.entities[r.To]
-		if !live || g.deleted[r.To] {
+		t, live := g.liveEntity(r.To)
+		if !live {
 			return from, to, false
 		}
 		to = t
@@ -216,7 +211,7 @@ func endpoints(g *Graph, r model.Relation, id model.EntityID, ent model.Entity) 
 }
 
 // entityPut maintains the counters around a store of e. hadOld reports that
-// old was live before this put; g.entities already contains e and the deleted
+// old was live before this put; the store already holds e and the deleted
 // flag is cleared.
 func (gc *groupCounters) entityPut(g *Graph, old model.Entity, hadOld bool, e model.Entity) {
 	gc.bufNew = gc.valuesOf(e, gc.bufNew)
@@ -304,14 +299,14 @@ func (gc *groupCounters) entityDeleted(g *Graph, e model.Entity) {
 	})
 }
 
-// relationAdded counts a relation that was not present before; g.relations
+// relationAdded counts a relation that was not present before; the store
 // and the adjacency already include it.
 func (gc *groupCounters) relationAdded(g *Graph, r model.Relation) {
-	if !isLive(g, r.From) || !isLive(g, r.To) {
+	from, okFrom := g.liveEntity(r.From)
+	to, okTo := g.liveEntity(r.To)
+	if !okFrom || !okTo {
 		return
 	}
-	from := g.entities[r.From]
-	to := g.entities[r.To]
 	gc.bufFrom = gc.valuesOf(from, gc.bufFrom)
 	gc.bufTo = gc.valuesOf(to, gc.bufTo)
 	for i, key := range gc.keys {
@@ -320,13 +315,13 @@ func (gc *groupCounters) relationAdded(g *Graph, r model.Relation) {
 }
 
 // relationRemoved uncounts a relation that was present before; it is already
-// gone from g.relations and the adjacency.
+// gone from the relation store and the adjacency.
 func (gc *groupCounters) relationRemoved(g *Graph, r model.Relation) {
-	if !isLive(g, r.From) || !isLive(g, r.To) {
+	from, okFrom := g.liveEntity(r.From)
+	to, okTo := g.liveEntity(r.To)
+	if !okFrom || !okTo {
 		return
 	}
-	from := g.entities[r.From]
-	to := g.entities[r.To]
 	gc.bufFrom = gc.valuesOf(from, gc.bufFrom)
 	gc.bufTo = gc.valuesOf(to, gc.bufTo)
 	for i, key := range gc.keys {

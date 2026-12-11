@@ -34,34 +34,32 @@ func checkIndex(t *testing.T, g *Graph) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	for fp, id := range g.byHash {
-		e, ok := g.entities[id]
+	g.st.fps.Range(func(fp string, id model.EntityID) bool {
+		e, ok := g.stored(id)
 		if !ok {
-			t.Fatalf("byHash[%q] -> %q, but no such entity is stored", fp, id)
+			t.Fatalf("fingerprint %q -> %q, but no such entity is stored", fp, id)
 		}
 		if got := e.IdentityHash(); got != fp {
-			t.Fatalf("byHash[%q] -> %q, but that entity hashes to %q", fp, id, got)
+			t.Fatalf("fingerprint %q -> %q, but that entity hashes to %q", fp, id, got)
 		}
-	}
+		return true
+	})
 
 	livePerFP := make(map[string]int)
-	for id, e := range g.entities {
-		if !g.deleted[id] {
-			livePerFP[e.IdentityHash()]++
-		}
-	}
-	for id, e := range g.entities {
-		if g.deleted[id] {
-			continue
-		}
+	g.st.ents.Range(func(_ model.EntityID, e model.Entity) bool {
+		livePerFP[e.IdentityHash()]++
+		return true
+	})
+	g.st.ents.Range(func(id model.EntityID, e model.Entity) bool {
 		fp := e.IdentityHash()
 		if livePerFP[fp] != 1 {
-			continue
+			return true
 		}
-		if got := g.byHash[fp]; got != id {
-			t.Fatalf("entity %q uniquely owns fingerprint %q, but byHash maps it to %q", id, fp, got)
+		if got, _ := g.fingerprintOwner(fp); got != id {
+			t.Fatalf("entity %q uniquely owns fingerprint %q, but the index maps it to %q", id, fp, got)
 		}
-	}
+		return true
+	})
 }
 
 func TestFingerprintIndexIdentityDrift(t *testing.T) {
@@ -79,7 +77,7 @@ func TestFingerprintIndexIdentityDrift(t *testing.T) {
 			checkIndex(t, g)
 
 			g.mu.RLock()
-			_, stale := g.byHash[mkHostEntity("x", "a").IdentityHash()]
+			_, stale := g.fingerprintOwner(mkHostEntity("x", "a").IdentityHash())
 			g.mu.RUnlock()
 			if stale {
 				t.Fatalf("stale fingerprint for host.id=a still indexed after %v", ct)
@@ -108,7 +106,7 @@ func TestFingerprintIndexSharedDelete(t *testing.T) {
 
 	fp := mkHostEntity("y", "a").IdentityHash()
 	g.mu.RLock()
-	got, ok := g.byHash[fp]
+	got, ok := g.fingerprintOwner(fp)
 	g.mu.RUnlock()
 	if !ok || got != "y" {
 		t.Fatalf("byHash[%q] = %q, %v; want \"y\", true", fp, got, ok)
