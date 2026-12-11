@@ -2,6 +2,8 @@ module github.com/toise-dev/toise
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require (
 	github.com/99designs/gqlgen v0.17.90
 	github.com/cockroachdb/pebble v1.1.5
