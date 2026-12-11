@@ -629,18 +629,33 @@ func (g *Graph) PageEntitiesExcept(typ string, exclude map[string]struct{}, afte
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
+	var byType map[model.EntityID]struct{}
+	filterByType := typ != ""
+	if filterByType {
+		if _, skipped := exclude[typ]; skipped {
+			return make([]model.Entity, 0), "", 0
+		}
+		byType = g.byType[typ]
+	}
+
 	top := newBoundedTop[string](limit)
 	seen := 0
 	g.st.fps.Range(func(fp string, id model.EntityID) bool {
 		if g.deleted[id] {
 			return true
 		}
-		e, ok := g.liveEntity(id)
-		if !ok || (typ != "" && e.Type != typ) {
-			return true
-		}
-		if _, skipped := exclude[e.Type]; skipped {
-			return true
+		if filterByType {
+			if _, ok := byType[id]; !ok {
+				return true
+			}
+		} else {
+			e, ok := g.liveEntity(id)
+			if !ok {
+				return true
+			}
+			if _, skipped := exclude[e.Type]; skipped {
+				return true
+			}
 		}
 		total++
 		if after != "" && fp <= after {
