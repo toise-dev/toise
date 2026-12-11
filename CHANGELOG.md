@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Impact no longer slows down with the size of the fleet.** Finding the
+  endpoints that resolve onto a failed listener or host used to resolve every
+  network endpoint of the tenant, each resolution scanning the whole graph:
+  one `impact` call took 0.56 s and allocated 2 GB on a 12 000-entity graph,
+  and 75 s on 100 000. The projection now keeps lookup indexes, maintained at
+  ingestion, for hosts by `host.id`, listeners by bind address, addresses and
+  endpoints, so `impact` and `resolved_entity` in `get_neighbors` cost what
+  their answer costs: 58 µs at 12 000 entities, 162 µs at 100 000. Results
+  are unchanged, including order; the resolution is still computed at read
+  time and never written to the log. The indexes add about 2 % to memory.
+
 ## [0.31.0] - 2026-12-10
 
 ### Added
