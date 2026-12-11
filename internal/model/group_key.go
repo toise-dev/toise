@@ -37,7 +37,14 @@ func KeySpellings(key string) []string {
 // map it with StoredKey(e.Type, spelling), look in e.Identity then e.Attributes; the first
 // non-empty Value.Display() wins. ok=false when none.
 func (e Entity) GroupValue(key string) (string, bool) {
-	for _, spelling := range KeySpellings(key) {
+	return e.GroupValueIn(KeySpellings(key))
+}
+
+// GroupValueIn is GroupValue with the key spellings supplied by the caller.
+// The spellings must come from KeySpellings; it lets a caller walking many
+// entities compute them once.
+func (e Entity) GroupValueIn(spellings []string) (string, bool) {
+	for _, spelling := range spellings {
 		sk := StoredKey(e.Type, spelling)
 		for _, kv := range e.Identity {
 			if kv.Key == sk && kv.Value.Display() != "" {
