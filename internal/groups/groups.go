@@ -121,6 +121,14 @@ func (o Options) counted(e model.Entity) bool {
 	return !excluded
 }
 
+// uniqueEntities may be implemented by a Streamer whose RangeEntities never
+// yields the same id twice (a snapshot keyed by id). Reporting true lets the
+// index skip the duplicate-id lookup on every entity. Legacy slices do not
+// implement it.
+type uniqueEntities interface {
+	UniqueEntityIDs() bool
+}
+
 // streamIndex is the dense working state for one stream walk: every live
 // entity id gets an int32 index, and per-index state lives in flat slices.
 type streamIndex struct {
@@ -132,26 +140,10 @@ type streamIndex struct {
 	values   []string
 	valueAt  map[string]int32
 	types    []string
+	typeOf   []int32 // per index, fast path only (unique ids); nil otherwise
 	visitEnt []int32 // one entry per entity visit, in visit order
 	visitTyp []int32 // index into types, per visit
 	visitCnt []bool  // per visit
-}
-
-func (ix *streamIndex) valueIndex(v string) int32 {
-	if i, ok := ix.valueAt[v]; ok {
-		return i
-	}
-	i := int32(len(ix.values)) // #nosec G115 -- distinct group values, a few per key in practice; an int32 table holds 2^31
-	ix.valueAt[v] = i
-	ix.values = append(ix.values, v)
-	return i
-}
-
-// sizeHinter may be implemented by a Streamer so working state can be
-// allocated once at the right size. The returned values are hints only and
-// are never trusted for correctness.
-type sizeHinter interface {
-	StreamSizes() (entities, relations int)
 }
 
 func indexStream(src Streamer, opt Options) *streamIndex {
@@ -161,19 +153,54 @@ func indexStream(src Streamer, opt Options) *streamIndex {
 			capEnts = n
 		}
 	}
+	unique := false
+	if ue, ok := src.(uniqueEntities); ok {
+		unique = ue.UniqueEntityIDs()
+	}
 	ix := &streamIndex{
-		byID:     make(map[model.EntityID]int32, capEnts),
-		valueAt:  make(map[string]int32),
-		ids:      make([]model.EntityID, 0, capEnts),
-		valueOf:  make([]int32, 0, capEnts),
-		own:      make([]bool, 0, capEnts),
-		counted:  make([]bool, 0, capEnts),
-		visitEnt: make([]int32, 0, capEnts),
-		visitTyp: make([]int32, 0, capEnts),
-		visitCnt: make([]bool, 0, capEnts),
+		byID:    make(map[model.EntityID]int32, capEnts),
+		valueAt: make(map[string]int32),
+		ids:     make([]model.EntityID, 0, capEnts),
+		valueOf: make([]int32, 0, capEnts),
+		own:     make([]bool, 0, capEnts),
+		counted: make([]bool, 0, capEnts),
+	}
+	if !unique {
+		ix.visitEnt = make([]int32, 0, capEnts)
+		ix.visitTyp = make([]int32, 0, capEnts)
+		ix.visitCnt = make([]bool, 0, capEnts)
+	} else {
+		ix.typeOf = make([]int32, 0, capEnts)
 	}
 	typeAt := make(map[string]int32)
 	spellings := model.KeySpellings(opt.Key)
+	if unique {
+		// Fast path: ids are unique, so there is no prior index to look up;
+		// per-index state is final on first write and no visit slices exist.
+		src.RangeEntities(func(e model.Entity) bool {
+			i := int32(len(ix.ids)) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
+			ix.byID[e.ID] = i
+			ix.ids = append(ix.ids, e.ID)
+			if v, has := e.GroupValueIn(spellings); has {
+				ix.valueOf = append(ix.valueOf, ix.valueIndex(v))
+				ix.own = append(ix.own, true)
+			} else {
+				ix.valueOf = append(ix.valueOf, -1)
+				ix.own = append(ix.own, false)
+			}
+			ix.counted = append(ix.counted, opt.counted(e))
+			t := model.PublicType(e.Type)
+			ti, ok := typeAt[t]
+			if !ok {
+				ti = int32(len(ix.types)) // #nosec G115 -- entity types are a small registry
+				typeAt[t] = ti
+				ix.types = append(ix.types, t)
+			}
+			ix.typeOf = append(ix.typeOf, ti)
+			return true
+		})
+		return ix
+	}
 	src.RangeEntities(func(e model.Entity) bool {
 		i, ok := ix.byID[e.ID]
 		if !ok {
@@ -227,27 +254,25 @@ func collectRelations(src Streamer, ix *streamIndex, opt Options) *relEdges {
 	}
 	relAt := make(map[string]int32)
 	src.RangeRelations(func(r model.Relation) bool {
+		fi, okF := ix.byID[r.From]
+		ti, okT := ix.byID[r.To]
 		if opt.Inherit {
 			if childIsFrom, ok := model.PlacementChild(r.Type); ok {
 				child, parent := r.To, r.From
+				ci, pi, okC, okP := ti, fi, okT, okF
 				if childIsFrom {
 					child, parent = r.From, r.To
+					ci, pi, okC, okP = fi, ti, okF, okT
 				}
-				if child != parent {
-					ci, okC := ix.byID[child]
-					pi, okP := ix.byID[parent]
-					if okC && okP && !ix.own[ci] {
-						re.child = append(re.child, ci)
-						re.parent = append(re.parent, pi)
-					}
+				if child != parent && okC && okP && !ix.own[ci] {
+					re.child = append(re.child, ci)
+					re.parent = append(re.parent, pi)
 				}
 			}
 		}
-		fi, okF := ix.byID[r.From]
 		if !okF || !ix.counted[fi] {
 			return true
 		}
-		ti, okT := ix.byID[r.To]
 		if !okT || !ix.counted[ti] {
 			return true
 		}
@@ -275,6 +300,10 @@ func inheritIndexed(src Streamer, ix *streamIndex, re *relEdges) {
 	n := int32(len(ix.ids)) // #nosec G115 -- 2^31 live entities would need terabytes of heap first
 
 	// Order-preserving CSR: parents of each child, children of each parent.
+	// The offset arrays double as fill cursors: after the prefix sum each
+	// slot holds the start of its row; the forward fill bumps it to the row's
+	// end, and a one-slot right shift restores standard CSR offsets — so no
+	// separate cursor array is needed per adjacency.
 	pcOff := make([]int32, n+1)
 	cpOff := make([]int32, n+1)
 	for _, c := range re.child {
@@ -287,20 +316,21 @@ func inheritIndexed(src Streamer, ix *streamIndex, re *relEdges) {
 		pcOff[i+1] += pcOff[i]
 		cpOff[i+1] += cpOff[i]
 	}
-	pcCur := make([]int32, n)
-	cpCur := make([]int32, n)
-	copy(pcCur, pcOff)
-	copy(cpCur, cpOff)
 	pcNodes := make([]int32, len(re.child))
 	cpNodes := make([]int32, len(re.parent))
 	for i, c := range re.child {
-		pcNodes[pcCur[c]] = re.parent[i]
-		pcCur[c]++
+		pcNodes[pcOff[c]] = re.parent[i]
+		pcOff[c]++
 	}
 	for i, p := range re.parent {
-		cpNodes[cpCur[p]] = re.child[i]
-		cpCur[p]++
+		cpNodes[cpOff[p]] = re.child[i]
+		cpOff[p]++
 	}
+	for i := n; i > 0; i-- {
+		pcOff[i] = pcOff[i-1]
+		cpOff[i] = cpOff[i-1]
+	}
+	pcOff[0], cpOff[0] = 0, 0
 
 	hash := make(map[int32]string)
 	mark := make([]int32, n)
@@ -382,19 +412,37 @@ func SummarizeStream(src Streamer, opt Options) Summary {
 	direct := map[string]int{}
 	internal := map[string]int{}
 	totalEntities := 0
-	for vi, i := range ix.visitEnt {
-		if !ix.visitCnt[vi] {
-			continue
+	if ix.visitEnt == nil {
+		// Fast path (unique ids): one visit per index, so walk indices.
+		for i := int32(0); i < int32(len(ix.ids)); i++ {
+			if !ix.counted[i] {
+				continue
+			}
+			v := val(i)
+			if byType[v] == nil {
+				byType[v] = map[string]int{}
+			}
+			byType[v][ix.types[ix.typeOf[i]]]++
+			if ix.own[i] {
+				direct[v]++
+			}
+			totalEntities++
 		}
-		v := val(i)
-		if byType[v] == nil {
-			byType[v] = map[string]int{}
+	} else {
+		for vi, i := range ix.visitEnt {
+			if !ix.visitCnt[vi] {
+				continue
+			}
+			v := val(i)
+			if byType[v] == nil {
+				byType[v] = map[string]int{}
+			}
+			byType[v][ix.types[ix.visitTyp[vi]]]++
+			if ix.own[i] {
+				direct[v]++
+			}
+			totalEntities++
 		}
-		byType[v][ix.types[ix.visitTyp[vi]]]++
-		if ix.own[i] {
-			direct[v]++
-		}
-		totalEntities++
 	}
 
 	links := map[[2]string]map[string]int{}
@@ -414,6 +462,23 @@ func SummarizeStream(src Streamer, opt Options) Summary {
 	}
 
 	return Assemble(opt.Key, byType, direct, internal, links, totalEntities, totalRelations)
+}
+
+func (ix *streamIndex) valueIndex(v string) int32 {
+	if i, ok := ix.valueAt[v]; ok {
+		return i
+	}
+	i := int32(len(ix.values)) // #nosec G115 -- distinct group values, a few per key in practice; an int32 table holds 2^31
+	ix.valueAt[v] = i
+	ix.values = append(ix.values, v)
+	return i
+}
+
+// sizeHinter may be implemented by a Streamer so working state can be
+// allocated once at the right size. The returned values are hints only and
+// are never trusted for correctness.
+type sizeHinter interface {
+	StreamSizes() (entities, relations int)
 }
 
 // sliceSource adapts the legacy slice API to Streamer. Building byID once is

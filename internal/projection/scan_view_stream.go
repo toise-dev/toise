@@ -29,3 +29,7 @@ func (v *ScanView) Entity(id model.EntityID) (model.Entity, bool) {
 func (v *ScanView) StreamSizes() (entities, relations int) {
 	return v.ents.Len(), v.rels.Len()
 }
+
+// UniqueEntityIDs reports that RangeEntities yields each id once: the
+// snapshot is keyed by id.
+func (v *ScanView) UniqueEntityIDs() bool { return true }
