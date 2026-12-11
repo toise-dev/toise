@@ -638,6 +638,15 @@ func (g *Graph) PageEntitiesExcept(typ string, exclude map[string]struct{}, afte
 		byType = g.byType[typ]
 	}
 
+	var excludedMaps []map[model.EntityID]struct{}
+	if !filterByType {
+		for t := range exclude {
+			if m := g.byType[t]; m != nil {
+				excludedMaps = append(excludedMaps, m)
+			}
+		}
+	}
+
 	top := newBoundedTop[string](limit)
 	seen := 0
 	g.st.fps.Range(func(fp string, id model.EntityID) bool {
@@ -649,12 +658,10 @@ func (g *Graph) PageEntitiesExcept(typ string, exclude map[string]struct{}, afte
 				return true
 			}
 		} else {
-			e, ok := g.liveEntity(id)
-			if !ok {
-				return true
-			}
-			if _, skipped := exclude[e.Type]; skipped {
-				return true
+			for _, m := range excludedMaps {
+				if _, skipped := m[id]; skipped {
+					return true
+				}
 			}
 		}
 		total++
