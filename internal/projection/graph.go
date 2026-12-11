@@ -47,6 +47,7 @@ type Graph struct {
 	byType map[string]map[model.EntityID]struct{}
 
 	resolve resolveIndex
+	gc      groupCounters
 
 	// tombstones is the deletion-order queue backing the bounded tombstone
 	// cache; tombstoneCap bounds liveTombstones, the count of queue entries
@@ -85,6 +86,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 		byHash:       make(map[string]model.EntityID),
 		byType:       make(map[string]map[model.EntityID]struct{}),
 		resolve:      newResolveIndex(),
+		gc:           newGroupCounters(),
 		tombstoneCap: limit,
 		tombByHash:   make(map[string]model.EntityID),
 		tombDeadline: make(map[model.EntityID]time.Time),
@@ -168,6 +170,8 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 		// mint a permanent duplicate (#107).
 		g.putEntity(ee.Entity)
 	case model.EntityDeleted:
+		var gone model.Entity
+		wasLive := false
 		if e, ok := g.entities[id]; ok {
 			// Retain the identity->id mapping as a tombstone so a re-asserted
 			// identity resurrects this id rather than minting a new one (#183).
@@ -179,10 +183,14 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 			}
 			if !g.deleted[id] {
 				g.resolve.remove(e)
+				gone, wasLive = e, true
 			}
 		}
 		if !g.deleted[id] {
 			g.deleted[id] = true
+			if wasLive {
+				g.gc.entityDeleted(g, gone)
+			}
 			g.tombstones = append(g.tombstones, id)
 			g.liveTombstones++
 			if g.tombstoneTTL > 0 {
@@ -297,7 +305,9 @@ func (g *Graph) compactTombstones() {
 }
 
 func (g *Graph) putEntity(e model.Entity) {
-	if old, ok := g.entities[e.ID]; ok && !g.deleted[e.ID] {
+	old, hadOld := g.entities[e.ID]
+	hadOld = hadOld && !g.deleted[e.ID]
+	if hadOld {
 		g.resolve.remove(old)
 	}
 	g.resolve.add(e)
@@ -316,27 +326,40 @@ func (g *Graph) putEntity(e model.Entity) {
 		g.byType[e.Type] = set
 	}
 	set[e.ID] = struct{}{}
+	g.gc.entityPut(g, old, hadOld, e)
 }
 
 func (g *Graph) applyRelation(re *model.RelationEvent) {
 	r := re.Relation
 	switch re.ChangeType {
 	case model.RelationAdded:
+		_, existed := g.relations[r.ID]
 		g.relations[r.ID] = r
 		g.addAdjacency(r)
+		if !existed {
+			g.gc.relationAdded(g, r)
+		}
 	case model.RelationAttributeChanged:
 		// Same replay-after-pruning shape as for entities: this can be the
 		// relation's first surviving event, so (re-)index the adjacency too;
 		// addAdjacency is idempotent (#107).
+		_, existed := g.relations[r.ID]
 		g.relations[r.ID] = r
 		g.addAdjacency(r)
+		if !existed {
+			g.gc.relationAdded(g, r)
+		}
 	case model.RelationRemoved:
+		old, existed := g.relations[r.ID]
 		delete(g.relations, r.ID)
 		if s := g.out[r.From]; s != nil {
 			delete(s, r.ID)
 		}
 		if s := g.in[r.To]; s != nil {
 			delete(s, r.ID)
+		}
+		if existed {
+			g.gc.relationRemoved(g, old)
 		}
 	}
 }

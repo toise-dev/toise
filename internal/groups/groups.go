@@ -45,9 +45,7 @@ type Summary struct {
 	Links          []Link
 }
 
-type typeCounts map[string]int
-
-func (tc typeCounts) sorted() []TypeCount {
+func sortedTypeCounts(tc map[string]int) []TypeCount {
 	out := make([]TypeCount, 0, len(tc))
 	for t, c := range tc {
 		out = append(out, TypeCount{Type: t, Count: c})
@@ -59,6 +57,48 @@ func (tc typeCounts) sorted() []TypeCount {
 		return cmp.Compare(a.Type, b.Type)
 	})
 	return out
+}
+
+// Assemble builds the final Summary from counted buckets: byType[value] holds
+// public type counts, links[{from,to}] holds relation type counts.
+func Assemble(key string, byType map[string]map[string]int, direct, internal map[string]int, links map[[2]string]map[string]int, totalEntities, totalRelations int) Summary {
+	s := Summary{Key: key, TotalEntities: totalEntities, TotalRelations: totalRelations, Groups: []Group{}, Links: []Link{}}
+	for v, tc := range byType {
+		count := 0
+		for _, c := range tc {
+			count += c
+		}
+		s.Groups = append(s.Groups, Group{Value: v, Count: count, Direct: direct[v], ByType: sortedTypeCounts(tc), InternalRelations: internal[v]})
+	}
+	for k, tc := range links {
+		count := 0
+		for _, c := range tc {
+			count += c
+		}
+		s.Links = append(s.Links, Link{From: k[0], To: k[1], Count: count, ByType: sortedTypeCounts(tc)})
+	}
+	slices.SortFunc(s.Groups, func(a, b Group) int {
+		if (a.Value == "") != (b.Value == "") {
+			if a.Value == "" {
+				return 1
+			}
+			return -1
+		}
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Value, b.Value)
+	})
+	slices.SortFunc(s.Links, func(a, b Link) int {
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.From, b.From); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.To, b.To)
+	})
+	return s
 }
 
 func (o Options) counted(e model.Entity) bool {
@@ -168,33 +208,34 @@ func Summarize(entities []model.Entity, relations []model.Relation, opt Options)
 	}
 	values, own := groupValues(byID, relations, opt)
 
-	byType := map[string]typeCounts{}
+	byType := map[string]map[string]int{}
 	direct := map[string]int{}
 	internal := map[string]int{}
-	s := Summary{Key: opt.Key, Groups: []Group{}, Links: []Link{}}
+	totalEntities := 0
 	for _, e := range entities {
 		if !opt.counted(e) {
 			continue
 		}
 		v := values[e.ID]
 		if byType[v] == nil {
-			byType[v] = typeCounts{}
+			byType[v] = map[string]int{}
 		}
 		byType[v][model.PublicType(e.Type)]++
 		if own[e.ID] {
 			direct[v]++
 		}
-		s.TotalEntities++
+		totalEntities++
 	}
 
-	links := map[[2]string]typeCounts{}
+	links := map[[2]string]map[string]int{}
+	totalRelations := 0
 	for _, r := range relations {
 		from, okFrom := byID[r.From]
 		to, okTo := byID[r.To]
 		if !okFrom || !okTo || !opt.counted(from) || !opt.counted(to) {
 			continue
 		}
-		s.TotalRelations++
+		totalRelations++
 		fv, tv := values[r.From], values[r.To]
 		if fv == tv {
 			internal[fv]++
@@ -202,45 +243,33 @@ func Summarize(entities []model.Entity, relations []model.Relation, opt Options)
 		}
 		k := [2]string{fv, tv}
 		if links[k] == nil {
-			links[k] = typeCounts{}
+			links[k] = map[string]int{}
 		}
 		links[k][r.Type]++
 	}
 
-	for v, tc := range byType {
-		count := 0
-		for _, c := range tc {
-			count += c
+	return Assemble(opt.Key, byType, direct, internal, links, totalEntities, totalRelations)
+}
+
+// Source is the graph a summary is read from.
+type Source interface {
+	ListEntities(typ string) []model.Entity
+	ListRelations(typ string, from, to model.EntityID) []model.Relation
+}
+
+// Counted is a Source that keeps ingestion-time counters and can answer some
+// summaries without listing the graph.
+type Counted interface {
+	GroupSummaryCounted(opt Options) (Summary, bool)
+}
+
+// SummarizeFrom answers from the counters when the source keeps them for these
+// options, and otherwise lists the whole graph.
+func SummarizeFrom(src Source, opt Options) Summary {
+	if c, ok := src.(Counted); ok {
+		if s, ok := c.GroupSummaryCounted(opt); ok {
+			return s
 		}
-		s.Groups = append(s.Groups, Group{Value: v, Count: count, Direct: direct[v], ByType: tc.sorted(), InternalRelations: internal[v]})
 	}
-	for k, tc := range links {
-		count := 0
-		for _, c := range tc {
-			count += c
-		}
-		s.Links = append(s.Links, Link{From: k[0], To: k[1], Count: count, ByType: tc.sorted()})
-	}
-	slices.SortFunc(s.Groups, func(a, b Group) int {
-		if (a.Value == "") != (b.Value == "") {
-			if a.Value == "" {
-				return 1
-			}
-			return -1
-		}
-		if c := cmp.Compare(b.Count, a.Count); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Value, b.Value)
-	})
-	slices.SortFunc(s.Links, func(a, b Link) int {
-		if c := cmp.Compare(b.Count, a.Count); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.From, b.From); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.To, b.To)
-	})
-	return s
+	return Summarize(src.ListEntities(""), src.ListRelations("", "", ""), opt)
 }

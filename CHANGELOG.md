@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`groupSummary` without inheritance answers from counters.** For the
+  governance keys (`service.namespace`, `service.criticality`, the owner,
+  location and lifecycle keys, under any of their spellings), the projection
+  keeps per-value counts of entities and of relations within and between
+  groups, maintained at ingestion. A summary with `inherit: false` (MCP
+  `no_inherit: true`) then costs what its answer costs: 82 µs and 31 KB at one
+  million entities, where listing the graph took 1.3 s and allocated 1.6 GB,
+  and ran out of memory at ten million in 24 GB. Results are identical. Other
+  keys, and summaries with inheritance, still read the whole graph. Applying
+  an event costs about 2 µs instead of 1.2 µs in the projection.
 - **Impact no longer slows down with the size of the fleet.** Finding the
   endpoints that resolve onto a failed listener or host used to resolve every
   network endpoint of the tenant, each resolution scanning the whole graph:
