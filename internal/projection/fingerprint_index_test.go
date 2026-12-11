@@ -84,6 +84,16 @@ func TestFingerprintIndexIdentityDrift(t *testing.T) {
 			if stale {
 				t.Fatalf("stale fingerprint for host.id=a still indexed after %v", ct)
 			}
+
+			listed := 0
+			for _, e := range g.ListEntitiesByFingerprint("") {
+				if e.ID == "x" {
+					listed++
+				}
+			}
+			if listed != 1 {
+				t.Fatalf("x listed %d times by fingerprint after %v, want once", listed, ct)
+			}
 		})
 	}
 }
