@@ -13,7 +13,7 @@ func KeySpellings(key string) []string {
 		seen[k] = struct{}{}
 		out = append(out, k)
 	}
-	for _, attr := range GovernanceAttributes() {
+	for _, attr := range governanceAttributes {
 		if attr.Key == key {
 			for _, was := range attr.Was {
 				add(was)
