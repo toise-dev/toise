@@ -59,6 +59,7 @@ extra_css:
 
 extra_javascript:
   - javascripts/dev-banner.js
+  - javascripts/goatcounter.js
 
 # Every published version points its canonical URL at the same page under
 # latest/, so search engines index one copy instead of one per release.
