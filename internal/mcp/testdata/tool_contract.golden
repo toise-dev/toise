@@ -93,6 +93,11 @@ tool get_entity
     relations int
     tenant string
     tenant_name string
+  host_claim object
+    former_host_ids []string
+    host_ids []string
+    message string
+    producers []string
   producer_conflict object
     host_ids []string
     message string

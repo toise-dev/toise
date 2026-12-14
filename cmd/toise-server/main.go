@@ -483,7 +483,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		}), nil
 	})
 	mcpRouter := newTenantRouter(reg, logger, func(st *registry.Stack) (http.Handler, error) {
-		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
+		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetHostClaims(receiver.HostClaimsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
 	})
 	if cfg.DeriveOnlyTenancy() || cfg.OIDCEnabled() {
 		// Route to the effective tenant: a derive-only scoped token's own tenant,
@@ -569,7 +569,9 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 				out[st.Tenant] = st.Engine.ContestedDisplayNames()
 			}
 			return out
-		}))
+		}),
+		// Identities claimed twice, as the receiver sees them now.
+		metrics.NewIdentityConflicts(receiver.IdentityConflictCounts))
 	// The scrape surface is filtered per caller: a global token reads every
 	// tenant's series (what the operator's single scrape needs), a tenant-scoped
 	// one reads only its own. Unfiltered, one answer named every client on the

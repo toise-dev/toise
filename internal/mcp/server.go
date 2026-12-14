@@ -156,6 +156,7 @@ type Server struct {
 	cadence    Cadence            // producer observation cadence; nil omits the resolution block
 	conflicts  ProducerConflicts  // shared-identity lookup; nil omits the producer_conflict block
 	contested  ContestedNames     // alternating display-name lookup; nil omits the contested_name block
+	hostClaims HostClaims         // host identity claims; nil omits the host_claim block
 }
 
 // defaultIdentityThreshold is the same_as confidence at or above which an alias
