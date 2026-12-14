@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -54,7 +55,7 @@ func NewRoutedReceiver(engineFor func(tenantID string) (*change.Engine, error), 
 		logger = slog.Default()
 	}
 	srv := grpc.NewServer(opts...)
-	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector), nameClaims: make(map[string]*conflictDetector)}
+	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector), nameClaims: make(map[string]*conflictDetector), nameHistory: make(map[string]*conflictDetector)}
 	// Default tenant resolution = the X-Scope-OrgID metadata, never locked (the
 	// per-ResourceLogs tenant.id override applies). derive-only swaps this via
 	// SetTenantResolver (ADR 0028).
@@ -89,7 +90,7 @@ func (r *Receiver) ConflictsFor(tenantID string) interface {
 // tenant: the agents reporting a host.id, and the host.id values reporting a
 // host name. Each lookup answers only when the identity is claimed twice.
 type HostClaims struct {
-	byID, byName *conflictDetector
+	byID, byName, history *conflictDetector
 }
 
 // AgentsOf returns the producers reporting hostID within the conflict window,
@@ -108,9 +109,26 @@ func (c HostClaims) HostIDsNamed(name string) []string {
 	return c.byName.ConflictingHosts(key)
 }
 
+// FormerHostIDsNamed returns the host.id values that reported a name reducing
+// to the same key as name within replacementWindow, when several did but no
+// two of them report now: the machine was identified anew. Nil otherwise.
+func (c HostClaims) FormerHostIDsNamed(name string) []string {
+	key := hostNameKey(name)
+	if key == "" || len(c.byName.ConflictingHosts(key)) > 0 {
+		return nil
+	}
+	return c.history.ConflictingHosts(key)
+}
+
+// IdentityConflictCounts returns, per tenant and reason, how many identities
+// are claimed twice right now.
+func (r *Receiver) IdentityConflictCounts() map[string]map[string]int {
+	return r.logs.identityConflictCounts()
+}
+
 // HostClaimsFor returns the host identity claims of one tenant.
 func (r *Receiver) HostClaimsFor(tenantID string) HostClaims {
-	return HostClaims{byID: r.logs.detectorFor(r.logs.hostClaims, tenantID), byName: r.logs.detectorFor(r.logs.nameClaims, tenantID)}
+	return HostClaims{byID: r.logs.detectorFor(r.logs.hostClaims, tenantID), byName: r.logs.detectorFor(r.logs.nameClaims, tenantID), history: r.logs.historyFor(tenantID)}
 }
 
 // Serve accepts connections on lis until Stop is called. It blocks.
@@ -148,6 +166,7 @@ type logsServer struct {
 	conflicts   map[string]*conflictDetector
 	hostClaims  map[string]*conflictDetector // host.id -> producers
 	nameClaims  map[string]*conflictDetector // host name key -> host.id values
+	nameHistory map[string]*conflictDetector // host name key -> host.id values, over replacementWindow
 }
 
 func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
@@ -174,6 +193,49 @@ func (s *logsServer) detectorFor(m map[string]*conflictDetector, tenantID string
 		m[tenantID] = c
 	}
 	return c
+}
+
+func (s *logsServer) historyFor(tenantID string) *conflictDetector {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.nameHistory[tenantID]
+	if !ok {
+		c = newConflictDetectorWindow(replacementWindow)
+		s.nameHistory[tenantID] = c
+	}
+	return c
+}
+
+// identityConflictCounts returns, per tenant and reason, how many identities
+// are claimed twice right now: agent keys under several host.id, host.id under
+// several agents, names under several live host.id, and names that took a new
+// host.id within replacementWindow after the old one went silent.
+func (s *logsServer) identityConflictCounts() map[string]map[string]int {
+	s.mu.Lock()
+	tenants := make(map[string]struct{})
+	for _, m := range []map[string]*conflictDetector{s.conflicts, s.hostClaims, s.nameClaims, s.nameHistory} {
+		for t := range m {
+			tenants[t] = struct{}{}
+		}
+	}
+	s.mu.Unlock()
+	out := make(map[string]map[string]int, len(tenants))
+	for t := range tenants {
+		live := s.detectorFor(s.nameClaims, t).Claimed()
+		replaced := 0
+		for _, key := range s.historyFor(t).Claimed() {
+			if _, shared := slices.BinarySearch(live, key); !shared {
+				replaced++
+			}
+		}
+		out[t] = map[string]int{
+			conflictReasonSharedInstanceID: len(s.conflictsFor(t).Claimed()),
+			conflictReasonSharedHostID:     len(s.detectorFor(s.hostClaims, t).Claimed()),
+			conflictReasonSharedHostName:   len(live),
+			conflictReasonReplacedHostID:   replaced,
+		}
+	}
+	return out
 }
 
 // Export ingests a batch of OTLP logs, routing entity-event LogRecords to the
@@ -429,10 +491,19 @@ func (s *logsServer) observeHostClaims(tenantID, producer, hostID string, attrs 
 	}
 	name, _ := strAttr(attrs, resAttrHostName)
 	key := hostNameKey(name)
-	if conflicting, warn := s.detectorFor(s.nameClaims, tenantID).observe(key, hostID); conflicting {
+	shared, warn := s.detectorFor(s.nameClaims, tenantID).observe(key, hostID)
+	if shared {
 		s.metrics.addIdentityConflict(tenantID, conflictReasonSharedHostName)
 		if warn {
 			s.logger.Warn("one host name reports under several host.id", "tenant", tenantID, "host_name", name, "host_ids", s.detectorFor(s.nameClaims, tenantID).ConflictingHosts(key), "window", conflictWindow)
+		}
+	}
+	// A name that took a new host.id while the old one is silent: the machine
+	// was identified anew, and its history before lives under the old host.
+	if replaced, warn := s.historyFor(tenantID).observe(key, hostID); replaced && !shared {
+		s.metrics.addIdentityConflict(tenantID, conflictReasonReplacedHostID)
+		if warn {
+			s.logger.Warn("a host name reports under a new host.id", "tenant", tenantID, "host_name", name, "host_ids", s.historyFor(tenantID).ConflictingHosts(key), "window", replacementWindow)
 		}
 	}
 }

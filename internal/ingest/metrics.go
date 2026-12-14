@@ -97,7 +97,7 @@ func NewMetrics() *Metrics {
 		}, []string{"tenant", "reason"}),
 		identityConflicts: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "toise_ingest_identity_conflicts_total",
-			Help: "Exports whose host identity is claimed twice within the conflict window: one host.id reported by several agents (shared_host_id), or one host name under several host.id values (shared_host_name), by tenant and reason.",
+			Help: "Exports whose host identity is claimed twice within the conflict window: one host.id reported by several agents (shared_host_id), or one host name under several host.id values (shared_host_name), or one host name taking a new host.id within 30 days while the old one is silent (replaced_host_id), by tenant and reason.",
 		}, []string{"tenant", "reason"}),
 	}
 	for _, v := range []string{"ok", "error"} {
@@ -141,6 +141,7 @@ func (m *Metrics) ensure(tenant string) {
 	m.producerConflicts.WithLabelValues(tenant, conflictReasonSharedInstanceID)
 	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostID)
 	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostName)
+	m.identityConflicts.WithLabelValues(tenant, conflictReasonReplacedHostID)
 }
 
 // Collectors returns the underlying collectors for registration on a

@@ -569,7 +569,9 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 				out[st.Tenant] = st.Engine.ContestedDisplayNames()
 			}
 			return out
-		}))
+		}),
+		// Identities claimed twice, as the receiver sees them now.
+		metrics.NewIdentityConflicts(receiver.IdentityConflictCounts))
 	// The scrape surface is filtered per caller: a global token reads every
 	// tenant's series (what the operator's single scrape needs), a tenant-scoped
 	// one reads only its own. Unfiltered, one answer named every client on the

@@ -13,6 +13,13 @@ import (
 // shorter than one cycle would see only one of them at a time.
 const conflictWindow = 30 * time.Minute
 
+// replacementWindow is how long a host name remembers the host.id values it
+// was reported under. A second identity for one name within it, once the
+// first has gone silent, is a machine identified anew: hardware replaced, a
+// migration that changed the firmware UUID, or Windows reinstalled. The
+// memory is the receiver's and does not survive a restart.
+const replacementWindow = 30 * 24 * time.Hour
+
 const conflictReasonSharedInstanceID = "shared_instance_id"
 
 // Two further claims on one machine identity, read from the same resources.
@@ -25,6 +32,7 @@ const conflictReasonSharedInstanceID = "shared_instance_id"
 const (
 	conflictReasonSharedHostID   = "shared_host_id"
 	conflictReasonSharedHostName = "shared_host_name"
+	conflictReasonReplacedHostID = "replaced_host_id"
 )
 
 // hostNameKey reduces a host name to the form a short and a full spelling of
@@ -46,11 +54,13 @@ const maxHostsPerProducer = 64
 // conflictDetector flags several distinct values reporting under one key
 // within the conflict window. Keyed by producer with host.id values, it finds
 // two machines sharing one agent identity; keyed by host.id with producers, or
-// by host name with host.id values, it finds one machine identity claimed twice. State is bounded so a flood of distinct producers cannot grow
-// memory without limit.
+// by host name with host.id values, it finds one machine identity claimed
+// twice. State is bounded so a flood of distinct producers cannot grow memory
+// without limit.
 type conflictDetector struct {
 	mu        sync.Mutex
 	now       func() time.Time
+	window    time.Duration
 	producers map[string]*producerHosts
 }
 
@@ -60,10 +70,36 @@ type producerHosts struct {
 }
 
 func newConflictDetector() *conflictDetector {
+	return newConflictDetectorWindow(conflictWindow)
+}
+
+func newConflictDetectorWindow(window time.Duration) *conflictDetector {
 	return &conflictDetector{
 		now:       time.Now,
+		window:    window,
 		producers: make(map[string]*producerHosts),
 	}
+}
+
+// Claimed returns the keys reported under several values within the window.
+func (d *conflictDetector) Claimed() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	var keys []string
+	for key, ph := range d.producers {
+		live := 0
+		for _, t := range ph.seen {
+			if now.Sub(t) < d.window {
+				live++
+			}
+		}
+		if live >= 2 {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func (d *conflictDetector) observe(producer, hostID string) (conflicting, warn bool) {
@@ -95,7 +131,7 @@ func (d *conflictDetector) observe(producer, hostID string) (conflicting, warn b
 
 	live := 0
 	for _, t := range ph.seen {
-		if now.Sub(t) < conflictWindow {
+		if now.Sub(t) < d.window {
 			live++
 		}
 	}
@@ -103,7 +139,7 @@ func (d *conflictDetector) observe(producer, hostID string) (conflicting, warn b
 		return false, false
 	}
 
-	if ph.lastWarn.IsZero() || now.Sub(ph.lastWarn) >= conflictWindow {
+	if ph.lastWarn.IsZero() || now.Sub(ph.lastWarn) >= d.window {
 		ph.lastWarn = now
 		return true, true
 	}
@@ -122,7 +158,7 @@ func (d *conflictDetector) ConflictingHosts(producer string) []string {
 	now := d.now()
 	var hosts []string
 	for hostID, t := range ph.seen {
-		if now.Sub(t) < conflictWindow {
+		if now.Sub(t) < d.window {
 			hosts = append(hosts, hostID)
 		}
 	}
@@ -135,7 +171,7 @@ func (d *conflictDetector) ConflictingHosts(producer string) []string {
 
 func (d *conflictDetector) pruneProducerLocked(ph *producerHosts, now time.Time) {
 	for hostID, t := range ph.seen {
-		if now.Sub(t) >= conflictWindow {
+		if now.Sub(t) >= d.window {
 			delete(ph.seen, hostID)
 		}
 	}
@@ -144,7 +180,7 @@ func (d *conflictDetector) pruneProducerLocked(ph *producerHosts, now time.Time)
 func (d *conflictDetector) sweepLocked(now time.Time) {
 	for producer, ph := range d.producers {
 		for hostID, t := range ph.seen {
-			if now.Sub(t) >= conflictWindow {
+			if now.Sub(t) >= d.window {
 				delete(ph.seen, hostID)
 			}
 		}

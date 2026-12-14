@@ -94,6 +94,7 @@ tool get_entity
     tenant string
     tenant_name string
   host_claim object
+    former_host_ids []string
     host_ids []string
     message string
     producers []string
