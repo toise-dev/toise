@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-14
+
+### Fixed
+
+- An edge carried in an entity's relationships is no longer kept after its
+  source stopped listing it when the server restarted in between. The memory
+  of what each source last listed lived only in the process, so the first
+  emit after a restart added the new edge and never removed the old one, and
+  two replicas restarted at different times disagreed until the source moved
+  again (a MAC address hopping between ports, up to a day later). An empty
+  memory is now completed from the per-producer relation references, which
+  survive a restart.
+
+## [0.32.0] - 2026-12-14
+
 ### Changed
 
 - **The server sets a memory limit for the Go runtime by default.** On
@@ -76,15 +91,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   time and never written to the log. The indexes add about 2 % to memory.
 
 ### Fixed
-
-- An edge carried in an entity's relationships is no longer kept after its
-  source stopped listing it when the server restarted in between. The memory
-  of what each source last listed lived only in the process, so the first
-  emit after a restart added the new edge and never removed the old one, and
-  two replicas restarted at different times disagreed until the source moved
-  again (a MAC address hopping between ports, up to a day later). An empty
-  memory is now completed from the per-producer relation references, which
-  survive a restart.
 
 - **Deleting an entity the projection does not hold no longer leaves a
   phantom tombstone (#709).** A delete whose create had aged out of
