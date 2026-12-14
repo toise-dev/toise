@@ -16,7 +16,7 @@ this page is the conceptual overview.
 
 An **entity** has four parts:
 
-- a **`type`** — a string id such as `host` or `process`;
+- a **`type`** — a string id such as `host` or `process` (see [Entity and relation types](entity-types.md));
 - an **identity** — a set of identifying key/value attributes whose values
   together uniquely identify the entity;
 - a set of **descriptive attributes** — informational, non-identifying metadata;
