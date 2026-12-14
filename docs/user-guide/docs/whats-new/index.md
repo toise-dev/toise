@@ -12,6 +12,7 @@ below. See the [API stability policy](../api-stability.md).
 
 ## Releases
 
+- [**0.32.0**](0.32.0.md) — 2026-12-14 — **large graphs stay fast to read, and reading them no longer slows ingestion**.
 - [**0.31.0**](0.31.0.md) — 2026-12-10 — **the release that lets a client draw a large graph**.
 
 - [**0.30.0**](0.30.0.md) — 2026-12-09 — **the release that counts `recentChanges` per change type**.
