@@ -106,3 +106,27 @@ func TestNameHistorySpansReplacementWindow(t *testing.T) {
 		t.Fatalf("name history window = %v, want %v", got, replacementWindow)
 	}
 }
+
+// A rename keeps the host.id: from a short name to a full one, or to another
+// name altogether, it is one machine and no claim of any kind.
+func TestRenamedHostIsNotAConflict(t *testing.T) {
+	clock := t0
+	s, m := claimsServer(&clock)
+
+	observeHost(s, "agent-a", "0b6f2f8e-0000-4000-8000-0000000000e1", "DASH01")
+	clock = clock.Add(10 * time.Minute)
+	observeHost(s, "agent-a", "0b6f2f8e-0000-4000-8000-0000000000e1", "dash01.example.net")
+	clock = clock.Add(2 * time.Hour)
+	observeHost(s, "agent-a", "0b6f2f8e-0000-4000-8000-0000000000e1", "report01.example.net")
+
+	for _, reason := range []string{conflictReasonSharedHostID, conflictReasonSharedHostName, conflictReasonReplacedHostID} {
+		if got := identityConflicts(t, m, reason); got != 0 {
+			t.Fatalf("%s after a rename = %v, want 0", reason, got)
+		}
+	}
+	for reason, n := range s.identityConflictCounts()[claimsTenant] {
+		if n != 0 {
+			t.Fatalf("gauge %s after a rename = %d, want 0", reason, n)
+		}
+	}
+}
