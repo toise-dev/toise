@@ -28,9 +28,10 @@ import (
 //
 // State is the set of embedded relations each source entity currently asserts,
 // keyed by a stable wire-identity string (source → relation key → observation),
-// so the removal diff needs no resolved entity IDs. It is in-memory: after a
-// restart the first re-emit re-establishes the set (no spurious removals), and the
-// interval liveness backstop covers producers that vanish without re-emitting.
+// so the removal diff needs no resolved entity IDs. It is in-memory; after a
+// restart, an empty memory is completed from the engine's per-speaker relation
+// references, which the snapshot keeps, so the first emit still retracts what the
+// source no longer lists.
 type embeddedReconciler struct {
 	mu    sync.Mutex
 	state map[string]map[string]change.RelationObservation
@@ -126,7 +127,7 @@ func (r *embeddedReconciler) handleVocabHost(e engine, lr plog.LogRecord, produc
 		// The valid descriptors are still reconciled when one is rejected: the
 		// record's good edges (and absence-based removals) must not be held
 		// hostage by a sibling descriptor that can never become valid.
-		if rerr := r.reconcile(e, sk, rels, when); rerr != nil {
+		if rerr := r.reconcile(e, sk, source, producer, rels, when); rerr != nil {
 			return dropped, beliefs, rerr
 		}
 		return dropped, beliefs, relErr
@@ -138,7 +139,14 @@ func (r *embeddedReconciler) handleVocabHost(e engine, lr plog.LogRecord, produc
 // reconcile observes the desired relations and removes any the source previously
 // asserted via embedded relationships but no longer lists. Removals are stamped
 // with the current record's event time.
-func (r *embeddedReconciler) reconcile(e engine, sourceKey string, desired []change.RelationObservation, when time.Time) error {
+// staleRelationLister is implemented by engines that can name the relations a
+// speaker still references beyond what a single emit lists; it lets the
+// reconciler recover removals after losing its in-memory state.
+type staleRelationLister interface {
+	StaleAssertedRelations(source change.EndpointRef, producer string, keep []change.RelationObservation) []change.RelationObservation
+}
+
+func (r *embeddedReconciler) reconcile(e engine, sourceKey string, source change.EndpointRef, producer string, desired []change.RelationObservation, when time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -159,6 +167,21 @@ func (r *embeddedReconciler) reconcile(e engine, sourceKey string, desired []cha
 		prev.EventTime = when // the removal happens now, not when it was first seen
 		if _, _, err := e.RemoveRelation(prev); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	if !hadPrev {
+		if lister, ok := e.(staleRelationLister); ok {
+			// The memory of what this source last listed is per process; after
+			// a restart it is empty, so the first emit could add the new edge
+			// and never remove the old one. The engine's references survive the
+			// restart and name what this speaker still asserts.
+			stale := lister.StaleAssertedRelations(source, producer, desired)
+			for i := range stale {
+				stale[i].EventTime = when
+				if _, _, err := e.RemoveRelation(stale[i]); err != nil {
+					errs = append(errs, err)
+				}
+			}
 		}
 	}
 	// The state always advances to what the source just asserted, even when an
