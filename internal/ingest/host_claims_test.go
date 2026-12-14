@@ -98,7 +98,6 @@ func TestClonedHostIDIsFlagged(t *testing.T) {
 	}
 }
 
-
 func TestDistinctMachinesAreNotFlagged(t *testing.T) {
 	client, m, _ := startClaimsReceiver(t)
 
@@ -114,4 +113,3 @@ func TestDistinctMachinesAreNotFlagged(t *testing.T) {
 		}
 	}
 }
-
