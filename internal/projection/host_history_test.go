@@ -3,6 +3,7 @@ package projection
 import (
 	"bytes"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -222,5 +223,108 @@ func TestResurrectedHostIsLiveAgain(t *testing.T) {
 	claims := g.HostNameClaims()
 	if want := map[string][]string{"h-new": {"h-old"}}; !reflect.DeepEqual(claims.Replaced, want) {
 		t.Fatalf("Replaced = %v, want %v", claims.Replaced, want)
+	}
+}
+
+func TestWindowFollowsRecordedTime(t *testing.T) {
+	g := New()
+	g.Apply(hostEv(model.EntityCreated, "e1", "h-old", "mail01", t0))
+	g.Apply(hostEv(model.EntityDeleted, "e1", "h-old", "mail01", t0.Add(time.Hour)))
+	g.Apply(hostEv(model.EntityCreated, "e2", "h-new", "MAIL01.example.net", t0.Add(2*time.Hour)))
+
+	// A producer with a badly skewed clock records an event far in the
+	// future, but it is ingested shortly after the replacement.
+	skewed := model.Event{
+		Entity: &model.EntityEvent{
+			ChangeType: model.EntityCreated,
+			Entity: model.Entity{
+				ID:       model.EntityID("e3"),
+				Type:     model.TypeHost,
+				Identity: []model.KeyValue{{Key: "host.id", Value: model.StringValue("h-z")}},
+				Attributes: []model.KeyValue{
+					{Key: "host.name", Value: model.StringValue("other01")},
+				},
+			},
+			EventTime:  t0.Add(400 * 24 * time.Hour),
+			RecordedAt: t0.Add(3 * time.Hour),
+		},
+	}
+	g.Apply(skewed)
+
+	claims := g.HostNameClaims()
+	if want := map[string][]string{"h-new": {"h-old"}}; !reflect.DeepEqual(claims.Replaced, want) {
+		t.Fatalf("Replaced = %v, want %v", claims.Replaced, want)
+	}
+}
+
+func TestDeleteBeforeRestoreKeepsTheHostDead(t *testing.T) {
+	g1 := New()
+	g1.Apply(hostEv(model.EntityCreated, "e1", "h-1", "web01", t0))
+	blob1, err := g1.HostHistoryBlob()
+	if err != nil {
+		t.Fatalf("HostHistoryBlob: %v", err)
+	}
+
+	g2 := New()
+	g2.Apply(hostEv(model.EntityCreated, "e2", "h-2", "web01", t0.Add(time.Hour)))
+	g2.Apply(hostEv(model.EntityDeleted, "e1", "h-1", "web01", t0.Add(2*time.Hour)))
+	if err := g2.RestoreHostHistory(blob1); err != nil {
+		t.Fatalf("RestoreHostHistory: %v", err)
+	}
+
+	if shared := g2.HostNameClaims().Shared; len(shared) != 0 {
+		t.Fatalf("Shared = %v, want empty", shared)
+	}
+}
+
+func TestBodylessDeleteIsRecorded(t *testing.T) {
+	g := New()
+	g.Apply(hostEv(model.EntityCreated, "e1", "h-1", "web01", t0))
+	g.Apply(hostEv(model.EntityCreated, "e2", "h-2", "web01", t0.Add(time.Hour)))
+	g.Apply(model.Event{Entity: &model.EntityEvent{
+		ChangeType: model.EntityDeleted,
+		Entity:     model.Entity{ID: "e1"},
+		EventTime:  t0.Add(2 * time.Hour),
+		RecordedAt: t0.Add(2 * time.Hour),
+	}})
+
+	if shared := g.HostNameClaims().Shared; len(shared) != 0 {
+		t.Fatalf("Shared = %v, want empty", shared)
+	}
+}
+
+func TestRestoreSkipsNullRecords(t *testing.T) {
+	g := New()
+	if err := g.RestoreHostHistory([]byte(`{"r":{"h-1":null},"n":"2026-12-01T00:00:00Z"}`)); err != nil {
+		t.Fatalf("RestoreHostHistory: %v", err)
+	}
+	claims := g.HostNameClaims()
+	if len(claims.Shared) != 0 || len(claims.Replaced) != 0 {
+		t.Fatalf("claims = %+v, want empty", claims)
+	}
+}
+
+func TestCapDropsOldestDeletedFirst(t *testing.T) {
+	g := New()
+	for i := 0; i < maxHostRecords; i++ {
+		id := "e" + strconv.Itoa(i)
+		hid := "h-" + strconv.Itoa(i)
+		ts := t0.Add(time.Duration(i) * time.Second)
+		g.Apply(hostEv(model.EntityCreated, id, hid, "n"+strconv.Itoa(i), ts))
+		g.Apply(hostEv(model.EntityDeleted, id, hid, "n"+strconv.Itoa(i), ts.Add(time.Millisecond)))
+	}
+	g.Apply(hostEv(model.EntityCreated, "x", "h-x", "x01", t0.Add(maxHostRecords*time.Second)))
+
+	if len(g.hosts.byID) > maxHostRecords {
+		t.Fatalf("len(byID) = %d, want <= %d", len(g.hosts.byID), maxHostRecords)
+	}
+	if _, kept := g.hosts.byID["h-0"]; kept {
+		t.Fatalf("oldest dead record h-0 still present, want dropped")
+	}
+	if _, kept := g.hosts.byID["h-"+strconv.Itoa(maxHostRecords-1)]; !kept {
+		t.Fatalf("newest dead record h-%d missing, want kept", maxHostRecords-1)
+	}
+	if _, kept := g.hosts.byID["h-x"]; !kept {
+		t.Fatalf("live record h-x missing, want kept")
 	}
 }

@@ -4,26 +4,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/toise-dev/toise/internal/model"
 )
 
-// hostHistoryWindow is how far back, in event time, the host history reaches.
+// hostHistoryWindow is how far back, in recorded time, the host history reaches.
 const hostHistoryWindow = 30 * 24 * time.Hour
+
+// maxHostRecords caps the number of host records kept in the history.
+const maxHostRecords = 50000
 
 // hostRecord tracks one host.id over the history window.
 type hostRecord struct {
 	Key     string    `json:"k"`           // model.HostNameKey of the last host.name seen
-	First   time.Time `json:"f"`           // earliest event time seen for this host.id
-	Last    time.Time `json:"l"`           // latest event time seen
-	Deleted time.Time `json:"d,omitempty"` // event time of the delete, zero while live
+	First   time.Time `json:"f"`           // earliest recorded time seen for this host.id
+	Last    time.Time `json:"l"`           // latest recorded time seen
+	Deleted time.Time `json:"d,omitempty"` // recorded time of the delete, zero while live
 }
 
 // hostHistory is a deterministic, replayable history of host entities.
 type hostHistory struct {
 	byID      map[string]*hostRecord // host.id -> record
-	newest    time.Time              // latest event time observed, the window's anchor
+	newest    time.Time              // latest recorded time observed, the window's anchor
 	lastPrune time.Time              // newest at the time of the last pruning pass
 }
 
@@ -32,13 +36,15 @@ func newHostHistory() hostHistory {
 	return hostHistory{byID: map[string]*hostRecord{}}
 }
 
-// observe records one entity event into the history.
-func (h *hostHistory) observe(ee *model.EntityEvent) {
-	if ee == nil || ee.Entity.Type != model.TypeHost {
+// observe records one entity event into the history, anchored at the event's
+// recorded time. For a delete, e may carry the stored body of the entity so
+// that a body-less delete still names its host.
+func (h *hostHistory) observe(ct model.ChangeType, e model.Entity, recorded time.Time) {
+	if e.Type != model.TypeHost {
 		return
 	}
 	id := ""
-	for _, kv := range ee.Entity.Identity {
+	for _, kv := range e.Identity {
 		if kv.Key == "host.id" && kv.Value.Str() != "" {
 			id = kv.Value.Str()
 			break
@@ -47,21 +53,48 @@ func (h *hostHistory) observe(ee *model.EntityEvent) {
 	if id == "" {
 		return
 	}
-	t := ee.EventTime
+	t := recorded
 	if t.After(h.newest) {
 		h.newest = t
 	}
-	if ee.ChangeType == model.EntityDeleted {
-		if r, ok := h.byID[id]; ok {
-			r.Deleted = t
-			if t.After(r.Last) {
-				r.Last = t
+	if ct == model.EntityDeleted {
+		r, ok := h.byID[id]
+		if !ok {
+			// A delete for an unknown host.id still creates a dead record so
+			// that a later merged snapshot cannot resurrect it as live.
+			r = &hostRecord{First: t, Last: t}
+			for _, kv := range e.Attributes {
+				if kv.Key == "host.name" {
+					if key := model.HostNameKey(kv.Value.Str()); key != "" {
+						r.Key = key
+					}
+					break
+				}
 			}
+			if !h.makeRoom() {
+				return
+			}
+			h.byID[id] = r
+		}
+		r.Deleted = t
+		if t.After(r.Last) {
+			r.Last = t
 		}
 	} else {
 		r, ok := h.byID[id]
 		if !ok {
 			r = &hostRecord{First: t, Last: t}
+			for _, kv := range e.Attributes {
+				if kv.Key == "host.name" {
+					if key := model.HostNameKey(kv.Value.Str()); key != "" {
+						r.Key = key
+					}
+					break
+				}
+			}
+			if !h.makeRoom() {
+				return
+			}
 			h.byID[id] = r
 		} else {
 			if t.Before(r.First) {
@@ -73,19 +106,55 @@ func (h *hostHistory) observe(ee *model.EntityEvent) {
 			if !r.Deleted.IsZero() && t.After(r.Deleted) {
 				r.Deleted = time.Time{}
 			}
-		}
-		for _, kv := range ee.Entity.Attributes {
-			if kv.Key == "host.name" {
-				if key := model.HostNameKey(kv.Value.Str()); key != "" {
-					r.Key = key
+			for _, kv := range e.Attributes {
+				if kv.Key == "host.name" {
+					if key := model.HostNameKey(kv.Value.Str()); key != "" {
+						r.Key = key
+					}
+					break
 				}
-				break
 			}
 		}
 	}
 	if h.newest.Sub(h.lastPrune) >= time.Hour {
 		h.prune()
 	}
+}
+
+// makeRoom ensures there is room to insert one more record. It first drops
+// deleted records, oldest Deleted first. It reports whether room was made;
+// when every record is live, nothing is dropped and it reports false.
+func (h *hostHistory) makeRoom() bool {
+	if len(h.byID) < maxHostRecords {
+		return true
+	}
+	type dead struct {
+		id string
+		at time.Time
+	}
+	var deads []dead
+	for id, r := range h.byID {
+		if !r.Deleted.IsZero() {
+			deads = append(deads, dead{id: id, at: r.Deleted})
+		}
+	}
+	slices.SortFunc(deads, func(a, b dead) int {
+		switch {
+		case a.at.Before(b.at):
+			return -1
+		case a.at.After(b.at):
+			return 1
+		}
+		// Ties break on the id, so every replica drops the same records.
+		return strings.Compare(a.id, b.id)
+	})
+	for _, d := range deads {
+		if len(h.byID) < maxHostRecords {
+			break
+		}
+		delete(h.byID, d.id)
+	}
+	return len(h.byID) < maxHostRecords
 }
 
 // prune drops deleted records older than the history window.
@@ -193,9 +262,15 @@ func (g *Graph) RestoreHostHistory(blob []byte) error {
 	}
 	merged := make(map[string]*hostRecord, len(g.hosts.byID)+len(b.Records))
 	for id, r := range b.Records {
+		if r == nil || id == "" {
+			continue
+		}
 		merged[id] = r
 	}
 	for id, r := range g.hosts.byID {
+		if r == nil || id == "" {
+			continue
+		}
 		if old, ok := merged[id]; ok {
 			m := *r
 			if old.First.Before(m.First) {
@@ -210,5 +285,6 @@ func (g *Graph) RestoreHostHistory(blob []byte) error {
 	if b.Newest.After(g.hosts.newest) {
 		g.hosts.newest = b.Newest
 	}
+	g.hosts.makeRoom()
 	return nil
 }

@@ -200,7 +200,14 @@ func (g *Graph) Apply(ev model.Event) {
 
 func (g *Graph) applyEntity(ee *model.EntityEvent) {
 	id := ee.Entity.ID
-	g.hosts.observe(ee)
+	body := ee.Entity
+	if ee.ChangeType == model.EntityDeleted {
+		// A delete may carry no body; the stored one still names the host.
+		if e, ok := g.stored(id); ok {
+			body = e
+		}
+	}
+	g.hosts.observe(ee.ChangeType, body, ee.RecordedAt)
 	switch ee.ChangeType {
 	case model.EntityCreated:
 		g.putEntity(ee.Entity)
