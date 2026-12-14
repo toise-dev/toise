@@ -45,6 +45,11 @@ type Graph struct {
 	// deleted, in dead iff it has a body and is deleted.
 	dead map[model.EntityID]model.Entity
 
+	// hosts is the host history the log describes, for host name claims.
+	hosts hostHistory
+	// past is enabled only on a graph folded for an as-of read.
+	past pastAssertions
+
 	out map[model.EntityID]map[model.RelationID]struct{}
 	in  map[model.EntityID]map[model.RelationID]struct{}
 
@@ -99,6 +104,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 		byType:       make(map[string]map[model.EntityID]struct{}),
 		resolve:      newResolveIndex(),
 		gc:           newGroupCounters(),
+		hosts:        newHostHistory(),
 		tombstoneCap: limit,
 		tombByHash:   make(map[string]model.EntityID),
 		tombDeadline: make(map[model.EntityID]time.Time),
@@ -196,6 +202,15 @@ func (g *Graph) Apply(ev model.Event) {
 
 func (g *Graph) applyEntity(ee *model.EntityEvent) {
 	id := ee.Entity.ID
+	body := ee.Entity
+	if ee.ChangeType == model.EntityDeleted {
+		// A delete may carry no body; the stored one still names the host.
+		if e, ok := g.stored(id); ok {
+			body = e
+		}
+	}
+	g.hosts.observe(ee.ChangeType, body, ee.RecordedAt)
+	g.past.observeEntity(ee)
 	switch ee.ChangeType {
 	case model.EntityCreated:
 		g.putEntity(ee.Entity)
@@ -390,6 +405,7 @@ func (g *Graph) putEntity(e model.Entity) {
 }
 
 func (g *Graph) applyRelation(re *model.RelationEvent) {
+	g.past.observeRelation(re)
 	r := re.Relation
 	switch re.ChangeType {
 	case model.RelationAdded:

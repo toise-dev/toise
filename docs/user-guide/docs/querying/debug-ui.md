@@ -29,7 +29,7 @@ It is intentionally minimal and read-only. For programmatic access use
     The debug UI is deliberately a thin operator aid, not the product. Toise's
     core is the engine and its query surfaces; rich human visualisation belongs
     at the edges
-    ([ADR 0021](https://github.com/toise-dev/toise/blob/main/docs/architecture/adr/0021-human-interfaces-at-the-edge.md)).
+    ([ADR 0021](https://github.com/toise-dev/toise/blob/main/docs/architecture/adr/0021-human-interface-boundary.md)).
     The
     [`graph-viz` example](https://github.com/toise-dev/toise/tree/main/examples)
     shows a live, GraphQL-subscriptions client rendering the graph in real time.

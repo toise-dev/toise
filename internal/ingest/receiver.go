@@ -53,7 +53,7 @@ func NewRoutedReceiver(engineFor func(tenantID string) (*change.Engine, error), 
 		logger = slog.Default()
 	}
 	srv := grpc.NewServer(opts...)
-	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector)}
+	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector)}
 	// Default tenant resolution = the X-Scope-OrgID metadata, never locked (the
 	// per-ResourceLogs tenant.id override applies). derive-only swaps this via
 	// SetTenantResolver (ADR 0028).
@@ -82,6 +82,30 @@ func (r *Receiver) ConflictsFor(tenantID string) interface {
 	ConflictingHosts(producer string) []string
 } {
 	return r.logs.conflictsFor(tenantID)
+}
+
+// HostClaims is the read surface over the two host identity claims of one
+// tenant: the agents reporting a host.id, and the host.id values reporting a
+// host name. Each lookup answers only when the identity is claimed twice.
+type HostClaims struct {
+	byID *conflictDetector
+}
+
+// AgentsOf returns the producers reporting hostID within the conflict window,
+// or nil when fewer than two do.
+func (c HostClaims) AgentsOf(hostID string) []string {
+	return c.byID.ConflictingHosts(hostID)
+}
+
+// IdentityConflictCounts returns, per tenant and reason, how many identities
+// are claimed twice right now.
+func (r *Receiver) IdentityConflictCounts() map[string]map[string]int {
+	return r.logs.identityConflictCounts()
+}
+
+// HostClaimsFor returns the host identity claims of one tenant.
+func (r *Receiver) HostClaimsFor(tenantID string) HostClaims {
+	return HostClaims{byID: r.logs.detectorFor(r.logs.hostClaims, tenantID)}
 }
 
 // Serve accepts connections on lis until Stop is called. It blocks.
@@ -117,6 +141,7 @@ type logsServer struct {
 	mu          sync.Mutex
 	reconcilers map[string]*embeddedReconciler
 	conflicts   map[string]*conflictDetector
+	hostClaims  map[string]*conflictDetector // host.id -> producers
 }
 
 func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
@@ -131,14 +156,40 @@ func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
 }
 
 func (s *logsServer) conflictsFor(tenantID string) *conflictDetector {
+	return s.detectorFor(s.conflicts, tenantID)
+}
+
+func (s *logsServer) detectorFor(m map[string]*conflictDetector, tenantID string) *conflictDetector {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.conflicts[tenantID]
+	c, ok := m[tenantID]
 	if !ok {
 		c = newConflictDetector()
-		s.conflicts[tenantID] = c
+		m[tenantID] = c
 	}
 	return c
+}
+
+// identityConflictCounts returns, per tenant the receiver has seen, how many
+// agent keys report several host.id and how many host.id several agents report
+// right now. A tenant this node never received has no entry: it cannot know.
+func (s *logsServer) identityConflictCounts() map[string]map[string]int {
+	s.mu.Lock()
+	tenants := make(map[string]struct{})
+	for _, m := range []map[string]*conflictDetector{s.conflicts, s.hostClaims} {
+		for t := range m {
+			tenants[t] = struct{}{}
+		}
+	}
+	s.mu.Unlock()
+	out := make(map[string]map[string]int, len(tenants))
+	for t := range tenants {
+		out[t] = map[string]int{
+			conflictReasonSharedInstanceID: len(s.conflictsFor(t).Claimed()),
+			conflictReasonSharedHostID:     len(s.detectorFor(s.hostClaims, t).Claimed()),
+		}
+	}
+	return out
 }
 
 // Export ingests a batch of OTLP logs, routing entity-event LogRecords to the
@@ -241,6 +292,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 				s.logger.Warn("several machines report under one producer identity", "tenant", tenantID, "producer", producer, "hosts", s.conflictsFor(tenantID).ConflictingHosts(producer), "window", conflictWindow)
 			}
 		}
+		s.observeHostClaims(tenantID, producer, hostID)
 		atHandled, atSkipped, atRejected, atDropped := handled, skipped, rejected, len(dropped)
 		sls := rls.At(i).ScopeLogs()
 		var routeErr error
@@ -376,4 +428,17 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 			"inert", inert, "tenant", inertTenant, "producer", inertProducer, "first_case", inertMsg)
 	}
 	return resp, nil
+}
+
+// observeHostClaims flags one host.id reported by several agents: machines
+// cloned with one identity. Only the receiving node can see it, because the
+// log does not record which agent sent an event; host name claims are read
+// from the projection instead, where every replica holds the same history.
+func (s *logsServer) observeHostClaims(tenantID, producer, hostID string) {
+	if conflicting, warn := s.detectorFor(s.hostClaims, tenantID).observe(hostID, producer); conflicting {
+		s.metrics.addIdentityConflict(tenantID, conflictReasonSharedHostID)
+		if warn {
+			s.logger.Warn("several agents report one host.id", "tenant", tenantID, "host_id", hostID, "producers", s.detectorFor(s.hostClaims, tenantID).ConflictingHosts(hostID), "window", conflictWindow)
+		}
+	}
 }

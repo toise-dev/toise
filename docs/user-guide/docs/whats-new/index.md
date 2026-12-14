@@ -4,7 +4,7 @@ Release notes for Toise. The full, canonical changelog lives in
 [`CHANGELOG.md`](https://github.com/toise-dev/toise/blob/main/CHANGELOG.md);
 these pages are the readable summary.
 
-Toise is pre-1.0 (alpha), but since 0.7.0 the public contracts (the OTLP wire
+Toise is pre-1.0, but since 0.7.0 the public contracts (the OTLP wire
 contract, the MCP surface, and the GraphQL schema) are pinned and evolve
 **additively** within a release series. A breaking change to them ships only with
 a deprecation notice in the preceding release and a migration path — called out
@@ -12,6 +12,7 @@ below. See the [API stability policy](../api-stability.md).
 
 ## Releases
 
+- [**0.32.0**](0.32.0.md) — 2026-12-14 — **large graphs stay fast to read, and reading them no longer slows ingestion**.
 - [**0.31.0**](0.31.0.md) — 2026-12-10 — **the release that lets a client draw a large graph**.
 
 - [**0.30.0**](0.30.0.md) — 2026-12-09 — **the release that counts `recentChanges` per change type**.

@@ -59,6 +59,7 @@ extra_css:
 
 extra_javascript:
   - javascripts/dev-banner.js
+  - javascripts/goatcounter.js
 
 # Every published version points its canonical URL at the same page under
 # latest/, so search engines index one copy instead of one per release.
@@ -102,6 +103,7 @@ nav:
       - MCP for AI assistants: querying/mcp.md
       - Debug UI: querying/debug-ui.md
   - Data model: data-model.md
+  - Entity and relation types: entity-types.md
   - Key names: key-names.md
   - API stability: api-stability.md
   - Operations:
@@ -112,6 +114,7 @@ nav:
   - Troubleshooting: troubleshooting.md
   - What's new:
       - Overview: whats-new/index.md
+      - 0.32.0: whats-new/0.32.0.md
       - 0.31.0: whats-new/0.31.0.md
       - 0.30.0: whats-new/0.30.0.md
       - 0.29.0: whats-new/0.29.0.md

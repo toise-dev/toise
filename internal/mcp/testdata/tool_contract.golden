@@ -93,6 +93,11 @@ tool get_entity
     relations int
     tenant string
     tenant_name string
+  host_claim object
+    former_host_ids []string
+    host_ids []string
+    message string
+    producers []string
   producer_conflict object
     host_ids []string
     message string
@@ -733,6 +738,51 @@ tool group_summary
     to string
   total_entities int
   total_relations int
+tool change_digest
+  in:
+  first int
+  scope object
+    depth int
+    entity string
+  to string
+  window string
+  out:
+  covered object
+    from string
+    to string
+  graph object
+    as_of string
+    entities int
+    newest_event string
+    oldest_answerable string
+    relations int
+    tenant string
+    tenant_name string
+  group_count int
+  groups []object
+    change_type string
+    changed_keys []string
+    count int
+    delete_source string
+    examples []object
+      at string
+      display_name string
+      fingerprint string
+      host string
+      host_fingerprint string
+      type string
+    first_at string
+    id string
+    label string
+    label_key string
+    label_params map
+    last_at string
+    scope string
+    structural bool
+    type string
+  note string
+  total_changes int
+  truncated bool
 resource schema toise://schema application/json
 resource guide toise://guide text/markdown
 resource_template entity toise://entity/{id} application/json

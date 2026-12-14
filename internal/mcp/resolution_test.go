@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -270,18 +271,14 @@ func TestAsOfWithholdsLiveProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getEntity as_of: %v", err)
 	}
-	if out.Entity.AssertedBy != nil {
+	// The live table names agent-a; the fixture's events name nobody. An as-of
+	// read must answer from the log, never from the live table (ADR 0037).
+	if slices.Contains(out.Entity.AssertedBy, "agent-a") {
 		t.Errorf("asserted_by = %v on an as-of read: that is the LIVE table answering a question about a past instant", out.Entity.AssertedBy)
 	}
-	if out.Entity.CollectedBy != nil {
-		t.Errorf("collected_by = %v on an as-of read, same defect", out.Entity.CollectedBy)
-	}
-	if out.Entity.Provenance == "" {
-		t.Fatal("two null fields and nothing saying why: a reader cannot tell withheld from unanswerable")
-	}
-	for _, want := range []string{"PAST instant", "WITHHELD", "Omit as_of"} {
+	for _, want := range []string{"PAST instant", "event log"} {
 		if !strings.Contains(out.Entity.Provenance, want) {
-			t.Errorf("the sentence omits %q, so it does not name the consequence or the way out: %q", want, out.Entity.Provenance)
+			t.Errorf("the sentence omits %q, so it does not say how the lists were read: %q", want, out.Entity.Provenance)
 		}
 	}
 	if out.Resolution == nil || out.Resolution.ObservationInterval != "unknown" {
@@ -297,7 +294,7 @@ func TestAsOfWithholdsLiveProvenance(t *testing.T) {
 		t.Fatal("no entity at that instant, so the assertion below would pass vacuously")
 	}
 	for _, e := range found.Entities {
-		if e.AssertedBy != nil || e.Provenance == "" {
+		if slices.Contains(e.AssertedBy, "agent-a") || e.Provenance == "" {
 			t.Errorf("find_entities as_of leaks live provenance: asserted_by=%v provenance=%q", e.AssertedBy, e.Provenance)
 		}
 	}
@@ -341,7 +338,7 @@ func TestAsOfWithholdsEdgeProvenance(t *testing.T) {
 	s := newTestServer().SetCadence(namedRelationCadence{})
 
 	var past Neighbor
-	s.attachEdgeProvenance(&past, "rel-runs", "2026-05-29T12:45:00Z")
+	s.attachEdgeProvenance(nil, &past, "rel-runs", "2026-05-29T12:45:00Z")
 	if past.ViaAssertedBy != nil || past.ViaCollectedBy != nil {
 		t.Errorf("via_asserted_by=%v via_collected_by=%v on an as-of read: the live table answering about a past instant", past.ViaAssertedBy, past.ViaCollectedBy)
 	}
@@ -353,7 +350,7 @@ func TestAsOfWithholdsEdgeProvenance(t *testing.T) {
 	}
 
 	var live Neighbor
-	s.attachEdgeProvenance(&live, "rel-runs", "")
+	s.attachEdgeProvenance(nil, &live, "rel-runs", "")
 	if len(live.ViaAssertedBy) != 1 || live.ViaAssertedBy[0] != "agent-a" {
 		t.Errorf("a live read lost the edge's provenance: via_asserted_by = %v, want [agent-a]", live.ViaAssertedBy)
 	}

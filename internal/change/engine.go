@@ -173,6 +173,7 @@ type liveRef struct {
 // deadline are needed: the deadline decides which of several lapsed speakers is
 // the one whose silence is news.
 type silencedSpeaker struct {
+	producer string
 	scope    string
 	deadline time.Time
 }
@@ -841,6 +842,7 @@ func (e *Engine) observeEntityLocked(obs EntityObservation) (model.Event, error)
 		SchemaVersion: model.SchemaVersion,
 		ChangedKeys:   changedKeys,
 		Scope:         e.currentScope(),
+		Producer:      obs.Producer,
 	}}
 	if err := e.commit(ev, false); err != nil {
 		return model.Event{}, err
@@ -1215,6 +1217,7 @@ func (e *Engine) deleteEntityLocked(obs EntityObservation) (ev model.Event, emit
 		DeleteReason:  obs.DeleteReason,
 		DeleteSource:  model.DeleteSourceProducer,
 		Scope:         e.currentScope(),
+		Producer:      obs.Producer,
 	}}
 	if err := e.commit(ev, false); err != nil {
 		return model.Event{}, false, err
@@ -1233,7 +1236,7 @@ func (e *Engine) removeIncidentRelations(id model.EntityID, when time.Time) (int
 	n := 0
 	var errs []error
 	for _, rel := range e.listRelationsTouching(id) {
-		ev := e.relationEvent(model.RelationRemoved, rel, when, model.DeleteSourceCascade)
+		ev := e.relationEvent(model.RelationRemoved, rel, when, model.DeleteSourceCascade, "")
 		if err := e.commit(ev, rel.Structural); err != nil {
 			e.logger.Error("failed to remove edge of deleted entity", "relation_id", rel.ID, "err", err)
 			errs = append(errs, fmt.Errorf("removing edge %s of deleted %s: %w", rel.ID, id, err))
@@ -1314,8 +1317,8 @@ func (e *Engine) Sweep() (SweepResult, error) {
 		for key, ref := range speakers {
 			if !ref.deadline.IsZero() && now.After(ref.deadline) {
 				if prev, seen := silenced[id]; !seen || ref.deadline.After(prev.deadline) {
-					_, scope := splitRefKey(key)
-					silenced[id] = silencedSpeaker{scope: scope, deadline: ref.deadline}
+					producer, scope := splitRefKey(key)
+					silenced[id] = silencedSpeaker{producer: producer, scope: scope, deadline: ref.deadline}
 				}
 				delete(speakers, key)
 				e.onStagedRollback(func() {
@@ -1352,6 +1355,7 @@ func (e *Engine) Sweep() (SweepResult, error) {
 			SchemaVersion: model.SchemaVersion,
 			DeleteSource:  model.DeleteSourceLivenessExpiry,
 			Scope:         silenced[id].scope,
+			Producer:      silenced[id].producer,
 		}}
 		if err := e.commit(ev, false); err != nil {
 			e.logger.Error("failed to expire stale entity", "id", id, "err", err)
@@ -1446,7 +1450,7 @@ func (e *Engine) Sweep() (SweepResult, error) {
 			}
 			continue
 		}
-		ev := e.relationEvent(model.RelationRemoved, rel, now, model.DeleteSourceLivenessExpiry)
+		ev := e.relationEvent(model.RelationRemoved, rel, now, model.DeleteSourceLivenessExpiry, "")
 		if err := e.commit(ev, rel.Structural); err != nil {
 			e.logger.Error("failed to expire stale relation", "id", id, "err", err)
 			errs = append(errs, fmt.Errorf("expiring stale relation %s: %w", id, err))
@@ -1599,7 +1603,7 @@ func (e *Engine) observeRelationLocked(obs RelationObservation) (model.Event, bo
 		ct = model.RelationAdded
 	}
 
-	ev := e.relationEvent(ct, rel, obs.EventTime, model.DeleteSourceUnknown)
+	ev := e.relationEvent(ct, rel, obs.EventTime, model.DeleteSourceUnknown, obs.Producer)
 	highPriority := rel.Structural && ct == model.RelationAdded
 	if err := e.commit(ev, highPriority); err != nil {
 		return model.Event{}, false, err
@@ -1714,7 +1718,7 @@ func (e *Engine) removeRelationLocked(obs RelationObservation) (ev model.Event, 
 	if !ok {
 		return model.Event{}, false, nil
 	}
-	ev = e.relationEvent(model.RelationRemoved, existing, obs.EventTime, model.DeleteSourceProducer)
+	ev = e.relationEvent(model.RelationRemoved, existing, obs.EventTime, model.DeleteSourceProducer, obs.Producer)
 	highPriority := existing.Structural
 	if err := e.commit(ev, highPriority); err != nil {
 		return model.Event{}, false, err
@@ -1725,7 +1729,7 @@ func (e *Engine) removeRelationLocked(obs RelationObservation) (ev model.Event, 
 // relationEvent builds a relation event; source attributes the author of a
 // RelationRemoved (producer / liveness_expiry / cascade) and is Unknown on
 // non-removal change types.
-func (e *Engine) relationEvent(ct model.ChangeType, rel model.Relation, eventTime time.Time, source model.DeleteSource) model.Event {
+func (e *Engine) relationEvent(ct model.ChangeType, rel model.Relation, eventTime time.Time, source model.DeleteSource, producer string) model.Event {
 	return model.Event{Relation: &model.RelationEvent{
 		EventID:       model.NewEventID(),
 		ChangeType:    ct,
@@ -1735,6 +1739,7 @@ func (e *Engine) relationEvent(ct model.ChangeType, rel model.Relation, eventTim
 		SchemaVersion: model.SchemaVersion,
 		DeleteSource:  source,
 		Scope:         e.currentScope(),
+		Producer:      producer,
 	}}
 }
 
@@ -1975,6 +1980,9 @@ type livenessSnapshot struct {
 	// Absent in a blob written before the field existed, in which case the
 	// deadline-derived seed applies.
 	LastSpoke map[string]time.Time `json:"last_spoke,omitempty"`
+	// HostHistory is the projection's host history, carried here so the host
+	// name claims survive a restart; a build without it ignores the field.
+	HostHistory json.RawMessage `json:"host_history,omitempty"`
 }
 
 // LivenessBlob serializes the current liveness bookkeeping for inclusion in
@@ -2020,6 +2028,11 @@ func (e *Engine) LivenessBlob() ([]byte, error) {
 	}
 	e.freshMu.Unlock()
 	e.obsMu.Unlock()
+	hb, herr := e.graph.HostHistoryBlob()
+	if herr != nil {
+		return nil, fmt.Errorf("marshaling host history: %w", herr)
+	}
+	snap.HostHistory = hb
 	b, err := json.Marshal(snap)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling liveness snapshot: %w", err)
@@ -2038,6 +2051,11 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	var snap livenessSnapshot
 	if err := json.Unmarshal(blob, &snap); err != nil {
 		return fmt.Errorf("unmarshaling liveness snapshot: %w", err)
+	}
+	if err := e.graph.RestoreHostHistory(snap.HostHistory); err != nil {
+		// The history only feeds host name claims: a bad section must not
+		// cost the liveness bookkeeping that follows.
+		e.logger.Warn("ignoring unreadable host history in the liveness snapshot", "err", err)
 	}
 	now := e.now()
 	// The "last spoke" seed must come from the STORED deadline, before the
