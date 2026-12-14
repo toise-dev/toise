@@ -217,6 +217,66 @@ func refKey(producer, scope string) string {
 	return "\x00" + strconv.Itoa(len(producer)) + "\x00" + producer + scope
 }
 
+// StaleAssertedRelations lists the relations from source that this speaker
+// (producer and the current collection method) still references but that keep
+// does not name, as observations RemoveRelation can release. It lets a
+// reconciler that lost its memory of what a source last listed (a restart)
+// still retract what the source no longer lists, from references that survive
+// the restart.
+func (e *Engine) StaleAssertedRelations(source EndpointRef, producer string, keep []RelationObservation) []RelationObservation {
+	e.obsMu.Lock()
+	defer e.obsMu.Unlock()
+	return e.staleAssertedRelationsLocked(source, producer, keep)
+}
+
+func (e *Engine) staleAssertedRelationsLocked(source EndpointRef, producer string, keep []RelationObservation) []RelationObservation {
+	fromID, _ := e.resolveEndpoint(source)
+	if fromID == "" {
+		return nil
+	}
+	type keepKey struct {
+		typ  string
+		toID model.EntityID
+	}
+	kept := make(map[keepKey]struct{}, len(keep))
+	for i := range keep {
+		toID, _ := e.resolveEndpoint(keep[i].To)
+		if toID != "" {
+			kept[keepKey{keep[i].Type, toID}] = struct{}{}
+		}
+	}
+	refK := refKey(producer, e.currentScope())
+	var out []RelationObservation
+	for _, rel := range e.listRelationsTouching(fromID) {
+		if rel.From != fromID {
+			continue
+		}
+		if _, ok := kept[keepKey{rel.Type, rel.To}]; ok {
+			continue
+		}
+		if _, held := e.relRefs[rel.ID][refK]; !held {
+			continue
+		}
+		target, ok, _ := e.getEntity(rel.To)
+		if !ok {
+			continue
+		}
+		out = append(out, RelationObservation{Type: rel.Type, From: source, To: EndpointRef{Type: target.Type, Identity: target.Identity}, Producer: producer})
+	}
+	// Sort by relation type then target identity so every replica removes in
+	// the same order.
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0; j-- {
+			a, b := fmt.Sprint(out[j-1].To.Identity), fmt.Sprint(out[j].To.Identity)
+			if out[j-1].Type < out[j].Type || (out[j-1].Type == out[j].Type && a <= b) {
+				break
+			}
+			out[j-1], out[j] = out[j], out[j-1]
+		}
+	}
+	return out
+}
+
 // carriesAnyCompositeKey reports whether any reference key in the blob names a
 // collection method. One is enough: a writer that keyed a single reference by
 // speaker knew about methods for all of them, so a bare key beside it is a
@@ -1842,6 +1902,11 @@ func (b *Batch) ObserveRelation(obs RelationObservation) (model.Event, bool, err
 // RemoveRelation mirrors Engine.RemoveRelation within a batch.
 func (b *Batch) RemoveRelation(obs RelationObservation) (model.Event, bool, error) {
 	return b.e.removeRelationLocked(obs)
+}
+
+// StaleAssertedRelations mirrors Engine.StaleAssertedRelations within a batch.
+func (b *Batch) StaleAssertedRelations(source EndpointRef, producer string, keep []RelationObservation) []RelationObservation {
+	return b.e.staleAssertedRelationsLocked(source, producer, keep)
 }
 
 // diffAttributes returns the keys whose value differs between old and new (in
