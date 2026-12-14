@@ -14,7 +14,7 @@ import (
 func entEv(ct model.ChangeType, id, typ, key string, val model.Value, producer, scope string, at time.Time) model.Event {
 	return model.Event{
 		Entity: &model.EntityEvent{
-			EventID:    "ev-" + string(id) + "-" + producer + "-" + scope,
+			EventID:    "ev-" + id + "-" + producer + "-" + scope,
 			ChangeType: ct,
 			Entity: model.Entity{
 				ID:       model.EntityID(id),

@@ -103,12 +103,12 @@ func TestRelationEventsCarryTheirProducer(t *testing.T) {
 	}
 
 	rel.Producer = "pB"
-	if _, _, err := e.ObserveRelation(rel); err != nil {
+	if _, _, err = e.ObserveRelation(rel); err != nil {
 		t.Fatalf("ObserveRelation (pB): %v", err)
 	}
 
 	rel.Producer = "pA"
-	if _, _, err := e.RemoveRelation(rel); err != nil {
+	if _, _, err = e.RemoveRelation(rel); err != nil {
 		t.Fatalf("RemoveRelation (pA): %v", err)
 	}
 
