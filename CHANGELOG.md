@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`change_digest` is pinned in the MCP tool contract.** It was registered
+  but missing from `testdata/tool_contract.golden`, so its shape could change
+  unnoticed. A test now fails when a registered tool is not pinned.
+
 ### Added
 
 - **Every event names its producer, and an as-of read says who asserted a
