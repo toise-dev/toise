@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"slices"
 	"sync"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -109,15 +108,20 @@ func (c HostClaims) HostIDsNamed(name string) []string {
 	return c.byName.ConflictingHosts(key)
 }
 
-// FormerHostIDsNamed returns the host.id values that reported a name reducing
-// to the same key as name within replacementWindow, when several did but no
-// two of them report now: the machine was identified anew. Nil otherwise.
-func (c HostClaims) FormerHostIDsNamed(name string) []string {
+// FormerHostIDsOf returns the host.id values a name reported under before
+// hostID replaced them within replacementWindow: hostID is the one reporting
+// now, it appeared after them, and they are silent. Nil otherwise, and always
+// nil for the former identities themselves.
+func (c HostClaims) FormerHostIDsOf(name, hostID string) []string {
 	key := hostNameKey(name)
-	if key == "" || len(c.byName.ConflictingHosts(key)) > 0 {
+	if key == "" {
 		return nil
 	}
-	return c.history.ConflictingHosts(key)
+	current, former, ok := c.history.Replacement(key, conflictWindow)
+	if !ok || current != hostID {
+		return nil
+	}
+	return former
 }
 
 // IdentityConflictCounts returns, per tenant and reason, how many identities
@@ -221,18 +225,11 @@ func (s *logsServer) identityConflictCounts() map[string]map[string]int {
 	s.mu.Unlock()
 	out := make(map[string]map[string]int, len(tenants))
 	for t := range tenants {
-		live := s.detectorFor(s.nameClaims, t).Claimed()
-		replaced := 0
-		for _, key := range s.historyFor(t).Claimed() {
-			if _, shared := slices.BinarySearch(live, key); !shared {
-				replaced++
-			}
-		}
 		out[t] = map[string]int{
 			conflictReasonSharedInstanceID: len(s.conflictsFor(t).Claimed()),
 			conflictReasonSharedHostID:     len(s.detectorFor(s.hostClaims, t).Claimed()),
-			conflictReasonSharedHostName:   len(live),
-			conflictReasonReplacedHostID:   replaced,
+			conflictReasonSharedHostName:   len(s.detectorFor(s.nameClaims, t).Claimed()),
+			conflictReasonReplacedHostID:   len(s.historyFor(t).Replaced(conflictWindow)),
 		}
 	}
 	return out
@@ -500,10 +497,11 @@ func (s *logsServer) observeHostClaims(tenantID, producer, hostID string, attrs 
 	}
 	// A name that took a new host.id while the old one is silent: the machine
 	// was identified anew, and its history before lives under the old host.
-	if replaced, warn := s.historyFor(tenantID).observe(key, hostID); replaced && !shared {
+	_, warn = s.historyFor(tenantID).observe(key, hostID)
+	if current, former, ok := s.historyFor(tenantID).Replacement(key, conflictWindow); ok && current == hostID {
 		s.metrics.addIdentityConflict(tenantID, conflictReasonReplacedHostID)
 		if warn {
-			s.logger.Warn("a host name reports under a new host.id", "tenant", tenantID, "host_name", name, "host_ids", s.historyFor(tenantID).ConflictingHosts(key), "window", replacementWindow)
+			s.logger.Warn("a host name reports under a new host.id", "tenant", tenantID, "host_name", name, "host_id", current, "former_host_ids", former, "window", replacementWindow)
 		}
 	}
 }

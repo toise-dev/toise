@@ -10,7 +10,9 @@ type fakeHostClaims struct{ agents, ids, former map[string][]string }
 
 func (f fakeHostClaims) AgentsOf(hostID string) []string         { return f.agents[hostID] }
 func (f fakeHostClaims) HostIDsNamed(name string) []string       { return f.ids[name] }
-func (f fakeHostClaims) FormerHostIDsNamed(name string) []string { return f.former[name] }
+func (f fakeHostClaims) FormerHostIDsOf(name, hostID string) []string {
+	return f.former[name+"/"+hostID]
+}
 
 func claimHost(id, hostID, name string) model.Entity {
 	return model.Entity{ID: model.EntityID(id), Type: model.TypeHost,
@@ -30,7 +32,7 @@ func TestGetEntityNamesHostClaims(t *testing.T) {
 	s := New(g, st).SetHostClaims(fakeHostClaims{
 		agents: map[string][]string{"h-1": {"agent-b", "agent-a"}},
 		ids:    map[string][]string{"db01": {"h-9", "h-2"}},
-		former: map[string][]string{"mail01": {"h-5", "h-4"}},
+		former: map[string][]string{"mail01/h-5": {"h-4"}},
 	})
 
 	get := func(id model.EntityID) *HostClaimOut {
@@ -47,8 +49,8 @@ func TestGetEntityNamesHostClaims(t *testing.T) {
 	if c := get(twice.ID); c == nil || len(c.HostIDs) != 2 || c.HostIDs[0] != "h-2" || c.Producers != nil {
 		t.Fatalf("twice-named host claim = %+v, want host ids [h-2 h-9] and no producers", c)
 	}
-	if c := get(renewed.ID); c == nil || len(c.FormerIDs) != 2 || c.FormerIDs[0] != "h-4" || c.HostIDs != nil || c.Producers != nil {
-		t.Fatalf("renewed host claim = %+v, want former host ids [h-4 h-5] only", c)
+	if c := get(renewed.ID); c == nil || len(c.FormerIDs) != 1 || c.FormerIDs[0] != "h-4" || c.HostIDs != nil || c.Producers != nil {
+		t.Fatalf("renewed host claim = %+v, want former host ids [h-4] only", c)
 	}
 	if c := get(clean.ID); c != nil {
 		t.Fatalf("clean host claim = %+v, want nil", c)

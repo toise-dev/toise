@@ -70,6 +70,7 @@ type conflictDetector struct {
 
 type producerHosts struct {
 	seen     map[string]time.Time // hostID -> last seen
+	first    map[string]time.Time // value -> first seen within the window
 	lastWarn time.Time
 }
 
@@ -124,12 +125,18 @@ func (d *conflictDetector) observe(producer, hostID string) (conflicting, warn b
 				return false, false
 			}
 		}
-		ph = &producerHosts{seen: make(map[string]time.Time)}
+		ph = &producerHosts{
+			seen:  make(map[string]time.Time),
+			first: make(map[string]time.Time),
+		}
 		d.producers[producer] = ph
 	}
 
 	if _, known := ph.seen[hostID]; known || len(ph.seen) < maxHostsPerProducer {
 		ph.seen[hostID] = now
+		if _, ok := ph.first[hostID]; !ok {
+			ph.first[hostID] = now
+		}
 	}
 	d.pruneProducerLocked(ph, now)
 
@@ -177,6 +184,7 @@ func (d *conflictDetector) pruneProducerLocked(ph *producerHosts, now time.Time)
 	for hostID, t := range ph.seen {
 		if now.Sub(t) >= d.window {
 			delete(ph.seen, hostID)
+			delete(ph.first, hostID)
 		}
 	}
 }
@@ -186,10 +194,79 @@ func (d *conflictDetector) sweepLocked(now time.Time) {
 		for hostID, t := range ph.seen {
 			if now.Sub(t) >= d.window {
 				delete(ph.seen, hostID)
+				delete(ph.first, hostID)
 			}
 		}
 		if len(ph.seen) == 0 {
 			delete(d.producers, producer)
 		}
 	}
+}
+
+// replacementLocked reports, for one key, whether its values describe one
+// identity replaced by another: the value seen last (current) was seen within
+// live, every other value was last seen at least live ago, and current was
+// first seen after every other value was first seen. It returns current and
+// the other values sorted; ok is false otherwise (fewer than two values in the
+// window, two values live, or current older than another, as when a short-lived
+// second identity vanished and the original carried on). Caller holds d.mu.
+func (d *conflictDetector) replacementLocked(ph *producerHosts, now time.Time, live time.Duration) (current string, former []string, ok bool) {
+	for value, seen := range ph.seen {
+		if now.Sub(seen) >= d.window {
+			continue
+		}
+		if current == "" || seen.After(ph.seen[current]) {
+			former = append(former, current)
+			current = value
+		} else {
+			former = append(former, value)
+		}
+	}
+	former = slices.DeleteFunc(former, func(v string) bool { return v == "" })
+	if len(former) == 0 {
+		return "", nil, false
+	}
+	currentSeen := ph.seen[current]
+	if now.Sub(currentSeen) >= live {
+		return "", nil, false
+	}
+	currentFirst := ph.first[current]
+	for _, v := range former {
+		if now.Sub(ph.seen[v]) < live {
+			return "", nil, false
+		}
+		if first, ok := ph.first[v]; ok && !currentFirst.After(first) {
+			return "", nil, false
+		}
+	}
+	slices.Sort(former)
+	return current, former, true
+}
+
+// Replacement returns replacementLocked for key, under the lock.
+func (d *conflictDetector) Replacement(key string, live time.Duration) (current string, former []string, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	ph, found := d.producers[key]
+	if !found {
+		return "", nil, false
+	}
+	return d.replacementLocked(ph, d.now(), live)
+}
+
+// Replaced returns the keys whose values describe a replacement, sorted.
+func (d *conflictDetector) Replaced(live time.Duration) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	now := d.now()
+	var keys []string
+	for key, ph := range d.producers {
+		if _, _, ok := d.replacementLocked(ph, now, live); ok {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }

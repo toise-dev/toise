@@ -57,8 +57,11 @@ func TestReplacedHostIsFlagged(t *testing.T) {
 		t.Fatalf("gauge counts = %v, want one replaced name and no shared one", counts)
 	}
 	claims := HostClaims{byID: s.hostClaims[claimsTenant], byName: s.nameClaims[claimsTenant], history: s.nameHistory[claimsTenant]}
-	if got := claims.FormerHostIDsNamed("mail01"); len(got) != 2 {
-		t.Fatalf("FormerHostIDsNamed = %v, want both host.id values", got)
+	if got := claims.FormerHostIDsOf("mail01", "0b6f2f8e-0000-4000-8000-0000000000a2"); len(got) != 1 || got[0] != "0b6f2f8e-0000-4000-8000-0000000000a1" {
+		t.Fatalf("FormerHostIDsOf(new) = %v, want the old host.id", got)
+	}
+	if got := claims.FormerHostIDsOf("mail01", "0b6f2f8e-0000-4000-8000-0000000000a1"); got != nil {
+		t.Fatalf("FormerHostIDsOf(old) = %v, want nil: the old host replaced nothing", got)
 	}
 
 	clock = clock.Add(replacementWindow)
@@ -128,5 +131,25 @@ func TestRenamedHostIsNotAConflict(t *testing.T) {
 		if n != 0 {
 			t.Fatalf("gauge %s after a rename = %d, want 0", reason, n)
 		}
+	}
+}
+
+// A second identity that came and went while the original carried on is a
+// past shared name, not a replacement: the host reporting now is the oldest.
+func TestTransientSecondIdentityIsNotAReplacement(t *testing.T) {
+	clock := t0
+	s, m := claimsServer(&clock)
+
+	observeHost(s, "agent-a", "0b6f2f8e-0000-4000-8000-0000000000f1", "web01")
+	clock = clock.Add(time.Minute)
+	observeHost(s, "agent-b", "0b6f2f8e-0000-4000-8000-0000000000f2", "web01")
+	clock = clock.Add(2 * time.Hour)
+	observeHost(s, "agent-a", "0b6f2f8e-0000-4000-8000-0000000000f1", "web01")
+
+	if got := identityConflicts(t, m, conflictReasonReplacedHostID); got != 0 {
+		t.Fatalf("replaced_host_id while the original carries on = %v, want 0", got)
+	}
+	if got := s.identityConflictCounts()[claimsTenant][conflictReasonReplacedHostID]; got != 0 {
+		t.Fatalf("gauge replaced names while the original carries on = %d, want 0", got)
 	}
 }
