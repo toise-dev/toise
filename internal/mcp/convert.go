@@ -8,6 +8,7 @@ import (
 
 	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/netdiff"
+	"github.com/toise-dev/toise/internal/projection"
 )
 
 // Attribute is a single typed attribute rendered for an LLM: the key, its value
@@ -36,7 +37,7 @@ type Entity struct {
 	// means one source said it; several mean they agree on its existence, not
 	// on its attribute values, which the last writer sets. Absent in compact
 	// verbosity and when no cadence source is wired.
-	AssertedBy []string `json:"asserted_by" jsonschema:"the producers asserting this entity right now, so a suspect value has someone to go and ask; several names mean they agree it EXISTS, not that they agree on its attributes - the last writer sets those. An EMPTY list means no NAMED producer asserts it right now — which is NOT the same as nobody asserting it: a producer that sent no identity of its own is deliberately not named here, because naming it would invent one. When that is the case, the provenance field says so in words; read it before concluding the entity is unclaimed. NULL means not rendered here and is NOT an answer about the entity: compact verbosity, no live-reference source wired, or an as-of read - a past instant does not rebuild the live reference table, so this is deliberately WITHHELD rather than filled with today's answer. The provenance field then says so in words"`
+	AssertedBy []string `json:"asserted_by" jsonschema:"the producers asserting this entity right now, so a suspect value has someone to go and ask; several names mean they agree it EXISTS, not that they agree on its attributes - the last writer sets those. An EMPTY list means no NAMED producer asserts it right now — which is NOT the same as nobody asserting it: a producer that sent no identity of its own is deliberately not named here, because naming it would invent one. When that is the case, the provenance field says so in words; read it before concluding the entity is unclaimed. NULL means not rendered here and is NOT an answer about the entity: compact verbosity, no live-reference source wired, or an as-of read on a graph that cannot name past producers. On an as-of read it names who asserted it at that instant, as the provenance field explains"`
 
 	// CollectedBy names the collection methods currently asserting this entity.
 	// AssertedBy is who sends it; this is how it was gathered — the grain the
@@ -45,9 +46,9 @@ type Entity struct {
 	// mislead: something asserts this entity and sent no identity. A flag would
 	// not be read, and a reader should not have to cross two empty fields with
 	// a live interval to work it out.
-	Provenance string `json:"provenance,omitempty" jsonschema:"present only when the lists above would mislead, and it names which case in words: something asserts this entity ANONYMOUSLY (a live read), or the lists are WITHHELD because this is an as-of read of a past instant. Absent means the lists can be read as they are"`
+	Provenance string `json:"provenance,omitempty" jsonschema:"present only when the lists above would mislead, and it names which case in words: something asserts this entity ANONYMOUSLY (a live read), or how the lists were read for a past instant (as-of read). Absent means the lists can be read as they are"`
 
-	CollectedBy []string `json:"collected_by" jsonschema:"the collection methods (instrumentation scopes) asserting this entity right now, e.g. senhub-agent/snmp-route. asserted_by is WHO sends it; this is HOW it was gathered. Two scopes mean two methods see the same thing, which is a different situation from one method reported by two agents. A producer running several methods reports ALL of them, since the reference count is keyed by the speaker - the producer and the method - so this is the set of methods asserting the entity, including several of one agent (#455). An EMPTY list means no asserting producer recorded a scope; NULL means not rendered here, which is NOT an answer about the entity: compact verbosity, or an as-of read, where it is deliberately withheld rather than answered from the live table - the provenance field then says so in words"`
+	CollectedBy []string `json:"collected_by" jsonschema:"the collection methods (instrumentation scopes) asserting this entity right now, e.g. senhub-agent/snmp-route. asserted_by is WHO sends it; this is HOW it was gathered. Two scopes mean two methods see the same thing, which is a different situation from one method reported by two agents. A producer running several methods reports ALL of them, since the reference count is keyed by the speaker - the producer and the method - so this is the set of methods asserting the entity, including several of one agent (#455). An EMPTY list means no asserting producer recorded a scope; NULL means not rendered here, which is NOT an answer about the entity: compact verbosity, or an as-of read on a graph that cannot name past methods; on an as-of read it names the methods recorded on recent events, as the provenance field explains"`
 }
 
 // Relation is a typed directed edge rendered for an LLM.
@@ -433,12 +434,24 @@ const asOfWithheldEdge = "this answer reads a PAST instant, so the edge's produc
 // s.cadence == nil, which is never true on an as-of read, because the cadence
 // is wired once per server and not per request. So the schema promised the
 // withholding in four places while the code answered from the live table (#528).
-func (s *Server) attachEdgeProvenance(nb *Neighbor, id model.RelationID, asOf string) {
-	if s.cadence == nil {
+func (s *Server) attachEdgeProvenance(g Graph, nb *Neighbor, id model.RelationID, asOf string) {
+	if asOf != "" {
+		if pa, ok := g.(pastAsserter); ok {
+			if t, err := parseOptTime(asOf, "as_of"); err == nil {
+				if a, tracked := pa.PastRelationAssertingProducers(id, t); tracked {
+					nb.ViaAssertedBy = emptyIfNil(a.Producers)
+					nb.ViaProvenance = pastEdgeProvenance(a.Unattributed)
+					return
+				}
+			}
+		}
+		if s.cadence == nil {
+			return
+		}
+		nb.ViaProvenance = asOfWithheldEdge
 		return
 	}
-	if asOf != "" {
-		nb.ViaProvenance = asOfWithheldEdge
+	if s.cadence == nil {
 		return
 	}
 	nb.ViaAssertedBy = emptyIfNil(s.cadence.RelationAssertingProducers(id))
@@ -458,12 +471,27 @@ func emptyIfNil(v []string) []string {
 // references: who sends this entity, and how it was collected. Compact verbosity
 // omits both, like identity and attributes — that mode exists to scan many
 // entities cheaply, and provenance is a question asked about one.
-func (s *Server) attachProducers(out *Entity, id model.EntityID, compact bool, asOf string) {
-	if s.cadence == nil || compact {
+func (s *Server) attachProducers(g Graph, out *Entity, id model.EntityID, compact bool, asOf string) {
+	if compact {
 		return
 	}
 	if asOf != "" {
-		out.Provenance = asOfWithheldProducers
+		if pa, ok := g.(pastAsserter); ok {
+			if t, err := parseOptTime(asOf, "as_of"); err == nil {
+				if a, tracked := pa.PastAssertingProducers(id, t); tracked {
+					out.AssertedBy = emptyIfNil(a.Producers)
+					out.CollectedBy = emptyIfNil(a.Scopes)
+					out.Provenance = pastProvenance(a.Unattributed)
+					return
+				}
+			}
+		}
+		if s.cadence != nil {
+			out.Provenance = asOfWithheldProducers
+		}
+		return
+	}
+	if s.cadence == nil {
 		return
 	}
 	out.AssertedBy = emptyIfNil(s.cadence.AssertingProducers(id))
@@ -494,10 +522,44 @@ type anonymousReferenceReader interface {
 	AnonymousReferences(id model.EntityID) int
 }
 
+// pastAsserter is satisfied by a graph folded by projection.At: one whose
+// events carry their producer, so a past instant can NAME who asserted a
+// thing then instead of withholding the answer. Optional, so a live graph
+// (which has no past) still compiles and keeps the withholding.
+type pastAsserter interface {
+	PastAssertingProducers(model.EntityID, time.Time) (projection.PastAssertion, bool)
+	PastRelationAssertingProducers(model.RelationID, time.Time) (projection.PastAssertion, bool)
+}
+
+// pastProvenance is the sentence an as-of read carries when the graph CAN name
+// past producers: it says how the lists were read and what they cannot promise.
+func pastProvenance(unattributed int) string {
+	s := "this answer reads a PAST instant: asserted_by and collected_by name the producers whose latest event about this entity falls within the " +
+		fmt.Sprintf("%d", int(projection.PastAssertionWindow.Minutes())) +
+		" minutes before that instant, read from the event log. A producer that stopped asserting it without a deletion is still named until its last event is older than that; one that reports less often than every 15 minutes may be missing. Cadence stays withheld."
+	if unattributed > 0 {
+		s += " " + fmt.Sprintf("%d %s", unattributed, plural("speaker", "speakers", unattributed)) +
+			" in that window wrote events that carry no producer (written before Toise recorded it, or sent with no identity), so the list may be incomplete."
+	}
+	return s
+}
+
+// pastEdgeProvenance is pastProvenance for the EDGE that reached a neighbor.
+func pastEdgeProvenance(unattributed int) string {
+	s := "this answer reads a PAST instant: via_asserted_by names the producers whose latest event about this edge falls within the " +
+		fmt.Sprintf("%d", int(projection.PastAssertionWindow.Minutes())) +
+		" minutes before that instant, read from the event log; via_collected_by is withheld (null) on a past read. A producer that stopped asserting it without a deletion is still named until its last event is older than that; one that reports less often than every 15 minutes may be missing. Cadence stays withheld."
+	if unattributed > 0 {
+		s += " " + fmt.Sprintf("%d %s", unattributed, plural("speaker", "speakers", unattributed)) +
+			" in that window wrote events that carry no producer (written before Toise recorded it, or sent with no identity), so the list may be incomplete."
+	}
+	return s
+}
+
 // entityWithProducers renders an entity and names who is asserting it.
-func (s *Server) entityWithProducers(e model.Entity, deleted, compact bool, asOf string) Entity {
+func (s *Server) entityWithProducers(g Graph, e model.Entity, deleted, compact bool, asOf string) Entity {
 	out := entityOutV(e, deleted, compact)
-	s.attachProducers(&out, e.ID, compact, asOf)
+	s.attachProducers(g, &out, e.ID, compact, asOf)
 	return out
 }
 

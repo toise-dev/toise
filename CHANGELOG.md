@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every event names its producer, and an as-of read says who asserted a
+  thing then** (ADR 0037). Entity and relation events carry the
+  `service.instance.id` of the observation that wrote them (new optional
+  protobuf field; empty on a cascade, a relation expiry, and events written
+  before). `asserted_by` and `collected_by` on an as-of read now name the
+  producers whose latest event about the thing falls within the 15 minutes
+  before the instant, instead of being withheld; the provenance sentence
+  states that rule and counts events with no producer. Measured cost: about
+  30 bytes per event in the store. Snapshots are unchanged; an older build
+  ignores the field.
 - **A host identity claimed twice is reported, in both directions, and a
   replaced machine too.** Toise holds the claims and merges or splits
   nothing: which machine holds the identity is settled at the source.

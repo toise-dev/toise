@@ -93,7 +93,7 @@ func (s *Server) findEntities(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		out.Entities = make([]Entity, len(page))
 		for i, e := range page {
 			out.Entities[i] = entityOutV(e, false, compact)
-			s.attachProducers(&out.Entities[i], e.ID, compact, in.AsOf)
+			s.attachProducers(g, &out.Entities[i], e.ID, compact, in.AsOf)
 		}
 		if len(page) == 0 {
 			out.NoMatch = noMatchReason(g, in.Type, in.Match)
@@ -122,7 +122,7 @@ func (s *Server) findEntities(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	out.Entities = make([]Entity, len(matched))
 	for i, e := range matched {
 		out.Entities[i] = entityOutV(e, false, compact)
-		s.attachProducers(&out.Entities[i], e.ID, compact, in.AsOf)
+		s.attachProducers(g, &out.Entities[i], e.ID, compact, in.AsOf)
 	}
 	if len(matched) == 0 {
 		out.NoMatch = noMatchReason(g, in.Type, in.Match)
@@ -271,7 +271,7 @@ func (s *Server) getEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, in Ge
 	return nil, GetEntityOutput{
 		Graph:            s.graphMeta(g, in.AsOf),
 		Resolution:       s.resolutionFor(id, in.AsOf),
-		Entity:           s.entityWithProducers(e, deleted, compact, in.AsOf),
+		Entity:           s.entityWithProducers(g, e, deleted, compact, in.AsOf),
 		Annotations:      s.annotationFor(string(id)),
 		Canonical:        s.canonicalGroup(g, id),
 		ContestedName:    s.contestedNameFor(e, in.AsOf),
@@ -307,7 +307,7 @@ type Neighbor struct {
 	// ViaProvenance is the sentence form of the two nulls above. A reader that
 	// crosses two null fields concludes "not available in this view" only if
 	// something says so; the fields themselves cannot.
-	ViaProvenance string `json:"via_provenance,omitempty" jsonschema:"present only when the edge's producer lists are withheld rather than empty: it says in words why, and what it costs you. Absent means the lists above can be read as they are"`
+	ViaProvenance string `json:"via_provenance,omitempty" jsonschema:"present when the edge's producer lists are withheld or were read for a past instant: it says in words how, and what it costs you. Absent means the lists above can be read as they are"`
 	// ResolvedEntity is the read-time binding of an observed network.endpoint to
 	// the canonical host/service.listener it denotes (#184). The stored edge
 	// still targets the endpoint; this is a derived overlay, never persisted.
@@ -380,7 +380,7 @@ func (s *Server) getNeighbors(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 					Direction:   e.Direction,
 					Depth:       d,
 				}
-				s.attachEdgeProvenance(&nb, e.Rel.ID, in.AsOf)
+				s.attachEdgeProvenance(g, &nb, e.Rel.ID, in.AsOf)
 				if ent.Type == model.TypeNetworkEndpoint {
 					if resolved, ok := resolveEndpoint(g, ent); ok {
 						ro := entityOutV(resolved, false, compact)
