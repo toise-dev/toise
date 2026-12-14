@@ -36,7 +36,7 @@ record is ignored. This follows the OpenTelemetry entity-events specification
 | Carrier | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `EventName` (LogRecord) | string | yes | `entity.state` (upsert) or `entity.delete` (soft delete) |
-| `entity.type` | string | yes | the entity type — must be in Toise's type registry |
+| `entity.type` | string | yes | the entity type — must be one of the [registered types](entity-types.md) |
 | `entity.id` | **map** | yes | identifying attributes (the entity's identity), `map<string,string>` |
 | `entity.description` | **map** (`AnyValue`) | no | descriptive, non-identifying attributes — full AnyValue (scalars, arrays, nested maps) |
 | `entity.report.interval` | int | no | heartbeat cadence in **seconds**; arms the liveness backstop. `0` or absent = **no cadence** (removed only by an explicit `entity.delete`) |
