@@ -47,6 +47,8 @@ type Graph struct {
 
 	// hosts is the host history the log describes, for host name claims.
 	hosts hostHistory
+	// past is enabled only on a graph folded for an as-of read.
+	past pastAssertions
 
 	out map[model.EntityID]map[model.RelationID]struct{}
 	in  map[model.EntityID]map[model.RelationID]struct{}
@@ -208,6 +210,7 @@ func (g *Graph) applyEntity(ee *model.EntityEvent) {
 		}
 	}
 	g.hosts.observe(ee.ChangeType, body, ee.RecordedAt)
+	g.past.observeEntity(ee)
 	switch ee.ChangeType {
 	case model.EntityCreated:
 		g.putEntity(ee.Entity)
@@ -402,6 +405,7 @@ func (g *Graph) putEntity(e model.Entity) {
 }
 
 func (g *Graph) applyRelation(re *model.RelationEvent) {
+	g.past.observeRelation(re)
 	r := re.Relation
 	switch re.ChangeType {
 	case model.RelationAdded:

@@ -50,6 +50,7 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 		return nil, ctx.Err()
 	}
 	g := New()
+	g.past.enable()
 	if err := r.ScanByTimeRange(ctx, time.Unix(0, 0), t.Add(time.Nanosecond), func(ev model.Event) error {
 		g.Apply(ev)
 		return nil
