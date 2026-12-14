@@ -8,8 +8,8 @@ import (
 
 type fakeHostClaims struct{ agents, ids, former map[string][]string }
 
-func (f fakeHostClaims) AgentsOf(hostID string) []string         { return f.agents[hostID] }
-func (f fakeHostClaims) HostIDsNamed(name string) []string       { return f.ids[name] }
+func (f fakeHostClaims) AgentsOf(hostID string) []string   { return f.agents[hostID] }
+func (f fakeHostClaims) HostIDsNamed(name string) []string { return f.ids[name] }
 func (f fakeHostClaims) FormerHostIDsOf(name, hostID string) []string {
 	return f.former[name+"/"+hostID]
 }
