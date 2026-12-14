@@ -146,6 +146,8 @@ func TestHostNameKey(t *testing.T) {
 		{"", ""},
 		{"10.0.0.1", ""},
 		{"fe80::1", ""},
+		{"localhost.localdomain", ""},
+		{"LOCALHOST", ""},
 	} {
 		if got := hostNameKey(c.in); got != c.want {
 			t.Errorf("hostNameKey(%q) = %q, want %q", c.in, got, c.want)
