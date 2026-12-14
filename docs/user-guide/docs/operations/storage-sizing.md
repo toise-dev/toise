@@ -37,7 +37,7 @@ storage ≈ event_rate (events/s) × duration (s) × bytes_per_event
 with `bytes_per_event ≈ 400`.
 
 Crucially, this counts **meaningful, persisted events** — not raw emissions.
-[Heartbeat coalescing](https://github.com/toise-dev/toise/blob/main/docs/architecture/adr/0013-retention-and-compaction.md)
+[Heartbeat coalescing](https://github.com/toise-dev/toise/blob/main/docs/architecture/adr/0013-event-log-retention-strategy.md)
 collapses repeated "still here, unchanged" heartbeats, so heartbeat-dominated
 workloads write far fewer events than they emit.
 

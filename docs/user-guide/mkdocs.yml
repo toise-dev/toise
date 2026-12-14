@@ -113,6 +113,7 @@ nav:
   - Troubleshooting: troubleshooting.md
   - What's new:
       - Overview: whats-new/index.md
+      - 0.32.0: whats-new/0.32.0.md
       - 0.31.0: whats-new/0.31.0.md
       - 0.30.0: whats-new/0.30.0.md
       - 0.29.0: whats-new/0.29.0.md

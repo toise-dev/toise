@@ -65,6 +65,20 @@
   color: #fff;
 }
 
+/* secondary button (.md-button without .cta): visible in both schemes */
+.md-typeset .md-button:not(.cta) {
+  color: var(--md-default-fg-color);
+  border-color: var(--ts-accent);
+}
+.md-typeset .md-button:not(.cta):hover {
+  color: var(--ts-accent-dark);
+  border-color: var(--ts-accent-dark);
+}
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.cta):hover {
+  color: #d4795f;
+  border-color: #d4795f;
+}
+
 /* "dev / unreleased" banner */
 .md-banner.dev-banner {
   background: var(--ts-accent);

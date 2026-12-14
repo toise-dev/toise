@@ -65,23 +65,40 @@ rejected at `Build`, naming the key, never silently stringified.
 A producer that asserts a host, a service listening on it, and the `runs_on`
 edge between them — then heartbeats so Toise keeps them alive:
 
+Create a module and fetch the SDK:
+
+```bash
+go mod init my-producer
+go get github.com/toise-dev/toise/pkg/emit
+```
+
+The code below is the repository's
+[`examples/producer-minimal`](https://github.com/toise-dev/toise/blob/main/examples/producer-minimal/main.go),
+trimmed to the essentials:
+
 ```go
 package main
 
 import (
     "context"
     "log"
+    "os"
     "time"
 
     "github.com/toise-dev/toise/pkg/emit"
-    "github.com/toise-dev/toise/pkg/emit/wire"
 )
 
 func main() {
+    hostname, err := os.Hostname()
+    if err != nil {
+        log.Fatal(err)
+    }
+    interval := time.Minute
+
     client, err := emit.New(emit.Options{
         Endpoint:          "127.0.0.1:4317", // toise-server OTLP/gRPC
-        ServiceName:       "my-producer",
-        ServiceInstanceID: "my-producer-1",  // stable per instance: the liveness key
+        ServiceName:       "producer-minimal",
+        ServiceInstanceID: "producer-minimal@" + hostname, // stable per instance: the liveness key
     })
     if err != nil {
         log.Fatal(err)
@@ -89,33 +106,28 @@ func main() {
     defer client.Close()
 
     host := emit.Entity{
-        Type: wire.TypeHost,
-        ID:   map[string]string{"host.id": "srv-001"},
-        RichAttributes: map[string]any{
-            "host.name":              "web-1",
-            "os.type":                "linux",
-            "host.cpu.logical.count": 8,    // an int stays an int
-        },
-        Interval: 60 * time.Second,
+        Type:     "host",
+        ID:       map[string]string{"host.id": hostname},
+        Interval: interval,
     }
-    svc := emit.Entity{
-        Type:       wire.TypeServiceListener,
-        ID:         map[string]string{"host.id": "srv-001", "server.port": "443"},
-        Attributes: map[string]string{"server.address": "10.0.0.1"},
-        Interval:   60 * time.Second,
+    listener := emit.Entity{
+        Type:       "service.listener",
+        ID:         map[string]string{"service.endpoint": hostname + ":8080/tcp"},
+        Attributes: map[string]string{"listen.address": "0.0.0.0"},
+        Interval:   interval,
         Relationships: []emit.Relationship{{
-            Type:       wire.RelTypeRunsOn,
-            TargetType: wire.TypeHost,
-            TargetID:   map[string]string{"host.id": "srv-001"},
+            Type:       "runs_on",
+            TargetType: "host",
+            TargetID:   map[string]string{"host.id": hostname},
         }},
     }
 
     // Heartbeat well below the declared Interval, or the liveness sweep expires
     // the entities between beats.
-    ticker := time.NewTicker(6 * time.Second)
+    ticker := time.NewTicker(20 * time.Second)
     defer ticker.Stop()
     for {
-        if err := client.State(context.Background(), host, svc); err != nil {
+        if err := client.State(context.Background(), host, listener); err != nil {
             log.Printf("emit: %v", err)
         }
         <-ticker.C
@@ -123,11 +135,15 @@ func main() {
 }
 ```
 
+The real example uses string literals for the types. The `wire.Type*` and
+`wire.RelType*` constants from `pkg/emit/wire` name the same values, so prefer
+them in your own code.
+
 Run a server and point the producer at it:
 
 ```bash
-./bin/toise-server --data-dir ./live-data &
-go run ./examples/producer-minimal   # or your own main package
+toise-server --data-dir ./live-data &
+go run .    # from your module; in a repository checkout: go run ./examples/producer-minimal
 ```
 
 The host, the service, and the `runs_on` edge appear in the
@@ -176,8 +192,8 @@ as `mac:…` in another device's address table), it asserts a `same_as` edge wit
 
 ```go
 Relationships: []emit.Relationship{{
-    Type:       "same_as",
-    TargetType: "network.device",
+    Type:       wire.RelTypeSameAs,
+    TargetType: wire.TypeNetworkDevice,
     TargetID:   map[string]string{"mac": "00:11:22:33:44:55"},
     Confidence: 0.95,           // 0..1; higher = stronger belief
     Basis:      "ifPhysAddress", // what evidence justifies it
