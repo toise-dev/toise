@@ -17,8 +17,9 @@ creating a new entity.
 
 ## Entity types
 
-These types are defined by Toise. The identity column is the `entity.id` map a
-producer sends.
+These types are defined by Toise. The identity column is the `entity.id` map, with
+keys spelled as Toise answers them. Where a key was renamed in 0.27.0, the old
+spelling is still accepted from producers.
 
 | Type | Identity (`entity.id`) | What it is |
 |------|------------------------|------------|
@@ -30,15 +31,15 @@ producer sends.
 | `network.device` | `{network.device.id}` | A switch, router or other discovered network asset. The id carries a prefix (`serial:`, `mac:`, `engine:`, `name:`, `mgmt:`) chosen by precedence. |
 | `network.endpoint` | `{server.address, server.port, network.transport}`, plus `host.id` for host-local addresses | A remote endpoint a producer saw itself connect to. Toise resolves it to the listener or host behind it when it holds them. |
 | `network.segment` | `{network.segment.id}` | A broadcast and reachability domain, such as a Docker Swarm overlay (`swarm:<network-id>`). |
-| `network.neighbor` | `{host.id, mac}` or `{network.device.id, mac}` | A link-layer neighbor seen on one of the observer's interfaces and not yet resolved to a known entity. |
+| `network.neighbor` | `{host.id, toise.mac}` or `{network.device.id, toise.mac}` | A link-layer neighbor seen on one of the observer's interfaces and not yet resolved to a known entity. Producers may still send `mac`. |
 | `service.listener` | `{service.endpoint}` | A listening socket. |
 | `service.instance` | `{service.instance.id}` | A running service: the producer itself, or a service it observes. |
 | `host.service` | `{host.id, host.service.name}` | A unit the system supervisor manages (a systemd unit, a Windows service), with its full name: `nginx.service` and `nginx.socket` are two units. |
 | `host.software` | `{host.id, artifact.type, senhub.software.id}` | One package installed on one host. `artifact.type` is `deb`, `rpm`, `msi` or `exe`; an upgrade changes `artifact.version` on the same entity. |
 | `db` | `{db.instance.id}` | A database instance, keyed by an id the engine reports and keeps across restarts, never by a network address. |
-| `compute.vm` | `{host.id, vmid}` | A virtual machine seen from its hypervisor: the hypervisor's `host.id` and its VM id. The in-guest view is a separate `host`. |
+| `compute.vm` | `{host.id, toise.vmid}` | A virtual machine seen from its hypervisor: the hypervisor's `host.id` and its VM id. The in-guest view is a separate `host`. Producers may still send `vmid`. |
 | `container` | `{container.id}` | An OCI or Docker container. |
-| `pod` | not frozen yet | A Kubernetes pod. Its identity will be fixed when the type is renamed `k8s.pod`, in a release that groups identity changes with one upgrade note. |
+| `pod` | not frozen yet | A Kubernetes pod. Answers name it `k8s.pod`, and producers may send either name. Its identity is not frozen yet. |
 | `k8s.node` | `{k8s.node.uid}` | The cluster's view of a machine: taints, labels, capacity, conditions. Joined to its `host` by `same_as`. |
 | `cloud.resource` | `{azure.resource.id}` | A resource as the cloud control plane holds it, keyed by its ARM id in lower case. |
 
@@ -115,25 +116,25 @@ pairing; Toise does not enforce them, so a relation may join other registered
 types. The impact column is what `impact_of` ([MCP](querying/mcp.md)) and `impact`
 ([GraphQL](querying/graphql.md)) follow when something fails.
 
-| Type | Usual source → target | When the target fails | Notes |
+| Type | Usual source → target | Impact direction | Notes |
 |------|-----------------------|-----------------------|-------|
-| `runs_on` | `process` → `host` | the source is impacted | Also from `service.instance`, `compute.vm`, `container` (to its `pod` when there is one) and `pod`. |
-| `has_interface` | `host` → `network.interface` | impact flows from source to target | Also from a `network.device`. |
-| `bound_to` | `network.address` → `network.interface` | the source is impacted | |
-| `listens_on` | `service.listener` → `network.interface` | the source is impacted | |
-| `has_route` | `network.device` → `network.route` | impact flows from source to target | Also from a `host`. |
-| `next_hop_via` | `network.route` → `network.address` | the source is impacted | |
+| `runs_on` | `process` → `host` | target failing impacts the source | Also from `service.instance`, `compute.vm`, `container` (to its `pod` when there is one) and `pod`. |
+| `has_interface` | `host` → `network.interface` | source failing impacts the target | Also from a `network.device`. |
+| `bound_to` | `network.address` → `network.interface` | target failing impacts the source | |
+| `listens_on` | `service.listener` → `network.interface` | target failing impacts the source | |
+| `has_route` | `network.device` → `network.route` | source failing impacts the target | Also from a `host`. |
+| `next_hop_via` | `network.route` → `network.address` | target failing impacts the source | |
 | `connected_to` | `network.interface` → `network.interface` | both sides | A link-layer adjacency between two ports. |
 | `aggregated_into` | `network.interface` → `network.interface` | none | A port that is a member of an aggregate (LAG, port-channel). One member failing does not take the aggregate down. |
 | `neighbor_of` | `network.neighbor` → `network.interface` | none | The interface that observed the neighbor. |
 | `resolves_to` | `network.neighbor` → `network.interface` | none | The interface that owns the neighbor's MAC. Carries `confidence` and `basis`. |
-| `depends_on` | `service.instance` → `network.endpoint` | the source is impacted | An outbound connection the producer observed. |
+| `depends_on` | `service.instance` → `network.endpoint` | target failing impacts the source | An outbound connection the producer observed. |
 | `monitors` | `service.instance` → any | none | Watching something is not depending on it. |
-| `attached_to` | `container` → `network.segment` | the source is impacted | |
-| `has_segment` | `service.instance` → `network.segment` | impact flows from source to target | The cluster that declares the segment. |
-| `installed_on` | `host.software` → `host` | the source is impacted | |
+| `attached_to` | `container` → `network.segment` | target failing impacts the source | |
+| `has_segment` | `service.instance` → `network.segment` | source failing impacts the target | The cluster that declares the segment. |
+| `installed_on` | `host.software` → `host` | target failing impacts the source | |
 | `part_of` | `service.instance` → `service` | none | |
-| `scheduled_on` | `pod` → `k8s.node` | the source is impacted | |
+| `scheduled_on` | `pod` → `k8s.node` | target failing impacts the source | |
 | `same_as` | any → any | none | Two entities are the same real thing. Carries `confidence` (0 to 1) and `basis`; readers collapse the pair at read time. Not reported as a structural change. |
 
 Every relation except `same_as` and `resolves_to` is structural: its
