@@ -1910,6 +1910,9 @@ type livenessSnapshot struct {
 	// Absent in a blob written before the field existed, in which case the
 	// deadline-derived seed applies.
 	LastSpoke map[string]time.Time `json:"last_spoke,omitempty"`
+	// HostHistory is the projection's host history, carried here so the host
+	// name claims survive a restart; a build without it ignores the field.
+	HostHistory json.RawMessage `json:"host_history,omitempty"`
 }
 
 // LivenessBlob serializes the current liveness bookkeeping for inclusion in
@@ -1955,6 +1958,11 @@ func (e *Engine) LivenessBlob() ([]byte, error) {
 	}
 	e.freshMu.Unlock()
 	e.obsMu.Unlock()
+	hb, herr := e.graph.HostHistoryBlob()
+	if herr != nil {
+		return nil, fmt.Errorf("marshaling host history: %w", herr)
+	}
+	snap.HostHistory = hb
 	b, err := json.Marshal(snap)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling liveness snapshot: %w", err)
@@ -1973,6 +1981,11 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	var snap livenessSnapshot
 	if err := json.Unmarshal(blob, &snap); err != nil {
 		return fmt.Errorf("unmarshaling liveness snapshot: %w", err)
+	}
+	if err := e.graph.RestoreHostHistory(snap.HostHistory); err != nil {
+		// The history only feeds host name claims: a bad section must not
+		// cost the liveness bookkeeping that follows.
+		e.logger.Warn("ignoring unreadable host history in the liveness snapshot", "err", err)
 	}
 	now := e.now()
 	// The "last spoke" seed must come from the STORED deadline, before the

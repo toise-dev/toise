@@ -8,7 +8,6 @@ import (
 	"net"
 	"sync"
 
-	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -54,7 +53,7 @@ func NewRoutedReceiver(engineFor func(tenantID string) (*change.Engine, error), 
 		logger = slog.Default()
 	}
 	srv := grpc.NewServer(opts...)
-	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector), nameClaims: make(map[string]*conflictDetector), nameHistory: make(map[string]*conflictDetector)}
+	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector)}
 	// Default tenant resolution = the X-Scope-OrgID metadata, never locked (the
 	// per-ResourceLogs tenant.id override applies). derive-only swaps this via
 	// SetTenantResolver (ADR 0028).
@@ -89,39 +88,13 @@ func (r *Receiver) ConflictsFor(tenantID string) interface {
 // tenant: the agents reporting a host.id, and the host.id values reporting a
 // host name. Each lookup answers only when the identity is claimed twice.
 type HostClaims struct {
-	byID, byName, history *conflictDetector
+	byID *conflictDetector
 }
 
 // AgentsOf returns the producers reporting hostID within the conflict window,
 // or nil when fewer than two do.
 func (c HostClaims) AgentsOf(hostID string) []string {
 	return c.byID.ConflictingHosts(hostID)
-}
-
-// HostIDsNamed returns the host.id values reporting a name that reduces to the
-// same key as name within the conflict window, or nil when fewer than two do.
-func (c HostClaims) HostIDsNamed(name string) []string {
-	key := hostNameKey(name)
-	if key == "" {
-		return nil
-	}
-	return c.byName.ConflictingHosts(key)
-}
-
-// FormerHostIDsOf returns the host.id values a name reported under before
-// hostID replaced them within replacementWindow: hostID is the one reporting
-// now, it appeared after them, and they are silent. Nil otherwise, and always
-// nil for the former identities themselves.
-func (c HostClaims) FormerHostIDsOf(name, hostID string) []string {
-	key := hostNameKey(name)
-	if key == "" {
-		return nil
-	}
-	current, former, ok := c.history.Replacement(key, conflictWindow)
-	if !ok || current != hostID {
-		return nil
-	}
-	return former
 }
 
 // IdentityConflictCounts returns, per tenant and reason, how many identities
@@ -132,7 +105,7 @@ func (r *Receiver) IdentityConflictCounts() map[string]map[string]int {
 
 // HostClaimsFor returns the host identity claims of one tenant.
 func (r *Receiver) HostClaimsFor(tenantID string) HostClaims {
-	return HostClaims{byID: r.logs.detectorFor(r.logs.hostClaims, tenantID), byName: r.logs.detectorFor(r.logs.nameClaims, tenantID), history: r.logs.historyFor(tenantID)}
+	return HostClaims{byID: r.logs.detectorFor(r.logs.hostClaims, tenantID)}
 }
 
 // Serve accepts connections on lis until Stop is called. It blocks.
@@ -169,8 +142,6 @@ type logsServer struct {
 	reconcilers map[string]*embeddedReconciler
 	conflicts   map[string]*conflictDetector
 	hostClaims  map[string]*conflictDetector // host.id -> producers
-	nameClaims  map[string]*conflictDetector // host name key -> host.id values
-	nameHistory map[string]*conflictDetector // host name key -> host.id values, over replacementWindow
 }
 
 func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
@@ -199,25 +170,13 @@ func (s *logsServer) detectorFor(m map[string]*conflictDetector, tenantID string
 	return c
 }
 
-func (s *logsServer) historyFor(tenantID string) *conflictDetector {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, ok := s.nameHistory[tenantID]
-	if !ok {
-		c = newConflictDetectorWindow(replacementWindow)
-		s.nameHistory[tenantID] = c
-	}
-	return c
-}
-
-// identityConflictCounts returns, per tenant and reason, how many identities
-// are claimed twice right now: agent keys under several host.id, host.id under
-// several agents, names under several live host.id, and names that took a new
-// host.id within replacementWindow after the old one went silent.
+// identityConflictCounts returns, per tenant the receiver has seen, how many
+// agent keys report several host.id and how many host.id several agents report
+// right now. A tenant this node never received has no entry: it cannot know.
 func (s *logsServer) identityConflictCounts() map[string]map[string]int {
 	s.mu.Lock()
 	tenants := make(map[string]struct{})
-	for _, m := range []map[string]*conflictDetector{s.conflicts, s.hostClaims, s.nameClaims, s.nameHistory} {
+	for _, m := range []map[string]*conflictDetector{s.conflicts, s.hostClaims} {
 		for t := range m {
 			tenants[t] = struct{}{}
 		}
@@ -228,8 +187,6 @@ func (s *logsServer) identityConflictCounts() map[string]map[string]int {
 		out[t] = map[string]int{
 			conflictReasonSharedInstanceID: len(s.conflictsFor(t).Claimed()),
 			conflictReasonSharedHostID:     len(s.detectorFor(s.hostClaims, t).Claimed()),
-			conflictReasonSharedHostName:   len(s.detectorFor(s.nameClaims, t).Claimed()),
-			conflictReasonReplacedHostID:   len(s.historyFor(t).Replaced(conflictWindow)),
 		}
 	}
 	return out
@@ -335,7 +292,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 				s.logger.Warn("several machines report under one producer identity", "tenant", tenantID, "producer", producer, "hosts", s.conflictsFor(tenantID).ConflictingHosts(producer), "window", conflictWindow)
 			}
 		}
-		s.observeHostClaims(tenantID, producer, hostID, res.Attributes())
+		s.observeHostClaims(tenantID, producer, hostID)
 		atHandled, atSkipped, atRejected, atDropped := handled, skipped, rejected, len(dropped)
 		sls := rls.At(i).ScopeLogs()
 		var routeErr error
@@ -473,35 +430,15 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 	return resp, nil
 }
 
-// resAttrHostName is the OpenTelemetry resource attribute naming the machine.
-const resAttrHostName = "host.name"
-
-// observeHostClaims flags a host identity claimed twice: one host.id under
-// several agents, or one host name under several host.id values. Toise only
-// reports it; which machine holds the identity is decided at the source.
-func (s *logsServer) observeHostClaims(tenantID, producer, hostID string, attrs pcommon.Map) {
+// observeHostClaims flags one host.id reported by several agents: machines
+// cloned with one identity. Only the receiving node can see it, because the
+// log does not record which agent sent an event; host name claims are read
+// from the projection instead, where every replica holds the same history.
+func (s *logsServer) observeHostClaims(tenantID, producer, hostID string) {
 	if conflicting, warn := s.detectorFor(s.hostClaims, tenantID).observe(hostID, producer); conflicting {
 		s.metrics.addIdentityConflict(tenantID, conflictReasonSharedHostID)
 		if warn {
 			s.logger.Warn("several agents report one host.id", "tenant", tenantID, "host_id", hostID, "producers", s.detectorFor(s.hostClaims, tenantID).ConflictingHosts(hostID), "window", conflictWindow)
-		}
-	}
-	name, _ := strAttr(attrs, resAttrHostName)
-	key := hostNameKey(name)
-	shared, warn := s.detectorFor(s.nameClaims, tenantID).observe(key, hostID)
-	if shared {
-		s.metrics.addIdentityConflict(tenantID, conflictReasonSharedHostName)
-		if warn {
-			s.logger.Warn("one host name reports under several host.id", "tenant", tenantID, "host_name", name, "host_ids", s.detectorFor(s.nameClaims, tenantID).ConflictingHosts(key), "window", conflictWindow)
-		}
-	}
-	// A name that took a new host.id while the old one is silent: the machine
-	// was identified anew, and its history before lives under the old host.
-	_, warn = s.historyFor(tenantID).observe(key, hostID)
-	if current, former, ok := s.historyFor(tenantID).Replacement(key, conflictWindow); ok && current == hostID {
-		s.metrics.addIdentityConflict(tenantID, conflictReasonReplacedHostID)
-		if warn {
-			s.logger.Warn("a host name reports under a new host.id", "tenant", tenantID, "host_name", name, "host_id", current, "former_host_ids", former, "window", replacementWindow)
 		}
 	}
 }
