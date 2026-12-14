@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `host_claim` block on the host in `get_entity`, naming the agents, the
     hosts sharing the name, or the identities this host replaced.
 
+## [0.32.0] - 2026-12-14
+
 ### Changed
 
 - **The server sets a memory limit for the Go runtime by default.** On
