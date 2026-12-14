@@ -21,8 +21,8 @@ assistant can answer an operator's questions about it directly.
 
     ---
 
-    Build the single Go binary and bring up `toise-server` in a couple of
-    minutes — no cluster, no orchestrator, no external runtime.
+    Install the release binary or the Docker image and start `toise-server`.
+    No cluster, no orchestrator, no external runtime.
 
     [:octicons-arrow-right-24: Install and run](installation.md)
 
@@ -72,9 +72,10 @@ assistant can answer an operator's questions about it directly.
 
 </div>
 
-!!! warning "Pre-1.0 (alpha)"
+!!! warning "Pre-1.0"
 
-    Toise binds to loopback with **no authentication by default**. For an exposed
+    The host model runs in production, the network topology model in one
+    production deployment. Toise binds to loopback with **no authentication by default**. For an exposed
     deployment, turn on bearer-token auth, TLS, and `--production` — see
     [Authentication & TLS](configuration.md#authentication-tls). Since 0.7.0 the
     public contracts are pinned and evolve additively; a breaking change ships only

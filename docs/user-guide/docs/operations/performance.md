@@ -68,8 +68,8 @@ is roughly **84×** faster than 100 individual Sync'd appends.
 
 ```bash
 make bench                                  # the microbenchmark suite
-./bin/toise-server --data-dir ./live-data &
-./bin/toise-probe --hosts 250 --interval 60s --heartbeat 6s
+toise-server --data-dir ./live-data &
+toise-probe --hosts 250 --interval 60s --heartbeat 6s
 ```
 
 Then watch ingest latency and query a host detail via

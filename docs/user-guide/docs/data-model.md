@@ -70,7 +70,8 @@ marking whether its appearance or disappearance is significant (alertable)
 rather than merely descriptive.
 
 Relations are **attribute-free on the wire**, with one exception: a `same_as`
-identity belief carries `confidence` (0–1) and `basis`. These two attributes are
+identity belief carries `toise.relationship.confidence` (0–1) and
+`toise.relationship.basis` (named `confidence` and `basis` before 0.27.0). These two attributes are
 a Toise extension, not OpenTelemetry semantic conventions; Toise stores them as
 sent and groups on `confidence` ≥ 0.9 for the canonical view. Anything else that
 would describe *how* two things relate becomes an **entity** instead (a port is a `network.interface`,

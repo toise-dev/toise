@@ -83,8 +83,10 @@ The boundary translates each descriptor into a first-class relation event
 a descriptor the source stops listing is **removed by absence** — there is no
 explicit relation-delete on the wire.
 
-**No edge attributes.** A descriptor carries only `relationship.type` + target.
-Anything that wants to describe *how* two things relate becomes an **entity** (a
+**No edge attributes, with one exception.** A descriptor carries only
+`relationship.type` + target. The exception is a `same_as` identity belief, which
+also carries `toise.relationship.confidence` and `toise.relationship.basis`
+(named `confidence` and `basis` before 0.27.0). Anything else that wants to describe *how* two things relate becomes an **entity** (a
 port is a `network.interface`, a route is a `network.route`), never an attribute
 on the edge.
 
@@ -200,7 +202,7 @@ change feed:
   mints its own ids, so the same machine legitimately carries a different logical
   id on each replica. Ids are local to the replica that gave them to you;
   identities are what travel. See
-  [what replicas agree on](operations/backups.md#what-replicas-agree-on--and-what-they-legitimately-do-not)
+  [what replicas agree on](operations/backups.md#what-replicas-agree-on-and-what-they-legitimately-do-not)
   for the rest of the comparison traps.
 
 To join a timeline across a resurrection, query by identity and read both
@@ -213,8 +215,8 @@ The bundled `toise-probe` is a real OTLP/gRPC producer — use it to exercise th
 whole path end to end:
 
 ```bash
-./bin/toise-server --data-dir ./live-data &
-./bin/toise-probe --hosts 60 --interval 60s --heartbeat 6s
+toise-server --data-dir ./live-data &
+toise-probe --hosts 60 --interval 60s --heartbeat 6s
 ```
 
 See [Installation](installation.md#a-live-run-over-the-real-otlp-path) for more
