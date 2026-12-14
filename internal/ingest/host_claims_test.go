@@ -65,7 +65,7 @@ func exportHost(t *testing.T, client plogotlp.GRPCClient, producer, hostID, host
 	attrs := rl.Resource().Attributes()
 	attrs.PutStr(resAttrProducer, producer)
 	attrs.PutStr("host.id", hostID)
-	attrs.PutStr(resAttrHostName, hostName)
+	attrs.PutStr("host.name", hostName)
 	attrs.PutStr(tenant.ResourceAttr, claimsTenant)
 	sl := rl.ScopeLogs().AppendEmpty()
 	entityRecord(sl, evEntityState, model.TypeHost, map[string]string{"host.id": hostID}, map[string]string{"host.name": hostName})
@@ -93,34 +93,11 @@ func TestClonedHostIDIsFlagged(t *testing.T) {
 	if got := identityConflicts(t, m, conflictReasonSharedHostID); got < 1 {
 		t.Fatalf("shared_host_id after a clone reported = %v, want >= 1", got)
 	}
-	if got := identityConflicts(t, m, conflictReasonSharedHostName); got != 0 {
-		t.Fatalf("shared_host_name for one host.id = %v, want 0", got)
-	}
 	if got := rec.HostClaimsFor(claimsTenant).AgentsOf("0b6f2f8e-0000-4000-8000-000000000001"); len(got) != 2 || got[0] != "agent-a" || got[1] != "agent-b" {
 		t.Fatalf("AgentsOf = %v, want [agent-a agent-b]", got)
 	}
 }
 
-// One name reported under two host.id values, spelled short and in full: one
-// machine identified twice, or two machines sharing a name.
-func TestOneNameUnderTwoHostIDsIsFlagged(t *testing.T) {
-	client, m, rec := startClaimsReceiver(t)
-
-	exportHost(t, client, "agent-a", "0b6f2f8e-0000-4000-8000-00000000000a", "web01")
-	if got := identityConflicts(t, m, conflictReasonSharedHostName); got != 0 {
-		t.Fatalf("shared_host_name after one host = %v, want 0", got)
-	}
-	exportHost(t, client, "agent-b", "0b6f2f8e-0000-4000-8000-00000000000b", "WEB01.example.net.")
-	if got := identityConflicts(t, m, conflictReasonSharedHostName); got < 1 {
-		t.Fatalf("shared_host_name after a second host.id under the same name = %v, want >= 1", got)
-	}
-	if got := identityConflicts(t, m, conflictReasonSharedHostID); got != 0 {
-		t.Fatalf("shared_host_id for two host.id values = %v, want 0", got)
-	}
-	if got := rec.HostClaimsFor(claimsTenant).HostIDsNamed("web01.other.example"); len(got) != 2 {
-		t.Fatalf("HostIDsNamed = %v, want the two host.id values", got)
-	}
-}
 
 func TestDistinctMachinesAreNotFlagged(t *testing.T) {
 	client, m, _ := startClaimsReceiver(t)
@@ -131,26 +108,10 @@ func TestDistinctMachinesAreNotFlagged(t *testing.T) {
 	// NAT, or before their name is set) are not one machine.
 	exportHost(t, client, "agent-c", "0b6f2f8e-0000-4000-8000-00000000000c", "10.0.0.1")
 	exportHost(t, client, "agent-d", "0b6f2f8e-0000-4000-8000-00000000000d", "10.0.0.1")
-	for _, reason := range []string{conflictReasonSharedHostID, conflictReasonSharedHostName} {
+	for _, reason := range []string{conflictReasonSharedHostID} {
 		if got := identityConflicts(t, m, reason); got != 0 {
 			t.Fatalf("%s for distinct machines = %v, want 0", reason, got)
 		}
 	}
 }
 
-func TestHostNameKey(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"web01", "web01"},
-		{"WEB01.Example.net.", "web01"},
-		{" web01.example.net ", "web01"},
-		{"", ""},
-		{"10.0.0.1", ""},
-		{"fe80::1", ""},
-		{"localhost.localdomain", ""},
-		{"LOCALHOST", ""},
-	} {
-		if got := hostNameKey(c.in); got != c.want {
-			t.Errorf("hostNameKey(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}

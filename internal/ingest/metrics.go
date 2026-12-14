@@ -46,9 +46,8 @@ type Metrics struct {
 	// caller-supplied and therefore of unbounded cardinality; the producer is
 	// named on the warning line instead.
 	producerConflicts *prometheus.CounterVec // tenant, reason
-	// identityConflicts counts exports whose host identity is claimed twice:
-	// one host.id by several agents, or one host name under several host.id
-	// values. Same labeling rule as producerConflicts.
+	// identityConflicts counts exports whose host.id several agents report.
+	// Same labeling rule as producerConflicts.
 	identityConflicts *prometheus.CounterVec // tenant, reason
 	// tenantRejections stays unlabeled ON PURPOSE. It counts ids that FAILED
 	// validation, and on an open server that value is caller-supplied: labeling
@@ -97,7 +96,7 @@ func NewMetrics() *Metrics {
 		}, []string{"tenant", "reason"}),
 		identityConflicts: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "toise_ingest_identity_conflicts_total",
-			Help: "Exports whose host identity is claimed twice within the conflict window: one host.id reported by several agents (shared_host_id), or one host name under several host.id values (shared_host_name), or one host name taking a new host.id within 30 days while the old one is silent (replaced_host_id), by tenant and reason.",
+			Help: "Exports whose host.id several agents report within the conflict window (shared_host_id: machines cloned with one identity), by tenant and reason.",
 		}, []string{"tenant", "reason"}),
 	}
 	for _, v := range []string{"ok", "error"} {
@@ -140,8 +139,6 @@ func (m *Metrics) ensure(tenant string) {
 	}
 	m.producerConflicts.WithLabelValues(tenant, conflictReasonSharedInstanceID)
 	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostID)
-	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostName)
-	m.identityConflicts.WithLabelValues(tenant, conflictReasonReplacedHostID)
 }
 
 // Collectors returns the underlying collectors for registration on a

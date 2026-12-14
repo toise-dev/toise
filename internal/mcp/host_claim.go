@@ -4,15 +4,19 @@ import (
 	"slices"
 
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/projection"
 )
 
-// HostClaims reports who else claims a host's identity: the agents reporting
-// one host.id, and the host.id values reporting one host name. Each lookup
-// returns nil unless the identity is claimed twice.
+// HostClaims is the receiving node's view of which agents report one
+// host.id. The log does not record which agent sent an event, so this is
+// only what this node saw; AgentsOf returns nil when this node never saw
+// the host.
 type HostClaims interface {
 	AgentsOf(hostID string) []string
-	HostIDsNamed(name string) []string
-	FormerHostIDsOf(name, hostID string) []string
+}
+
+type hostNameClaimer interface {
+	HostNameClaims() projection.HostNameClaims
 }
 
 // SetHostClaims stores the host claim lookup and returns the server for chaining.
@@ -24,12 +28,12 @@ func (s *Server) SetHostClaims(c HostClaims) *Server {
 type HostClaimOut struct {
 	Message   string   `json:"message" jsonschema:"One sentence naming what is claimed twice and what it means for this host's attributes and edges."`
 	Producers []string `json:"producers,omitempty" jsonschema:"The agents (service.instance.id) reporting this host.id; present when several do."`
-	HostIDs   []string `json:"host_ids,omitempty" jsonschema:"The host.id values reporting this host's name; present when several do."`
-	FormerIDs []string `json:"former_host_ids,omitempty" jsonschema:"The earlier host.id values this host's name reported under in the last 30 days, before this host replaced them; present only on the replacing host."`
+	HostIDs   []string `json:"host_ids,omitempty" jsonschema:"The host.id values of live hosts sharing this host's name; present when several do."`
+	FormerIDs []string `json:"former_host_ids,omitempty" jsonschema:"The host.id values this host replaced under its name in the last 30 days of the event log: they were deleted after appearing before it; present only on the replacing host."`
 }
 
 func (s *Server) hostClaimFor(e model.Entity, asOf string) *HostClaimOut {
-	if s.hostClaims == nil || asOf != "" || e.Type != model.TypeHost {
+	if asOf != "" || e.Type != model.TypeHost {
 		return nil
 	}
 	var hostID, name string
@@ -44,13 +48,16 @@ func (s *Server) hostClaimFor(e model.Entity, asOf string) *HostClaimOut {
 		}
 	}
 	var out HostClaimOut
-	if hostID != "" {
+	if s.hostClaims != nil && hostID != "" {
 		out.Producers = claimants(s.hostClaims.AgentsOf(hostID))
 	}
-	if name != "" {
-		out.HostIDs = claimants(s.hostClaims.HostIDsNamed(name))
+	if c, ok := s.graph.(hostNameClaimer); ok {
+		claims := c.HostNameClaims()
+		if key := model.HostNameKey(name); key != "" && len(claims.Shared[key]) >= 2 {
+			out.HostIDs = slices.Clone(claims.Shared[key])
+		}
 		if hostID != "" {
-			out.FormerIDs = slices.Clone(s.hostClaims.FormerHostIDsOf(name, hostID))
+			out.FormerIDs = slices.Clone(claims.Replaced[hostID])
 		}
 	}
 	switch {

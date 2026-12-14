@@ -1,39 +1,55 @@
 package mcp
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/projection"
 )
 
-type fakeHostClaims struct{ agents, ids, former map[string][]string }
+type fakeAgents map[string][]string
 
-func (f fakeHostClaims) AgentsOf(hostID string) []string   { return f.agents[hostID] }
-func (f fakeHostClaims) HostIDsNamed(name string) []string { return f.ids[name] }
-func (f fakeHostClaims) FormerHostIDsOf(name, hostID string) []string {
-	return f.former[name+"/"+hostID]
+func (f fakeAgents) AgentsOf(hostID string) []string { return f[hostID] }
+
+type claimingGraph struct {
+	*fakeGraph
+	claims projection.HostNameClaims
 }
 
+func (c claimingGraph) HostNameClaims() projection.HostNameClaims { return c.claims }
+
 func claimHost(id, hostID, name string) model.Entity {
-	return model.Entity{ID: model.EntityID(id), Type: model.TypeHost,
-		Identity:   []model.KeyValue{{Key: "host.id", Value: model.StringValue(hostID)}},
-		Attributes: []model.KeyValue{{Key: "host.name", Value: model.StringValue(name)}}}
+	return model.Entity{
+		ID:       model.EntityID(id),
+		Type:     model.TypeHost,
+		Identity: []model.KeyValue{{Key: "host.id", Value: model.StringValue(hostID)}},
+		Attributes: []model.KeyValue{
+			{Key: "host.name", Value: model.StringValue(name)},
+		},
+	}
+}
+
+func testClaims() projection.HostNameClaims {
+	return projection.HostNameClaims{
+		Shared:   map[string][]string{"db01": {"h-2", "h-9"}},
+		Replaced: map[string][]string{"h-5": {"h-4"}},
+	}
 }
 
 func TestGetEntityNamesHostClaims(t *testing.T) {
 	g, st := newFixture()
-	cloned := claimHost("01HOST_CLONE", "h-1", "web01")
-	twice := claimHost("01HOST_TWICE", "h-2", "db01")
-	clean := claimHost("01HOST_CLEAN", "h-3", "app01")
-	renewed := claimHost("01HOST_RENEW", "h-5", "mail01")
-	for _, e := range []model.Entity{cloned, twice, clean, renewed} {
+	for _, e := range []model.Entity{
+		claimHost("01HOST_CLONE", "h-1", "web01"),
+		claimHost("01HOST_TWICE", "h-2", "db01.example.net"),
+		claimHost("01HOST_CLEAN", "h-3", "app01"),
+		claimHost("01HOST_RENEW", "h-5", "mail01"),
+	} {
 		g.entities[e.ID] = e
 	}
-	s := New(g, st).SetHostClaims(fakeHostClaims{
-		agents: map[string][]string{"h-1": {"agent-b", "agent-a"}},
-		ids:    map[string][]string{"db01": {"h-9", "h-2"}},
-		former: map[string][]string{"mail01/h-5": {"h-4"}},
-	})
+
+	s := New(claimingGraph{g, testClaims()}, st)
+	s.SetHostClaims(fakeAgents{"h-1": {"agent-b", "agent-a"}})
 
 	get := func(id model.EntityID) *HostClaimOut {
 		t.Helper()
@@ -43,16 +59,75 @@ func TestGetEntityNamesHostClaims(t *testing.T) {
 		}
 		return out.HostClaim
 	}
-	if c := get(cloned.ID); c == nil || len(c.Producers) != 2 || c.Producers[0] != "agent-a" || c.HostIDs != nil {
-		t.Fatalf("cloned host claim = %+v, want producers [agent-a agent-b] and no host ids", c)
+
+	if c := get("01HOST_CLONE"); c == nil {
+		t.Fatal("cloned: HostClaim = nil")
+	} else {
+		if !reflect.DeepEqual(c.Producers, []string{"agent-a", "agent-b"}) {
+			t.Errorf("cloned Producers = %v", c.Producers)
+		}
+		if c.HostIDs != nil {
+			t.Errorf("cloned HostIDs = %v, want nil", c.HostIDs)
+		}
+		if c.FormerIDs != nil {
+			t.Errorf("cloned FormerIDs = %v, want nil", c.FormerIDs)
+		}
 	}
-	if c := get(twice.ID); c == nil || len(c.HostIDs) != 2 || c.HostIDs[0] != "h-2" || c.Producers != nil {
-		t.Fatalf("twice-named host claim = %+v, want host ids [h-2 h-9] and no producers", c)
+
+	if c := get("01HOST_TWICE"); c == nil {
+		t.Fatal("twice: HostClaim = nil")
+	} else {
+		if !reflect.DeepEqual(c.HostIDs, []string{"h-2", "h-9"}) {
+			t.Errorf("twice HostIDs = %v", c.HostIDs)
+		}
+		if c.Producers != nil {
+			t.Errorf("twice Producers = %v, want nil", c.Producers)
+		}
 	}
-	if c := get(renewed.ID); c == nil || len(c.FormerIDs) != 1 || c.FormerIDs[0] != "h-4" || c.HostIDs != nil || c.Producers != nil {
-		t.Fatalf("renewed host claim = %+v, want former host ids [h-4] only", c)
+
+	if c := get("01HOST_RENEW"); c == nil {
+		t.Fatal("renewed: HostClaim = nil")
+	} else {
+		if !reflect.DeepEqual(c.FormerIDs, []string{"h-4"}) {
+			t.Errorf("renewed FormerIDs = %v", c.FormerIDs)
+		}
+		if c.HostIDs != nil || c.Producers != nil {
+			t.Errorf("renewed HostIDs/Producers = %v/%v, want nil", c.HostIDs, c.Producers)
+		}
 	}
-	if c := get(clean.ID); c != nil {
-		t.Fatalf("clean host claim = %+v, want nil", c)
+
+	if c := get("01HOST_CLEAN"); c != nil {
+		t.Errorf("clean HostClaim = %+v, want nil", c)
+	}
+}
+
+func TestHostClaimWithoutReceiverStillReadsNames(t *testing.T) {
+	g, st := newFixture()
+	for _, e := range []model.Entity{
+		claimHost("01HOST_CLONE", "h-1", "web01"),
+		claimHost("01HOST_TWICE", "h-2", "db01.example.net"),
+	} {
+		g.entities[e.ID] = e
+	}
+
+	s := New(claimingGraph{g, testClaims()}, st)
+
+	_, out, err := s.getEntity(t.Context(), nil, GetEntityInput{EntityID: "01HOST_TWICE"})
+	if err != nil {
+		t.Fatalf("getEntity: %v", err)
+	}
+	if out.HostClaim == nil {
+		t.Fatal("twice: HostClaim = nil")
+	}
+	if !reflect.DeepEqual(out.HostClaim.HostIDs, []string{"h-2", "h-9"}) {
+		t.Errorf("twice HostIDs = %v", out.HostClaim.HostIDs)
+	}
+
+	_, out, err = s.getEntity(t.Context(), nil, GetEntityInput{EntityID: "01HOST_CLONE"})
+	if err != nil {
+		t.Fatalf("getEntity: %v", err)
+	}
+	if out.HostClaim != nil {
+		t.Errorf("cloned HostClaim = %+v, want nil", out.HostClaim)
 	}
 }

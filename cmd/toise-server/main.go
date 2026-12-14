@@ -571,7 +571,20 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			return out
 		}),
 		// Identities claimed twice, as the receiver sees them now.
-		metrics.NewIdentityConflicts(receiver.IdentityConflictCounts))
+		metrics.NewIdentityConflicts(func() map[string]map[string]int {
+			// Agent-based reasons only where this node received the exports;
+			// name-based ones from the log, the same on every replica.
+			out := receiver.IdentityConflictCounts()
+			for _, st := range reg.Stacks() {
+				c := st.Graph.HostNameClaims()
+				if out[st.Tenant] == nil {
+					out[st.Tenant] = map[string]int{}
+				}
+				out[st.Tenant]["shared_host_name"] = len(c.Shared)
+				out[st.Tenant]["replaced_host_id"] = len(c.Replaced)
+			}
+			return out
+		}))
 	// The scrape surface is filtered per caller: a global token reads every
 	// tenant's series (what the operator's single scrape needs), a tenant-scoped
 	// one reads only its own. Unfiltered, one answer named every client on the

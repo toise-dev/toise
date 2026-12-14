@@ -45,6 +45,9 @@ type Graph struct {
 	// deleted, in dead iff it has a body and is deleted.
 	dead map[model.EntityID]model.Entity
 
+	// hosts is the host history the log describes, for host name claims.
+	hosts hostHistory
+
 	out map[model.EntityID]map[model.RelationID]struct{}
 	in  map[model.EntityID]map[model.RelationID]struct{}
 
@@ -99,6 +102,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 		byType:       make(map[string]map[model.EntityID]struct{}),
 		resolve:      newResolveIndex(),
 		gc:           newGroupCounters(),
+		hosts:        newHostHistory(),
 		tombstoneCap: limit,
 		tombByHash:   make(map[string]model.EntityID),
 		tombDeadline: make(map[model.EntityID]time.Time),
@@ -196,6 +200,7 @@ func (g *Graph) Apply(ev model.Event) {
 
 func (g *Graph) applyEntity(ee *model.EntityEvent) {
 	id := ee.Entity.ID
+	g.hosts.observe(ee)
 	switch ee.ChangeType {
 	case model.EntityCreated:
 		g.putEntity(ee.Entity)

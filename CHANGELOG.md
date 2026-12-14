@@ -9,26 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A host identity claimed twice is reported, in both directions.** One
-  `host.id` reported by several agents (machines cloned with one firmware
-  UUID or `MachineGuid`, which Toise holds as a single host) and one host
-  name reported under several `host.id` values (one machine identified
-  twice, or two machines sharing a name; short and full spellings meet) are
-  counted by `toise_ingest_identity_conflicts_total`, by tenant and reason
-  (`shared_host_id`, `shared_host_name`), logged with the agents or
-  identities in cause, and shown on the host by `get_entity` in a
-  `host_claim` block. Toise reports the claim and merges or splits nothing:
-  which machine holds the identity is settled at the source.
-- **A replaced machine is reported, and identities in conflict are
-  counted per tenant.** A host name that takes a new `host.id` within 30
-  days while the old one has gone silent (hardware replaced, a migration
-  that changed the firmware UUID, Windows reinstalled) is counted under
-  `replaced_host_id` and shown on the new host as `former_host_ids`, so its
-  history can be joined with a `same_as`. The gauge
-  `toise_identity_conflicts{tenant, reason}` gives how many identities are
-  claimed twice right now, for each of `shared_instance_id`,
-  `shared_host_id`, `shared_host_name` and `replaced_host_id`. The receiver
-  holds this memory: a restart forgets it.
+- **A host identity claimed twice is reported, in both directions, and a
+  replaced machine too.** Toise holds the claims and merges or splits
+  nothing: which machine holds the identity is settled at the source.
+  - From the event log, the same on every replica and across restarts:
+    a host name shared by several live hosts (`shared_host_name`; short
+    and full spellings meet, an IP address or `localhost` is no name), and
+    a host that replaced others under its name within 30 days of event
+    time (`replaced_host_id`: hardware replaced, a migration, a reinstall).
+    The projection keeps a host history fed by the log and carried in the
+    snapshot's liveness section, which a build without it ignores.
+  - From the node receiving the exports only, because the log does not
+    record which agent sent an event: one `host.id` reported by several
+    agents (`shared_host_id`, machines cloned with one firmware UUID or
+    `MachineGuid`). A node that received nothing for a tenant publishes
+    no such series rather than a zero.
+  - Surfaces: the gauge `toise_identity_conflicts{tenant, reason}`, also
+    covering `shared_instance_id`; the counter
+    `toise_ingest_identity_conflicts_total` for `shared_host_id`; and a
+    `host_claim` block on the host in `get_entity`, naming the agents, the
+    hosts sharing the name, or the identities this host replaced.
 
 ### Changed
 
