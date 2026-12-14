@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A host identity claimed twice is reported, in both directions.** One
+  `host.id` reported by several agents (machines cloned with one firmware
+  UUID or `MachineGuid`, which Toise holds as a single host) and one host
+  name reported under several `host.id` values (one machine identified
+  twice, or two machines sharing a name; short and full spellings meet) are
+  counted by `toise_ingest_identity_conflicts_total`, by tenant and reason
+  (`shared_host_id`, `shared_host_name`), logged with the agents or
+  identities in cause, and shown on the host by `get_entity` in a
+  `host_claim` block. Toise reports the claim and merges or splits nothing:
+  which machine holds the identity is settled at the source.
+
 ### Changed
 
 - **The server sets a memory limit for the Go runtime by default.** On

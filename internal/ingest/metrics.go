@@ -46,6 +46,10 @@ type Metrics struct {
 	// caller-supplied and therefore of unbounded cardinality; the producer is
 	// named on the warning line instead.
 	producerConflicts *prometheus.CounterVec // tenant, reason
+	// identityConflicts counts exports whose host identity is claimed twice:
+	// one host.id by several agents, or one host name under several host.id
+	// values. Same labeling rule as producerConflicts.
+	identityConflicts *prometheus.CounterVec // tenant, reason
 	// tenantRejections stays unlabeled ON PURPOSE. It counts ids that FAILED
 	// validation, and on an open server that value is caller-supplied: labeling
 	// it would hand an unauthenticated caller a way to mint unbounded series.
@@ -91,6 +95,10 @@ func NewMetrics() *Metrics {
 			Name: "toise_ingest_producer_conflicts_total",
 			Help: "Exports from a producer identity shared by several machines (distinct host.id within the conflict window), by tenant and reason.",
 		}, []string{"tenant", "reason"}),
+		identityConflicts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "toise_ingest_identity_conflicts_total",
+			Help: "Exports whose host identity is claimed twice within the conflict window: one host.id reported by several agents (shared_host_id), or one host name under several host.id values (shared_host_name), by tenant and reason.",
+		}, []string{"tenant", "reason"}),
 	}
 	for _, v := range []string{"ok", "error"} {
 		m.exports.WithLabelValues(v)
@@ -131,12 +139,14 @@ func (m *Metrics) ensure(tenant string) {
 		m.inertBeliefs.WithLabelValues(tenant, c[0], c[1])
 	}
 	m.producerConflicts.WithLabelValues(tenant, conflictReasonSharedInstanceID)
+	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostID)
+	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostName)
 }
 
 // Collectors returns the underlying collectors for registration on a
 // Prometheus registry (alongside the scrape-time state collector).
 func (m *Metrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.exports, m.records, m.droppedValues, m.tenantRejections, m.unknownTypes, m.inertBeliefs, m.producerConflicts}
+	return []prometheus.Collector{m.exports, m.records, m.droppedValues, m.tenantRejections, m.unknownTypes, m.inertBeliefs, m.producerConflicts, m.identityConflicts}
 }
 
 func (m *Metrics) export(ok bool) {
@@ -169,6 +179,13 @@ func (m *Metrics) addProducerConflict(tenant, reason string) {
 		return
 	}
 	m.producerConflicts.WithLabelValues(tenant, reason).Inc()
+}
+
+func (m *Metrics) addIdentityConflict(tenant, reason string) {
+	if m == nil || tenant == "" {
+		return
+	}
+	m.identityConflicts.WithLabelValues(tenant, reason).Inc()
 }
 
 func (m *Metrics) addDroppedValues(tenant string, n int) {

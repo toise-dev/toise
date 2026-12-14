@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -53,7 +54,7 @@ func NewRoutedReceiver(engineFor func(tenantID string) (*change.Engine, error), 
 		logger = slog.Default()
 	}
 	srv := grpc.NewServer(opts...)
-	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector)}
+	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector), nameClaims: make(map[string]*conflictDetector)}
 	// Default tenant resolution = the X-Scope-OrgID metadata, never locked (the
 	// per-ResourceLogs tenant.id override applies). derive-only swaps this via
 	// SetTenantResolver (ADR 0028).
@@ -82,6 +83,34 @@ func (r *Receiver) ConflictsFor(tenantID string) interface {
 	ConflictingHosts(producer string) []string
 } {
 	return r.logs.conflictsFor(tenantID)
+}
+
+// HostClaims is the read surface over the two host identity claims of one
+// tenant: the agents reporting a host.id, and the host.id values reporting a
+// host name. Each lookup answers only when the identity is claimed twice.
+type HostClaims struct {
+	byID, byName *conflictDetector
+}
+
+// AgentsOf returns the producers reporting hostID within the conflict window,
+// or nil when fewer than two do.
+func (c HostClaims) AgentsOf(hostID string) []string {
+	return c.byID.ConflictingHosts(hostID)
+}
+
+// HostIDsNamed returns the host.id values reporting a name that reduces to the
+// same key as name within the conflict window, or nil when fewer than two do.
+func (c HostClaims) HostIDsNamed(name string) []string {
+	key := hostNameKey(name)
+	if key == "" {
+		return nil
+	}
+	return c.byName.ConflictingHosts(key)
+}
+
+// HostClaimsFor returns the host identity claims of one tenant.
+func (r *Receiver) HostClaimsFor(tenantID string) HostClaims {
+	return HostClaims{byID: r.logs.detectorFor(r.logs.hostClaims, tenantID), byName: r.logs.detectorFor(r.logs.nameClaims, tenantID)}
 }
 
 // Serve accepts connections on lis until Stop is called. It blocks.
@@ -117,6 +146,8 @@ type logsServer struct {
 	mu          sync.Mutex
 	reconcilers map[string]*embeddedReconciler
 	conflicts   map[string]*conflictDetector
+	hostClaims  map[string]*conflictDetector // host.id -> producers
+	nameClaims  map[string]*conflictDetector // host name key -> host.id values
 }
 
 func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
@@ -131,12 +162,16 @@ func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
 }
 
 func (s *logsServer) conflictsFor(tenantID string) *conflictDetector {
+	return s.detectorFor(s.conflicts, tenantID)
+}
+
+func (s *logsServer) detectorFor(m map[string]*conflictDetector, tenantID string) *conflictDetector {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.conflicts[tenantID]
+	c, ok := m[tenantID]
 	if !ok {
 		c = newConflictDetector()
-		s.conflicts[tenantID] = c
+		m[tenantID] = c
 	}
 	return c
 }
@@ -241,6 +276,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 				s.logger.Warn("several machines report under one producer identity", "tenant", tenantID, "producer", producer, "hosts", s.conflictsFor(tenantID).ConflictingHosts(producer), "window", conflictWindow)
 			}
 		}
+		s.observeHostClaims(tenantID, producer, hostID, res.Attributes())
 		atHandled, atSkipped, atRejected, atDropped := handled, skipped, rejected, len(dropped)
 		sls := rls.At(i).ScopeLogs()
 		var routeErr error
@@ -376,4 +412,27 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 			"inert", inert, "tenant", inertTenant, "producer", inertProducer, "first_case", inertMsg)
 	}
 	return resp, nil
+}
+
+// resAttrHostName is the OpenTelemetry resource attribute naming the machine.
+const resAttrHostName = "host.name"
+
+// observeHostClaims flags a host identity claimed twice: one host.id under
+// several agents, or one host name under several host.id values. Toise only
+// reports it; which machine holds the identity is decided at the source.
+func (s *logsServer) observeHostClaims(tenantID, producer, hostID string, attrs pcommon.Map) {
+	if conflicting, warn := s.detectorFor(s.hostClaims, tenantID).observe(hostID, producer); conflicting {
+		s.metrics.addIdentityConflict(tenantID, conflictReasonSharedHostID)
+		if warn {
+			s.logger.Warn("several agents report one host.id", "tenant", tenantID, "host_id", hostID, "producers", s.detectorFor(s.hostClaims, tenantID).ConflictingHosts(hostID), "window", conflictWindow)
+		}
+	}
+	name, _ := strAttr(attrs, resAttrHostName)
+	key := hostNameKey(name)
+	if conflicting, warn := s.detectorFor(s.nameClaims, tenantID).observe(key, hostID); conflicting {
+		s.metrics.addIdentityConflict(tenantID, conflictReasonSharedHostName)
+		if warn {
+			s.logger.Warn("one host name reports under several host.id", "tenant", tenantID, "host_name", name, "host_ids", s.detectorFor(s.nameClaims, tenantID).ConflictingHosts(key), "window", conflictWindow)
+		}
+	}
 }

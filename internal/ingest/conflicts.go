@@ -1,7 +1,9 @@
 package ingest
 
 import (
+	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,13 +15,38 @@ const conflictWindow = 30 * time.Minute
 
 const conflictReasonSharedInstanceID = "shared_instance_id"
 
+// Two further claims on one machine identity, read from the same resources.
+// shared_host_id is one host.id reported by several agents: two machines
+// cloned with their firmware UUID or MachineGuid, which Toise otherwise merges
+// into one host without a trace. shared_host_name is one host name reported
+// under several host.id values: one machine identified twice (a replacement or
+// a migration while the old identity still reports), or two machines that
+// share a name; it is a hint, not a proof.
+const (
+	conflictReasonSharedHostID   = "shared_host_id"
+	conflictReasonSharedHostName = "shared_host_name"
+)
+
+// hostNameKey reduces a host name to the form a short and a full spelling of
+// one machine share, so "web01" and "WEB01.example.net." meet. An address is
+// not a name and yields no key: machines behind one NAT would all collide.
+func hostNameKey(name string) string {
+	name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	if name == "" || net.ParseIP(name) != nil {
+		return ""
+	}
+	short, _, _ := strings.Cut(name, ".")
+	return short
+}
+
 const maxTrackedProducers = 10000
 
 const maxHostsPerProducer = 64
 
-// conflictDetector flags multiple host.id values reporting under a single
-// producer identity, which typically means two machines share one agent
-// identity. State is bounded so a flood of distinct producers cannot grow
+// conflictDetector flags several distinct values reporting under one key
+// within the conflict window. Keyed by producer with host.id values, it finds
+// two machines sharing one agent identity; keyed by host.id with producers, or
+// by host name with host.id values, it finds one machine identity claimed twice. State is bounded so a flood of distinct producers cannot grow
 // memory without limit.
 type conflictDetector struct {
 	mu        sync.Mutex
