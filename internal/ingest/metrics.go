@@ -1,10 +1,18 @@
 package ingest
 
 import (
+	"time"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/toise-dev/toise/internal/model"
 )
+
+// durationBuckets bracket the usual client deadlines (5 s, 10 s, 30 s, 60 s):
+// during an incident the question is whether the server answered before the
+// client gave up, so an observation must land in a bucket that names the
+// deadline it crossed rather than between two anonymous ones.
+var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
 
 // Metrics are the hot-path ingest counters: unlike the scrape-time state
 // collector (internal/metrics, #44), these count events that cannot be
@@ -53,6 +61,17 @@ type Metrics struct {
 	// validation, and on an open server that value is caller-supplied: labeling
 	// it would hand an unauthenticated caller a way to mint unbounded series.
 	tenantRejections prometheus.Counter
+	// exportDuration carries no tenant, for the same reason exports does not:
+	// one request can span several tenants. It is observed for EVERY outcome —
+	// success, error or refusal — because the client's deadline does not care
+	// how the export ended; during a DeadlineExceeded incident this is the one
+	// series that says whether the server was the slow side.
+	exportDuration prometheus.Histogram
+	// batchDuration carries the tenant, unlike exportDuration, because one
+	// engine.Batch call serves exactly one ResourceLogs — one producer of one
+	// tenant — so the duration IS attributable, and on a shared server the
+	// operator's question is whose batches are slow (#405).
+	batchDuration *prometheus.HistogramVec // tenant
 }
 
 // NewMetrics builds the ingest counters, pre-registering every label value so
@@ -98,6 +117,16 @@ func NewMetrics() *Metrics {
 			Name: "toise_ingest_identity_conflicts_total",
 			Help: "Exports whose host.id several agents report within the conflict window (shared_host_id: machines cloned with one identity), by tenant and reason.",
 		}, []string{"tenant", "reason"}),
+		exportDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "toise_ingest_export_duration_seconds",
+			Help:    "Total duration of OTLP export requests, observed whatever the outcome (success, error, refusal).",
+			Buckets: durationBuckets,
+		}),
+		batchDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "toise_ingest_batch_duration_seconds",
+			Help:    "Duration of one ingest batch (one ResourceLogs, i.e. one producer), by tenant, observed whether the batch succeeds or fails.",
+			Buckets: durationBuckets,
+		}, []string{"tenant"}),
 	}
 	for _, v := range []string{"ok", "error"} {
 		m.exports.WithLabelValues(v)
@@ -139,12 +168,15 @@ func (m *Metrics) ensure(tenant string) {
 	}
 	m.producerConflicts.WithLabelValues(tenant, conflictReasonSharedInstanceID)
 	m.identityConflicts.WithLabelValues(tenant, conflictReasonSharedHostID)
+	// Same property for the batch duration: a tenant seen once but never
+	// timed must read as zero samples, not as an absent series.
+	m.batchDuration.WithLabelValues(tenant)
 }
 
 // Collectors returns the underlying collectors for registration on a
 // Prometheus registry (alongside the scrape-time state collector).
 func (m *Metrics) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.exports, m.records, m.droppedValues, m.tenantRejections, m.unknownTypes, m.inertBeliefs, m.producerConflicts, m.identityConflicts}
+	return []prometheus.Collector{m.exports, m.records, m.droppedValues, m.tenantRejections, m.unknownTypes, m.inertBeliefs, m.producerConflicts, m.identityConflicts, m.exportDuration, m.batchDuration}
 }
 
 func (m *Metrics) export(ok bool) {
@@ -156,6 +188,20 @@ func (m *Metrics) export(ok bool) {
 		outcome = "error"
 	}
 	m.exports.WithLabelValues(outcome).Inc()
+}
+
+func (m *Metrics) observeExport(d time.Duration) {
+	if m == nil {
+		return
+	}
+	m.exportDuration.Observe(d.Seconds())
+}
+
+func (m *Metrics) observeBatch(tenant string, d time.Duration) {
+	if m == nil || tenant == "" {
+		return
+	}
+	m.batchDuration.WithLabelValues(tenant).Observe(d.Seconds())
 }
 
 func (m *Metrics) addRecords(tenant, result string, n int) {

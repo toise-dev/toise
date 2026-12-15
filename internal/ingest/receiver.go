@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"google.golang.org/grpc"
@@ -25,6 +26,12 @@ import (
 	"github.com/toise-dev/toise/internal/tenant"
 	"github.com/toise-dev/toise/pkg/emit/wire"
 )
+
+// slowExportThreshold is the default timeout of an OpenTelemetry Collector OTLP
+// exporter (5 s; the Go SDK exporter waits 10 s). A default-configured
+// collector has given up on an Export this long and will send it again, while
+// the server still applies this copy.
+const slowExportThreshold = 5 * time.Second
 
 // Receiver is an OTLP/gRPC logs server that routes entity events to the change
 // engine.
@@ -197,9 +204,22 @@ func (s *logsServer) identityConflictCounts() map[string]map[string]int {
 // request's X-Scope-OrgID metadata and may be overridden per ResourceLogs by a
 // tenant.id resource attribute (so one OTLP stream can carry several tenants).
 func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (resp plogotlp.ExportResponse, err error) {
-	defer func() { s.metrics.export(err == nil) }()
-	ld := req.Logs()
+	start := time.Now()
 	var handled, skipped, rejected int
+	defer func() {
+		d := time.Since(start)
+		s.metrics.export(err == nil)
+		// Observed for every outcome: a refused or failed export consumed the
+		// client's deadline exactly like a successful one.
+		s.metrics.observeExport(d)
+		if d >= slowExportThreshold {
+			// Past the default exporter deadline the client is gone; name the
+			// server as the slow side before anyone blames the network.
+			s.logger.Warn("slow export: longer than the default OTLP client deadline",
+				"duration", d, "records", handled+skipped+rejected, "client_gone", ctx.Err() != nil)
+		}
+	}()
+	ld := req.Logs()
 	var rejectMsg, rejectTenant string
 	// refuseErr retains the first ResourceLogs-level tenant policy refusal so
 	// an export where every producer is refused can return today's status.
@@ -296,6 +316,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		atHandled, atSkipped, atRejected, atDropped := handled, skipped, rejected, len(dropped)
 		sls := rls.At(i).ScopeLogs()
 		var routeErr error
+		bstart := time.Now()
 		batchErr := engine.Batch(func(b *change.Batch) {
 			for j := 0; j < sls.Len() && routeErr == nil; j++ {
 				// One scope per collection method, and it covers the records
@@ -364,6 +385,9 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 				}
 			}
 		})
+		// Observed before the error checks on purpose: a failed batch is a
+		// batch whose duration the operator needs most.
+		s.metrics.observeBatch(tenantID, time.Since(bstart))
 		// Routing and flush failures are retriable: the batch is a staged unit
 		// of work, so a failed flush leaves no trace in the projection and
 		// nothing was broadcast — the producer's retry re-classifies every
