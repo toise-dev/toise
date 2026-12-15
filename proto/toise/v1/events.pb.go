@@ -695,7 +695,13 @@ type EntityEvent struct {
 	//
 	// Empty when the producer sent no scope name, and on events written before
 	// this field existed.
-	Scope         string `protobuf:"bytes,11,opt,name=scope,proto3" json:"scope,omitempty"`
+	Scope string `protobuf:"bytes,11,opt,name=scope,proto3" json:"scope,omitempty"`
+	// producer is the service.instance.id of the agent whose observation wrote
+	// this event, so who asserted a fact can be read at any past instant and on
+	// every replica (ADR 0037). On a liveness expiry it is the producer that went
+	// silent, like scope. Empty for Toise's own acts (cascade), when the agent
+	// sent no identity, and on events written before this field existed.
+	Producer      string `protobuf:"bytes,12,opt,name=producer,proto3" json:"producer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -807,6 +813,13 @@ func (x *EntityEvent) GetScope() string {
 	return ""
 }
 
+func (x *EntityEvent) GetProducer() string {
+	if x != nil {
+		return x.Producer
+	}
+	return ""
+}
+
 // RelationEvent is a classified change about a relation. Bi-temporal: ADR 0005.
 type RelationEvent struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -828,7 +841,10 @@ type RelationEvent struct {
 	CommitSeq uint64 `protobuf:"varint,9,opt,name=commit_seq,json=commitSeq,proto3" json:"commit_seq,omitempty"`
 	// scope is the instrumentation scope that observed this change; see
 	// EntityEvent. Empty when unknown.
-	Scope         string `protobuf:"bytes,10,opt,name=scope,proto3" json:"scope,omitempty"`
+	Scope string `protobuf:"bytes,10,opt,name=scope,proto3" json:"scope,omitempty"`
+	// producer is the agent whose observation wrote this event; see
+	// EntityEvent. Empty on a cascade, on a liveness expiry, and when unknown.
+	Producer      string `protobuf:"bytes,11,opt,name=producer,proto3" json:"producer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -929,6 +945,13 @@ func (x *RelationEvent) GetCommitSeq() uint64 {
 func (x *RelationEvent) GetScope() string {
 	if x != nil {
 		return x.Scope
+	}
+	return ""
+}
+
+func (x *RelationEvent) GetProducer() string {
+	if x != nil {
+		return x.Producer
 	}
 	return ""
 }
@@ -1061,7 +1084,7 @@ const file_toise_v1_events_proto_rawDesc = "" +
 	"attributes\x12\x1e\n" +
 	"\n" +
 	"structural\x18\x06 \x01(\bR\n" +
-	"structural\"\xce\x03\n" +
+	"structural\"\xea\x03\n" +
 	"\vEntityEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x125\n" +
 	"\vchange_type\x18\x02 \x01(\x0e2\x14.toise.v1.ChangeTypeR\n" +
@@ -1076,7 +1099,8 @@ const file_toise_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"commit_seq\x18\n" +
 	" \x01(\x04R\tcommitSeq\x12\x14\n" +
-	"\x05scope\x18\v \x01(\tR\x05scope\"\xb1\x03\n" +
+	"\x05scope\x18\v \x01(\tR\x05scope\x12\x1a\n" +
+	"\bproducer\x18\f \x01(\tR\bproducer\"\xcd\x03\n" +
 	"\rRelationEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x125\n" +
 	"\vchange_type\x18\x02 \x01(\x0e2\x14.toise.v1.ChangeTypeR\n" +
@@ -1090,7 +1114,8 @@ const file_toise_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"commit_seq\x18\t \x01(\x04R\tcommitSeq\x12\x14\n" +
 	"\x05scope\x18\n" +
-	" \x01(\tR\x05scope\"\x8e\x01\n" +
+	" \x01(\tR\x05scope\x12\x1a\n" +
+	"\bproducer\x18\v \x01(\tR\bproducer\"\x8e\x01\n" +
 	"\x05Event\x12:\n" +
 	"\fentity_event\x18\x01 \x01(\v2\x15.toise.v1.EntityEventH\x00R\ventityEvent\x12@\n" +
 	"\x0erelation_event\x18\x02 \x01(\v2\x17.toise.v1.RelationEventH\x00R\rrelationEventB\a\n" +

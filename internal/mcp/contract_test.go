@@ -34,6 +34,7 @@ var toolContract = []struct {
 	{"describe_schema", DescribeSchemaInput{}, DescribeSchemaOutput{}},
 	{"annotate_entity", AnnotateEntityInput{}, AnnotateEntityOutput{}},
 	{"group_summary", GroupSummaryInput{}, GroupSummaryOutput{}},
+	{"change_digest", ChangeDigestInput{}, ChangeDigestOutput{}},
 }
 
 // TestToolContract pins the MCP tool surface (#166 / 0.7.0 API contract pinning):
@@ -149,4 +150,25 @@ func kindOf(t reflect.Type) string {
 		return "object"
 	}
 	return t.Kind().String()
+}
+
+// TestEveryRegisteredToolIsInTheContract guards against drift between the
+// server's registrations and the pinned contract: a tool left out of
+// toolContract changes shape without any test noticing, which is how
+// change_digest stayed unpinned.
+func TestEveryRegisteredToolIsInTheContract(t *testing.T) {
+	pinned := make(map[string]bool, len(toolContract))
+	for _, tc := range toolContract {
+		pinned[tc.name] = true
+	}
+	for name := range knownTools {
+		if !pinned[name] {
+			t.Errorf("tool %q is registered but not pinned in toolContract: add it, then regenerate testdata/tool_contract.golden with -update", name)
+		}
+	}
+	for _, tc := range toolContract {
+		if !knownTools[tc.name] {
+			t.Errorf("tool %q is pinned in toolContract but not registered on the server", tc.name)
+		}
+	}
 }

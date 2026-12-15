@@ -76,25 +76,10 @@ always report the same world.
 
 ## Status
 
-Toise is pre-1.0 (alpha) but **production-capable as of 0.3.0**: it ingests OTLP
-entity events, maintains a bi-temporal event log and an in-memory graph with
-change classification — scoped **per tenant** — and serves that one read model
-through GraphQL, MCP, and a debug UI, all from a single Apache-2.0 Go binary with
-no external runtime dependencies. 0.3.0 added the operational surface for real
-deployments (native auth and TLS, `--production` lockdown,
-`/healthz`·`/readyz`·Prometheus `/metrics`, retention, snapshots, multi-tenant
-isolation); 0.4.0 hardened correctness under failure and made the MCP surface a precise,
-budget-aware query layer; **0.5.0 makes the bi-temporal log queryable in the
-past tense (`as_of` everywhere), adds the `impact_of` blast radius, and ships
-the `toise-emit` producer SDK with a byte-pinned published contract; 0.6.0
-closes the follow-up audit's entire P0 lot and moves to standard Go versioning
-(v-prefixed tags, independently versioned SDK module); 0.7.0 is the integration
-release — operator annotations (a `get_entity` overlay + the first GraphQL
-mutation), MCP resources and prompts, read-only / ingest-only token roles,
-verbosity tiers, and the `toise-conformance` CLI — twelve MCP tools total.**
-Since 0.7.0 the public contracts (the OTLP wire contract, MCP, and GraphQL) are
-pinned and evolve **additively** within a release series; a breaking change ships
-only with a deprecation notice in the preceding release plus a migration guide.
-See the [API stability policy](api-stability.md).
+Toise is pre-1.0. The host model runs in production, the network topology model
+in one production deployment. The public contracts (the OTLP wire contract, MCP,
+and GraphQL) are pinned and evolve additively, as described in the
+[API stability policy](api-stability.md). See the [release notes](whats-new/index.md)
+for what each version changed.
 
 Next: [install and run toise-server](installation.md).

@@ -20,7 +20,7 @@ interval. With `toise-probe`, keep `--heartbeat` well below `--interval`
   `EventName` is `entity.state` or `entity.delete`; everything else is ignored.
   Verify the producer sets `EventName`, not a payload attribute.
 - **Unknown entity/relation type.** `entity.type` and `relationship.type` must be
-  in Toise's registry; unknown types are rejected. Check the server logs.
+  in Toise's registry ([Entity and relation types](entity-types.md)); unknown types are rejected. Check the server logs.
 
 ## A relationship's endpoint isn't found
 

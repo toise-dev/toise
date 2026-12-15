@@ -93,7 +93,7 @@ func (s *Server) findEntities(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		out.Entities = make([]Entity, len(page))
 		for i, e := range page {
 			out.Entities[i] = entityOutV(e, false, compact)
-			s.attachProducers(&out.Entities[i], e.ID, compact, in.AsOf)
+			s.attachProducers(g, &out.Entities[i], e.ID, compact, in.AsOf)
 		}
 		if len(page) == 0 {
 			out.NoMatch = noMatchReason(g, in.Type, in.Match)
@@ -122,7 +122,7 @@ func (s *Server) findEntities(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	out.Entities = make([]Entity, len(matched))
 	for i, e := range matched {
 		out.Entities[i] = entityOutV(e, false, compact)
-		s.attachProducers(&out.Entities[i], e.ID, compact, in.AsOf)
+		s.attachProducers(g, &out.Entities[i], e.ID, compact, in.AsOf)
 	}
 	if len(matched) == 0 {
 		out.NoMatch = noMatchReason(g, in.Type, in.Match)
@@ -245,6 +245,7 @@ type GetEntityOutput struct {
 	Canonical        *CanonicalGroup      `json:"canonical,omitempty" jsonschema:"read-time identity overlay (ADR 0020): other entities that high-confidence same_as edges assert are the same real thing; absent when none. The entities are NOT merged — this is a derived view over the belief edges."`
 	ContestedName    *ContestedNameOut    `json:"contested_name,omitempty" jsonschema:"present only when this entity's display name has recently taken a value again after a different one: two real resources resolve to this identity, so attributes here may describe either. Absent means no alternation is currently observed, and says nothing about the past: it is live state, never rebuilt for an as_of read"`
 	ProducerConflict *ProducerConflictOut `json:"producer_conflict,omitempty" jsonschema:"present only when several machines (distinct host.id values) report under this service.instance.id within the last 30 minutes: they share one identity, so attributes here may belong to either machine. Absent means no conflict is currently observed, and says nothing about the past: it is live state, never rebuilt for an as_of read"`
+	HostClaim        *HostClaimOut        `json:"host_claim,omitempty" jsonschema:"present only on a host whose identity is claimed twice: several agents report its host.id within the last 30 minutes (machines cloned with one identity, which Toise holds as one host), several host.id values report its name within the last 30 minutes (one machine identified twice, or two machines sharing a name), or this host replaced earlier host.id values under its name within the last 30 days (hardware replaced, a migration, a reinstall)"`
 }
 
 func (s *Server) getEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, in GetEntityInput) (*mcpsdk.CallToolResult, GetEntityOutput, error) {
@@ -270,11 +271,12 @@ func (s *Server) getEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, in Ge
 	return nil, GetEntityOutput{
 		Graph:            s.graphMeta(g, in.AsOf),
 		Resolution:       s.resolutionFor(id, in.AsOf),
-		Entity:           s.entityWithProducers(e, deleted, compact, in.AsOf),
+		Entity:           s.entityWithProducers(g, e, deleted, compact, in.AsOf),
 		Annotations:      s.annotationFor(string(id)),
 		Canonical:        s.canonicalGroup(g, id),
 		ContestedName:    s.contestedNameFor(e, in.AsOf),
 		ProducerConflict: s.producerConflictFor(e, in.AsOf),
+		HostClaim:        s.hostClaimFor(e, in.AsOf),
 	}, nil
 }
 
@@ -305,7 +307,7 @@ type Neighbor struct {
 	// ViaProvenance is the sentence form of the two nulls above. A reader that
 	// crosses two null fields concludes "not available in this view" only if
 	// something says so; the fields themselves cannot.
-	ViaProvenance string `json:"via_provenance,omitempty" jsonschema:"present only when the edge's producer lists are withheld rather than empty: it says in words why, and what it costs you. Absent means the lists above can be read as they are"`
+	ViaProvenance string `json:"via_provenance,omitempty" jsonschema:"present when the edge's producer lists are withheld or were read for a past instant: it says in words how, and what it costs you. Absent means the lists above can be read as they are"`
 	// ResolvedEntity is the read-time binding of an observed network.endpoint to
 	// the canonical host/service.listener it denotes (#184). The stored edge
 	// still targets the endpoint; this is a derived overlay, never persisted.
@@ -378,7 +380,7 @@ func (s *Server) getNeighbors(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 					Direction:   e.Direction,
 					Depth:       d,
 				}
-				s.attachEdgeProvenance(&nb, e.Rel.ID, in.AsOf)
+				s.attachEdgeProvenance(g, &nb, e.Rel.ID, in.AsOf)
 				if ent.Type == model.TypeNetworkEndpoint {
 					if resolved, ok := resolveEndpoint(g, ent); ok {
 						ro := entityOutV(resolved, false, compact)

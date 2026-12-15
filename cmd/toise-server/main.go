@@ -483,7 +483,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		}), nil
 	})
 	mcpRouter := newTenantRouter(reg, logger, func(st *registry.Stack) (http.Handler, error) {
-		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
+		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetHostClaims(receiver.HostClaimsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).HTTPHandler(), nil
 	})
 	if cfg.DeriveOnlyTenancy() || cfg.OIDCEnabled() {
 		// Route to the effective tenant: a derive-only scoped token's own tenant,
@@ -567,6 +567,21 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			out := map[string]int{}
 			for _, st := range reg.Stacks() {
 				out[st.Tenant] = st.Engine.ContestedDisplayNames()
+			}
+			return out
+		}),
+		// Identities claimed twice, as the receiver sees them now.
+		metrics.NewIdentityConflicts(func() map[string]map[string]int {
+			// Agent-based reasons only where this node received the exports;
+			// name-based ones from the log, the same on every replica.
+			out := receiver.IdentityConflictCounts()
+			for _, st := range reg.Stacks() {
+				c := st.Graph.HostNameClaims()
+				if out[st.Tenant] == nil {
+					out[st.Tenant] = map[string]int{}
+				}
+				out[st.Tenant]["shared_host_name"] = len(c.Shared)
+				out[st.Tenant]["replaced_host_id"] = len(c.Replaced)
 			}
 			return out
 		}))

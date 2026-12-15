@@ -22,6 +22,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 0.32.0. Cascade deletions used the same full scan and are faster too.
   A test now fails if this lookup grows with the graph again.
 
+- **`change_digest` is pinned in the MCP tool contract.** It was registered
+  but missing from `testdata/tool_contract.golden`, so its shape could change
+  unnoticed. A test now fails when a registered tool is not pinned.
+
+### Added
+
+- **Every event names its producer, and an as-of read says who asserted a
+  thing then** (ADR 0037). Entity and relation events carry the
+  `service.instance.id` of the observation that wrote them (new optional
+  protobuf field; empty on a cascade, a relation expiry, and events written
+  before). `asserted_by` and `collected_by` on an as-of read now name the
+  producers whose latest event about the thing falls within the 15 minutes
+  before the instant, instead of being withheld; the provenance sentence
+  states that rule and counts events with no producer. Measured cost: about
+  30 bytes per event in the store. Snapshots are unchanged; an older build
+  ignores the field.
+- **A host identity claimed twice is reported, in both directions, and a
+  replaced machine too.** Toise holds the claims and merges or splits
+  nothing: which machine holds the identity is settled at the source.
+  - From the event log, the same on every replica and across restarts:
+    a host name shared by several live hosts (`shared_host_name`; short
+    and full spellings meet, an IP address or `localhost` is no name), and
+    a host that replaced others under its name within 30 days of event
+    time (`replaced_host_id`: hardware replaced, a migration, a reinstall).
+    The projection keeps a host history fed by the log and carried in the
+    snapshot's liveness section, which a build without it ignores.
+  - From the node receiving the exports only, because the log does not
+    record which agent sent an event: one `host.id` reported by several
+    agents (`shared_host_id`, machines cloned with one firmware UUID or
+    `MachineGuid`). A node that received nothing for a tenant publishes
+    no such series rather than a zero.
+  - Surfaces: the gauge `toise_identity_conflicts{tenant, reason}`, also
+    covering `shared_instance_id`; the counter
+    `toise_ingest_identity_conflicts_total` for `shared_host_id`; and a
+    `host_claim` block on the host in `get_entity`, naming the agents, the
+    hosts sharing the name, or the identities this host replaced.
+
 ## [0.32.1] - 2026-12-14
 
 ### Fixed

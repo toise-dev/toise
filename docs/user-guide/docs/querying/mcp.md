@@ -20,7 +20,7 @@ and OTLP servers and just reads the given data directory.
 
 ## The tools
 
-The assistant sees thirteen typed tools. Each carries a rich description and examples
+The assistant sees the typed tools below. Each carries a rich description and examples
 so the model picks the right one, and each returns **structured, name-bearing**
 results — ids carry human labels and types — so a single call answers the
 question without a second lookup.
@@ -32,7 +32,7 @@ question without a second lookup.
 | `group_summary(key, no_inherit, include_types, exclude_types, as_of)` | entities counted per value of one attribute key (a site, a team), how many carry it themselves, per type, and relations within and between the groups; an entity without the value takes it from what it is placed on. The overview before listing anything; GraphQL `groupSummary` answers the same ([details](graphql.md#grouping-the-graph-by-an-attribute)) |
 | `find_entities(type, match, limit, verbosity)` | entities matching a type / attribute filter, with `total`/`truncated` |
 | `get_entity(entity_id, verbosity)` | a full entity with its attributes, plus any operator `annotations`, plus a `canonical` group — other entities that high-confidence `same_as` edges assert are the same real thing (ADR 0020; a read-time view, the entities are not merged) |
-| `annotate_entity(entity_id, annotations)` | attach operator notes (an overlay, **not** producer truth) to an entity — merge key/values, an empty value removes a key; the one **write** tool, so it needs a write-capable token |
+| `annotate_entity(entity_id, annotations)` | attach operator notes (an overlay, **not** producer truth) to an entity — merge key/values, an empty value removes a key; the only **write** tool, so it needs a write-capable token |
 | `get_neighbors(entity_id, relation_type, max_depth, limit, verbosity)` | traverse relations up to `max_depth` (**capped at 5**); each neighbor carries the relation type, direction, and hop distance that reached it, with `total`/`truncated` like the other list tools |
 | `find_path(from_id, to_id, relation_type, max_depth)` | the shortest relation path between two entities; `reachable: false` is a first-class answer, never an error. A high-confidence `same_as` connects a path (shown as a `same_as` hop); a below-threshold belief does not (ADR 0020) |
 | `impact_of(entity_id, max_depth)` | the blast radius of a failure: everything the entity takes down, following each relation type's dependency direction, nearest first. High-confidence `same_as` aliases of the entity are folded into the origin (ADR 0020), so querying any facet of a machine yields the same radius |
@@ -91,7 +91,7 @@ type and label of each entity — cheap to scan a large set — and `full` (the
 default) adds the identity and descriptive attributes. Scan compact, then
 re-fetch the one entity you care about in full.
 
-**Annotations (the one write).** Eleven tools read; `annotate_entity` writes. It
+**Annotations (the one write).** Every tool except `annotate_entity` is read-only. It
 attaches operator notes — owner, runbook link, a remark — as an *overlay* kept in
 a per-tenant sidecar, **never** producer truth and never part of the event log, so
 it is not replayed and does not appear in history. Merge key/values; an empty value
@@ -131,7 +131,7 @@ right tools, so an analyst gets a good investigation without knowing the catalog
 | `whats_changed` | `window` | triage recent change across the graph (newest/most significant first) |
 
 The tool, resource, and prompt surface is pinned by the same golden contract
-(`internal/mcp`, `tool_contract.golden`): adding or renaming any of them is a
+(`internal/mcp/testdata/tool_contract.golden`): adding or renaming any of them is a
 deliberate change that fails the build until the golden is regenerated.
 
 ## Connect Claude Desktop (stdio)
@@ -184,7 +184,7 @@ result:
 
 > **"What is connected to host-0000?"** — `get_neighbors(entity_id, max_depth: 1)`
 >
-> *`host-0000` has 2 direct neighbours: its `eth0` interface (`oper_state=up`)
+> *`host-0000` has 2 direct neighbours: its `eth0` interface (`network.interface.operational_state=up`)
 > and the agent that `monitors` it. One hop further would surface its address,
 > route, and listener.*
 
@@ -198,20 +198,10 @@ result:
 Reproduce it:
 
 ```bash
-make build
-./bin/toise-server --data-dir ./live-data &
-./bin/toise-probe --hosts 60 --interval 60s --heartbeat 6s
+toise-server --data-dir ./live-data &
+toise-probe --hosts 60 --interval 60s --heartbeat 6s
 ```
 
 More example operator questions, each mapped to the tool calls they should make,
 are in
 [`docs/demo/llm-prompts.md`](https://github.com/toise-dev/toise/blob/main/docs/demo/llm-prompts.md).
-
-## Why it matters
-
-- The model takes the **same path a real assistant takes** to reach Toise — MCP
-  is part of the backend, not glue.
-- Tool results are **name-bearing and structured**, so one call answers the
-  question.
-- It runs on **live data** flowing through the real OTLP path, on the one read
-  model shared with GraphQL and the debug UI.

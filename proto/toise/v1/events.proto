@@ -165,6 +165,13 @@ message EntityEvent {
   // Empty when the producer sent no scope name, and on events written before
   // this field existed.
   string scope = 11;
+
+  // producer is the service.instance.id of the agent whose observation wrote
+  // this event, so who asserted a fact can be read at any past instant and on
+  // every replica (ADR 0037). On a liveness expiry it is the producer that went
+  // silent, like scope. Empty for Toise's own acts (cascade), when the agent
+  // sent no identity, and on events written before this field existed.
+  string producer = 12;
 }
 
 // RelationEvent is a classified change about a relation. Bi-temporal: ADR 0005.
@@ -190,6 +197,10 @@ message RelationEvent {
   // scope is the instrumentation scope that observed this change; see
   // EntityEvent. Empty when unknown.
   string scope = 10;
+
+  // producer is the agent whose observation wrote this event; see
+  // EntityEvent. Empty on a cascade, on a liveness expiry, and when unknown.
+  string producer = 11;
 }
 
 // Event is the envelope stored in the append-only event log.
