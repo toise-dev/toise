@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Ingest durations are measured.** `toise_ingest_export_duration_seconds`
+  times every OTLP export, whatever its outcome, and
+  `toise_ingest_batch_duration_seconds{tenant}` times each producer's batch.
+  The buckets bracket the usual client deadlines (5, 10, 30 and 60 s). An
+  export that lasts longer than the default OTLP client deadline (5 s) is
+  logged at Warn, and the log line says whether the client had already gone.
+  Before this, a server slower than its clients' deadline was invisible: the
+  client retried the batch, and the server applied it again.
+
 - **Every event names its producer, and an as-of read says who asserted a
   thing then** (ADR 0037). Entity and relation events carry the
   `service.instance.id` of the observation that wrote them (new optional
