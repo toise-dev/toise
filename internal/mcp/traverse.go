@@ -88,7 +88,7 @@ func (s *Server) findPath(ctx context.Context, _ *mcpsdk.CallToolRequest, in Fin
 			out.Convergences = append(out.Convergences, entityOut(e, false))
 		}
 		out.ConvergenceTotal = res.ConvergenceTotal
-		out.ConvergenceNote = pathfind.ConvergenceNote(res.ConvergenceTotal, res.AnyAddress)
+		out.ConvergenceNote = pathfind.ConvergenceNote(res.ConvergenceTotal, res.AnyAddress, pathfind.MCPHopCap, pathfind.MCPFollowUp)
 	}
 	if !res.Reachable {
 		out.Graph = s.graphMeta(g, in.AsOf)

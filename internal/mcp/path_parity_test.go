@@ -180,8 +180,11 @@ func runParity(t *testing.T, ctx context.Context, s *Server, c *client.Client, i
 	if gp.ConvergenceTotal != mcpOut.ConvergenceTotal {
 		t.Errorf("convergenceTotal: graphql %d, mcp %d", gp.ConvergenceTotal, mcpOut.ConvergenceTotal)
 	}
-	if derefStr(gp.ConvergenceNote) != mcpOut.ConvergenceNote {
-		t.Errorf("convergenceNote: graphql %q, mcp %q", derefStr(gp.ConvergenceNote), mcpOut.ConvergenceNote)
+	// The two surfaces word the note in their own vocabulary (max_depth and
+	// get_neighbors on MCP, maxHops and relations on GraphQL), so parity here
+	// is presence: both answer the finding, or neither does.
+	if (derefStr(gp.ConvergenceNote) == "") != (mcpOut.ConvergenceNote == "") {
+		t.Errorf("convergenceNote presence: graphql %q, mcp %q", derefStr(gp.ConvergenceNote), mcpOut.ConvergenceNote)
 	}
 	return gp
 }

@@ -402,3 +402,69 @@ func TestPathQueryMaxHopsBoundsTheSearch(t *testing.T) {
 		t.Fatalf("maxHops echoed = %d, want 2", resp.Path.MaxHops)
 	}
 }
+
+// TestPathQueryConvergenceNoteUsesGraphQLWords pins that the GraphQL surface
+// words the convergence note in its own vocabulary: it speaks of maxHops and
+// never of MCP's max_depth, and it does not point the caller at an MCP tool
+// (get_neighbors) they do not have.
+func TestPathQueryConvergenceNoteUsesGraphQLWords(t *testing.T) {
+	s := newStack(t)
+	c := s.client(t)
+	epIdentity := []model.KeyValue{
+		kv("server.address", "217.182.253.243"),
+		{Key: "server.port", Value: model.IntValue(9000)},
+		kv("network.transport", "tcp"),
+	}
+	for _, e := range []change.EntityObservation{
+		{Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", "h2")}, EventTime: t0},
+		{Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", "h3")}, EventTime: t0},
+		{Type: "service.instance", Identity: []model.KeyValue{kv("service.instance.id", "svc-a")}, EventTime: t0},
+		{Type: "service.instance", Identity: []model.KeyValue{kv("service.instance.id", "svc-b")}, EventTime: t0},
+		{Type: "network.endpoint", Identity: epIdentity, EventTime: t0},
+	} {
+		if _, err := s.engine.ObserveEntity(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := func(id string) change.EndpointRef {
+		return change.EndpointRef{Type: "service.instance", Identity: []model.KeyValue{kv("service.instance.id", id)}}
+	}
+	host := func(id string) change.EndpointRef {
+		return change.EndpointRef{Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", id)}}
+	}
+	ep := change.EndpointRef{Type: "network.endpoint", Identity: epIdentity}
+	for _, r := range []change.RelationObservation{
+		{Type: model.RelRunsOn, From: svc("svc-a"), To: host("h2"), EventTime: t0},
+		{Type: model.RelRunsOn, From: svc("svc-b"), To: host("h3"), EventTime: t0},
+		{Type: "depends_on", From: svc("svc-a"), To: ep, EventTime: t0},
+		{Type: "depends_on", From: svc("svc-b"), To: ep, EventTime: t0},
+	} {
+		if _, _, err := s.engine.ObserveRelation(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var resp pathResp
+	c.MustPost(pathQuery, &resp, client.Var("from", "host:host.id=h2"), client.Var("to", "host:host.id=h3"))
+	p := resp.Path
+	if p == nil {
+		t.Fatal("path = null, want an unreachable answer with convergences")
+	}
+	if p.Reachable {
+		t.Fatal("hosts meeting at a shared endpoint are not connected")
+	}
+	if p.ConvergenceNote == nil {
+		t.Fatal("convergenceNote = null, want the GraphQL-worded note")
+	}
+	note := *p.ConvergenceNote
+	for _, want := range []string{"maxHops", "not evidence"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("convergenceNote = %q, want it to contain %q", note, want)
+		}
+	}
+	for _, banned := range []string{"max_depth", "get_neighbors"} {
+		if strings.Contains(note, banned) {
+			t.Errorf("convergenceNote = %q, must not contain MCP's %q", note, banned)
+		}
+	}
+}

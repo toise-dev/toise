@@ -20,6 +20,16 @@ const MaxDepth = 10
 // reported separately so a long list is never silently cut.
 const MaxConvergences = 10
 
+// MCPHopCap is the hop-cap vocabulary of the MCP surface, whose find_path
+// tool takes a max_depth argument. Passing it to ConvergenceNote keeps the
+// MCP note byte-identical to what shipped before the vocabulary became a
+// parameter.
+const MCPHopCap = "max_depth"
+
+// MCPFollowUp is the MCP surface's closing sentence: get_neighbors is the
+// tool an MCP caller has for looking at who else reaches a terminal.
+const MCPFollowUp = "Call get_neighbors on one to see who else dials it."
+
 // Hop is one entity along a path with the edge that reached it. ViaRelation
 // and Direction are empty on the start hop.
 type Hop struct {
@@ -41,7 +51,8 @@ type Result struct {
 	// ConvergenceTotal is how many shared terminal entities exist, even when
 	// Convergences lists fewer.
 	ConvergenceTotal int
-	// AnyAddress reports whether any listed convergence is a network address.
+	// AnyAddress reports whether any shared terminal — listed or cut by the
+	// cap — is a network address.
 	AnyAddress bool
 	// HasConvergence is true iff the two walks shared at least one terminal,
 	// even when all of them were deleted and so none could be listed.
@@ -67,13 +78,7 @@ func Find(g traverse.Graph, from, to model.EntityID, relType string, depth int, 
 		}
 		if len(shared) > 0 {
 			res := Result{HasConvergence: true}
-			res.Convergences, res.ConvergenceTotal = convergenceEntities(g, shared)
-			for i := range res.Convergences {
-				if res.Convergences[i].Type == model.TypeNetworkAddress {
-					res.AnyAddress = true
-					break
-				}
-			}
+			res.Convergences, res.ConvergenceTotal, res.AnyAddress = convergenceEntities(g, shared)
 			return res
 		}
 	}
@@ -197,12 +202,18 @@ func walkPaths(g traverse.Graph, start, goal model.EntityID, relType string, dep
 
 // convergenceEntities renders the shared terminals, deterministically ordered
 // and capped, with the true total. Deleted or missing entities are skipped.
-func convergenceEntities(g traverse.Graph, ids []model.EntityID) (listed []model.Entity, total int) {
+// anyAddress is computed over every live terminal BEFORE the cap is applied:
+// an address sorting past the listed window still changes what the finding
+// means, and the flag describes the finding, not the truncated view of it.
+func convergenceEntities(g traverse.Graph, ids []model.EntityID) (listed []model.Entity, total int, anyAddress bool) {
 	listed = make([]model.Entity, 0, len(ids))
 	for _, id := range ids {
 		ent, ok, deleted := g.GetEntity(id)
 		if !ok || deleted {
 			continue
+		}
+		if ent.Type == model.TypeNetworkAddress {
+			anyAddress = true
 		}
 		listed = append(listed, ent)
 	}
@@ -211,12 +222,15 @@ func convergenceEntities(g traverse.Graph, ids []model.EntityID) (listed []model
 	if total > MaxConvergences {
 		listed = listed[:MaxConvergences]
 	}
-	return listed, total
+	return listed, total, anyAddress
 }
 
 // ConvergenceNote states what a convergence means and what it does not, in a
-// sentence: a flag nobody reads is a flag ignored.
-func ConvergenceNote(n int, anyAddress bool) string {
+// sentence: a flag nobody reads is a flag ignored. hopCap names the caller's
+// hop limit in its own surface vocabulary (MCPHopCap on MCP, "maxHops" on
+// GraphQL), and followUp is the closing sentence pointing at that surface's
+// own tool for inspecting a terminal, period included.
+func ConvergenceNote(n int, anyAddress bool, hopCap, followUp string) string {
 	subject := "this destination"
 	if n > 1 {
 		subject = "these destinations"
@@ -225,11 +239,11 @@ func ConvergenceNote(n int, anyAddress bool) string {
 	if n == 1 {
 		noun = "entity"
 	}
-	note := fmt.Sprintf("no path within max_depth, but both ends depend on %d shared terminal %s. "+
+	note := fmt.Sprintf("no path within %s, but both ends depend on %d shared terminal %s. "+
 		"They were reached from both sides and NOT crossed: dialing %s is not evidence that the two ends "+
 		"communicate with each other, and treating it as a hop is how a convergence gets reported as a route. "+
-		"Call get_neighbors on one to see who else dials it.",
-		n, noun, subject)
+		"%s",
+		hopCap, n, noun, subject, followUp)
 	if anyAddress {
 		note += " A shared network.address means both ends reach the same address, typically the same gateway address they route via: each emits towards it, which is not evidence that they communicate with each other, and nothing here observed a path between them."
 	}

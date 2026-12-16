@@ -84,7 +84,7 @@ func (r *queryResolver) Path(ctx context.Context, from, to string, maxHops *int,
 	}
 	out.ConvergenceTotal = res.ConvergenceTotal
 	if res.HasConvergence {
-		note := pathfind.ConvergenceNote(res.ConvergenceTotal, res.AnyAddress)
+		note := pathfind.ConvergenceNote(res.ConvergenceTotal, res.AnyAddress, "maxHops", "Query the relations targeting one of them to see who else dials it.")
 		out.ConvergenceNote = &note
 	}
 	return out, nil

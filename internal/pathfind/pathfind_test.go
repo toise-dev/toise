@@ -270,11 +270,61 @@ func TestFindConvergencesCapped(t *testing.T) {
 	}
 }
 
-// AnyAddress depends on whether the model classes network.address as a
-// terminal; that contract is not confirmed where this test was written, so
-// the case is skipped rather than guessed.
-func TestFindAnyAddress(t *testing.T) {
-	t.Skip("network.address terminality is not confirmed against the model; not guessed")
+// TestConvergenceEntitiesAnyAddressSurvivesTheCap pins that convergenceEntities
+// caps the listed entities at MaxConvergences while still reporting the full
+// total, and that anyAddress reflects the whole result set even when the
+// address entity itself was cut from the listed slice (entities of type
+// "host" sort before model.TypeNetworkAddress).
+func TestConvergenceEntitiesAnyAddressSurvivesTheCap(t *testing.T) {
+	hosts := make([]model.Entity, 0, 10)
+	ids := make([]model.EntityID, 0, 11)
+	for i := 0; i < MaxConvergences; i++ {
+		e := ent(fmt.Sprintf("host-%02d", i), "host")
+		hosts = append(hosts, e)
+		ids = append(ids, e.ID)
+	}
+	addr := ent("addr-1", model.TypeNetworkAddress)
+
+	t.Run("address beyond the cap still sets anyAddress", func(t *testing.T) {
+		g := &fakeGraph{entities: map[model.EntityID]model.Entity{}}
+		for _, e := range hosts {
+			g.entities[e.ID] = e
+		}
+		g.entities[addr.ID] = addr
+
+		listed, total, anyAddress := convergenceEntities(g, append(ids, addr.ID))
+
+		if len(listed) != MaxConvergences {
+			t.Fatalf("listed %d entities, want %d", len(listed), MaxConvergences)
+		}
+		if total != 11 {
+			t.Fatalf("total = %d, want 11", total)
+		}
+		for _, e := range listed {
+			if e.ID == addr.ID {
+				t.Fatalf("address %s listed despite the cap", addr.ID)
+			}
+		}
+		if !anyAddress {
+			t.Fatal("anyAddress = false, want true for a set containing an address")
+		}
+	})
+
+	t.Run("no address means anyAddress is false", func(t *testing.T) {
+		g := &fakeGraph{entities: map[model.EntityID]model.Entity{}}
+		for _, e := range hosts {
+			g.entities[e.ID] = e
+		}
+
+		_, total, anyAddress := convergenceEntities(g, ids)
+
+		if total != 10 {
+			t.Fatalf("total = %d, want 10", total)
+		}
+		if anyAddress {
+			t.Fatal("anyAddress = true, want false without an address entity")
+		}
+	})
 }
 
 func sameAsRel(id string, from, to model.EntityID, conf float64) model.Relation {
@@ -325,7 +375,7 @@ func TestFindSameAsThreshold(t *testing.T) {
 // TestConvergenceNoteText pins the wording: the convergence is a finding, not
 // proof, and the note agrees in number with the convergence count.
 func TestConvergenceNoteText(t *testing.T) {
-	one := ConvergenceNote(1, false)
+	one := ConvergenceNote(1, false, MCPHopCap, MCPFollowUp)
 	for _, want := range []string{"not evidence", "entity", "this destination"} {
 		if !strings.Contains(one, want) {
 			t.Errorf("note(1) = %q, want it to contain %q", one, want)
@@ -335,7 +385,7 @@ func TestConvergenceNoteText(t *testing.T) {
 		t.Errorf("note(1) = %q, must use the singular destination wording", one)
 	}
 
-	two := ConvergenceNote(2, false)
+	two := ConvergenceNote(2, false, MCPHopCap, MCPFollowUp)
 	for _, want := range []string{"not evidence", "entities", "these destinations"} {
 		if !strings.Contains(two, want) {
 			t.Errorf("note(2) = %q, want it to contain %q", two, want)
@@ -343,5 +393,34 @@ func TestConvergenceNoteText(t *testing.T) {
 	}
 	if strings.Contains(two, "this destination") {
 		t.Errorf("note(2) = %q, must use the plural destination wording", two)
+	}
+}
+
+// TestConvergenceNoteMCPWording pins the exact MCP note byte for byte: the
+// hop-cap and follow-up vocabulary became parameters, and MCP's words must
+// keep producing the text that shipped before that change.
+func TestConvergenceNoteMCPWording(t *testing.T) {
+	want := "no path within max_depth, but both ends depend on 1 shared terminal entity. " +
+		"They were reached from both sides and NOT crossed: dialing this destination is not evidence that the two ends " +
+		"communicate with each other, and treating it as a hop is how a convergence gets reported as a route. " +
+		"Call get_neighbors on one to see who else dials it."
+	if got := ConvergenceNote(1, false, MCPHopCap, MCPFollowUp); got != want {
+		t.Errorf("MCP note =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestConvergenceNoteSurfaceVocabulary: a caller passing its own words gets
+// them, and neither of MCP's leaks into another surface's note.
+func TestConvergenceNoteSurfaceVocabulary(t *testing.T) {
+	note := ConvergenceNote(2, false, "maxHops", "Query the relations targeting one of them to see who else dials it.")
+	for _, want := range []string{"maxHops", "Query the relations targeting one of them"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note = %q, want it to contain %q", note, want)
+		}
+	}
+	for _, banned := range []string{"max_depth", "get_neighbors"} {
+		if strings.Contains(note, banned) {
+			t.Errorf("note = %q, must not contain MCP's %q", note, banned)
+		}
 	}
 }
