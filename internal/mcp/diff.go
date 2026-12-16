@@ -22,7 +22,7 @@ type GraphDiffInput struct {
 	To     string `json:"to,omitempty" jsonschema:"RFC 3339 end instant (default now; only valid with from)"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum items per bucket (default 50, max 200); totals always cover everything"`
 	Around string `json:"around,omitempty" jsonschema:"restrict the diff to the neighborhood of this entity, given as identity_fingerprint (preferred), identity written inline as type:key=value, or id. The neighborhood is taken in the live graph now (relations of any type, both directions, up to depth hops), plus the other ends of relations that changed in the window; an entity that was not linked within depth at any point the live graph or the window shows is not included. Totals, limits and truncated then describe the neighborhood only. Fails if the entity is not in the live graph"`
-	Depth  int    `json:"depth,omitempty" jsonschema:"hops of neighborhood when around is set: 1 to 4, default 2; an error without around"`
+	Depth  *int   `json:"depth,omitempty" jsonschema:"hops of neighborhood when around is set: 1 to 4, default 2; an error without around"`
 }
 
 // EntityDiff is a changed entity with what changed.

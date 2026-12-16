@@ -26,23 +26,24 @@ type AroundGraph interface {
 	ResolveHandle(handle string) (model.EntityID, bool)
 }
 
-// AroundDepth validates the around/depth pair. A depth of 0 means the caller
-// did not give one. Without around, depth is a caller error since there is
-// nothing to measure hops from; with around and no depth, the default applies.
-func AroundDepth(around string, depth int) (int, error) {
+// AroundDepth validates the around/depth pair. A nil depth means the caller
+// did not give one. Without around, any depth (even 0) is a caller error since
+// there is nothing to measure hops from; with around and no depth, the default
+// applies.
+func AroundDepth(around string, depth *int) (int, error) {
 	if around == "" {
-		if depth != 0 {
+		if depth != nil {
 			return 0, fmt.Errorf("depth needs around: it sets how many hops of neighborhood to keep")
 		}
 		return 0, nil
 	}
-	if depth == 0 {
+	if depth == nil {
 		return AroundDefaultDepth, nil
 	}
-	if depth < 1 || depth > AroundMaxDepth {
-		return 0, fmt.Errorf("depth %d is outside 1..%d", depth, AroundMaxDepth)
+	if *depth < 1 || *depth > AroundMaxDepth {
+		return 0, fmt.Errorf("depth %d is outside 1..%d", *depth, AroundMaxDepth)
 	}
-	return depth, nil
+	return *depth, nil
 }
 
 // ResolveAround resolves the around handle to a live entity. A handle that
@@ -121,7 +122,7 @@ func ExtendByWindow(set map[model.EntityID]struct{}, entries []Entry) (map[model
 		}
 		out[other] = struct{}{}
 		if len(out) > AroundMaxEntities {
-			return nil, fmt.Errorf("neighborhood exceeds %d entities; use a smaller depth", AroundMaxEntities)
+			return nil, fmt.Errorf("neighborhood exceeds %d entities once the relations changed in the window are added; use a smaller depth or a shorter window", AroundMaxEntities)
 		}
 	}
 	return out, nil

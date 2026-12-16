@@ -403,7 +403,7 @@ func TestGraphDiffAroundErrors(t *testing.T) {
 	arWantErr(t, errNoAround, "needs around")
 
 	_, errZero := arPostDiff(t, c, client.Var("around", "host:host.id=h1"), client.Var("depth", 0))
-	arWantErr(t, errZero, "outside 1..4")
+	arWantErr(t, errZero, "depth 0 is outside 1..4")
 
 	_, errBig := arPostDiff(t, c, client.Var("around", "host:host.id=h1"), client.Var("depth", 5))
 	arWantErr(t, errBig, "outside 1..4")

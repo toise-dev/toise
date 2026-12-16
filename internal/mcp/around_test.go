@@ -11,6 +11,9 @@ import (
 	"github.com/toise-dev/toise/internal/model"
 )
 
+// arDepth returns a pointer to v for GraphDiffInput.Depth.
+func arDepth(v int) *int { return &v }
+
 // arEntity builds a live "host" entity with a host.name identity key.
 func arEntity(name string) model.Entity {
 	return model.Entity{
@@ -151,7 +154,7 @@ func TestGraphDiffAroundDepth(t *testing.T) {
 	}
 	for _, tc := range cases {
 		out, err := arDiff(f.s, ctx, GraphDiffInput{
-			From: from, To: to, Around: string(f.ents["x"].ID), Depth: tc.depth, Limit: 100,
+			From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(tc.depth), Limit: 100,
 		})
 		if err != nil {
 			t.Fatalf("depth %d: graphDiff returned error: %v", tc.depth, err)
@@ -173,13 +176,13 @@ func TestGraphDiffAroundDepth(t *testing.T) {
 	}
 
 	outDefault, errDefault := arDiff(f.s, ctx, GraphDiffInput{
-		From: from, To: to, Around: string(f.ents["x"].ID), Depth: 0, Limit: 100,
+		From: from, To: to, Around: string(f.ents["x"].ID), Depth: nil, Limit: 100,
 	})
 	if errDefault != nil {
 		t.Fatalf("default depth: graphDiff returned error: %v", errDefault)
 	}
 	outTwo, errTwo := arDiff(f.s, ctx, GraphDiffInput{
-		From: from, To: to, Around: string(f.ents["x"].ID), Depth: 2, Limit: 100,
+		From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(2), Limit: 100,
 	})
 	if errTwo != nil {
 		t.Fatalf("depth 2: graphDiff returned error: %v", errTwo)
@@ -202,7 +205,7 @@ func TestGraphDiffAroundTotalsOnlyNeighborhood(t *testing.T) {
 	ctx := context.Background()
 
 	outAround, errAround := arDiff(f.s, ctx, GraphDiffInput{
-		From: from, To: to, Around: string(f.ents["x"].ID), Depth: 1, Limit: 100,
+		From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(1), Limit: 100,
 	})
 	if errAround != nil {
 		t.Fatalf("around call returned error: %v", errAround)
@@ -232,7 +235,7 @@ func TestGraphDiffAroundWindowExtension(t *testing.T) {
 	ctx := context.Background()
 
 	out, err := arDiff(f.s, ctx, GraphDiffInput{
-		From: from, To: to, Around: string(f.ents["x"].ID), Depth: 1, Limit: 100,
+		From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(1), Limit: 100,
 	})
 	if err != nil {
 		t.Fatalf("graphDiff returned error: %v", err)
@@ -313,7 +316,7 @@ func TestGraphDiffAroundFormsOfHandle(t *testing.T) {
 	want := []string{"id-a", "id-x"}
 	for _, tc := range handles {
 		out, err := arDiff(f.s, ctx, GraphDiffInput{
-			From: from, To: to, Around: tc.h, Depth: 1, Limit: 100,
+			From: from, To: to, Around: tc.h, Depth: arDepth(1), Limit: 100,
 		})
 		if err != nil {
 			t.Fatalf("%s: graphDiff returned error: %v", tc.name, err)
@@ -361,13 +364,23 @@ func TestGraphDiffAroundErrors(t *testing.T) {
 		t.Fatalf("deleted-in-live-graph entity: expected error, got nil")
 	}
 
+	_, errZero := arDiff(f.s, ctx, GraphDiffInput{
+		From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(0),
+	})
+	if errZero == nil {
+		t.Fatalf("explicit depth 0: expected error, got nil")
+	}
+	if !strings.Contains(errZero.Error(), "depth 0 is outside 1..4") {
+		t.Fatalf("explicit depth 0: error = %q, want it to contain %q", errZero, "depth 0 is outside 1..4")
+	}
+
 	badInputs := []struct {
 		name string
 		in   GraphDiffInput
 	}{
-		{"depth without Around", GraphDiffInput{From: from, To: to, Depth: 2}},
-		{"depth too large", GraphDiffInput{From: from, To: to, Around: string(f.ents["x"].ID), Depth: 5}},
-		{"depth negative", GraphDiffInput{From: from, To: to, Around: string(f.ents["x"].ID), Depth: -1}},
+		{"depth without Around", GraphDiffInput{From: from, To: to, Depth: arDepth(2)}},
+		{"depth too large", GraphDiffInput{From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(5)}},
+		{"depth negative", GraphDiffInput{From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(-1)}},
 	}
 	for _, tc := range badInputs {
 		if _, errBad := arDiff(f.s, ctx, tc.in); errBad == nil {
@@ -386,7 +399,7 @@ func TestGraphDiffAroundLimitNotCrowded(t *testing.T) {
 	ctx := context.Background()
 
 	out, err := arDiff(f.s, ctx, GraphDiffInput{
-		From: from, To: to, Around: string(f.ents["x"].ID), Depth: 2, Limit: 5,
+		From: from, To: to, Around: string(f.ents["x"].ID), Depth: arDepth(2), Limit: 5,
 	})
 	if err != nil {
 		t.Fatalf("graphDiff returned error: %v", err)

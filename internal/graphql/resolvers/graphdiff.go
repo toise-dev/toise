@@ -12,16 +12,7 @@ import (
 
 func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityType, relationType *string, limit *int, around *string, depth *int) (*generated.GraphDiff, error) {
 	aroundStr := graphDiffString(around)
-	depthVal := 0
-	if depth != nil {
-		depthVal = *depth
-		if depthVal == 0 {
-			// an explicit 0 is out of range, not "not given"
-			depthVal = -1
-		}
-	}
-	// Validate the neighborhood inputs before anything else so bad input fails fast.
-	depthEff, err := netdiff.AroundDepth(aroundStr, depthVal)
+	depthEff, err := netdiff.AroundDepth(aroundStr, depth)
 	if err != nil {
 		return nil, err
 	}

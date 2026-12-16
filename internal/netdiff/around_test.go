@@ -2,6 +2,7 @@ package netdiff
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -119,6 +120,17 @@ func arAssertSet(t *testing.T, got map[model.EntityID]struct{}, want ...model.En
 	}
 }
 
+func arIntPtr(v int) *int {
+	return &v
+}
+
+func arDepthString(depth *int) string {
+	if depth == nil {
+		return "nil"
+	}
+	return strconv.Itoa(*depth)
+}
+
 func arEntry(seq uint64, ev model.Event) Entry {
 	return Entry{Seq: seq, Event: ev}
 }
@@ -149,34 +161,36 @@ func TestAroundDepth(t *testing.T) {
 	cases := []struct {
 		name      string
 		around    string
-		depth     int
+		depth     *int
 		want      int
 		wantErr   bool
 		errSubstr string
 	}{
-		{name: "no around and no depth", around: "", depth: 0, want: 0},
-		{name: "depth without around", around: "", depth: 2, wantErr: true, errSubstr: "needs around"},
-		{name: "around defaults the depth", around: "svc", depth: 0, want: AroundDefaultDepth},
-		{name: "depth above maximum", around: "svc", depth: AroundMaxDepth + 1, wantErr: true},
-		{name: "negative depth", around: "svc", depth: -1, wantErr: true},
-		{name: "depth at maximum", around: "svc", depth: AroundMaxDepth, want: AroundMaxDepth},
+		{name: "no around and no depth", around: "", depth: nil, want: 0},
+		{name: "depth without around", around: "", depth: arIntPtr(2), wantErr: true, errSubstr: "needs around"},
+		{name: "explicit zero depth without around", around: "", depth: arIntPtr(0), wantErr: true, errSubstr: "needs around"},
+		{name: "around defaults the depth", around: "svc", depth: nil, want: AroundDefaultDepth},
+		{name: "explicit zero depth with around", around: "svc", depth: arIntPtr(0), wantErr: true, errSubstr: "depth 0 is outside 1..4"},
+		{name: "depth above maximum", around: "svc", depth: arIntPtr(AroundMaxDepth + 1), wantErr: true},
+		{name: "negative depth", around: "svc", depth: arIntPtr(-1), wantErr: true},
+		{name: "depth at maximum", around: "svc", depth: arIntPtr(AroundMaxDepth), want: AroundMaxDepth},
 	}
 	for _, tc := range cases {
 		got, arErr := AroundDepth(tc.around, tc.depth)
 		if tc.wantErr {
 			if arErr == nil {
-				t.Fatalf("%s: AroundDepth(%q, %d): expected an error, got nil", tc.name, tc.around, tc.depth)
+				t.Fatalf("%s: AroundDepth(%q, %s): expected an error, got nil", tc.name, tc.around, arDepthString(tc.depth))
 			}
 			if tc.errSubstr != "" && !strings.Contains(arErr.Error(), tc.errSubstr) {
-				t.Fatalf("%s: AroundDepth(%q, %d): expected error containing %q, got %q", tc.name, tc.around, tc.depth, tc.errSubstr, arErr.Error())
+				t.Fatalf("%s: AroundDepth(%q, %s): expected error containing %q, got %q", tc.name, tc.around, arDepthString(tc.depth), tc.errSubstr, arErr.Error())
 			}
 			continue
 		}
 		if arErr != nil {
-			t.Fatalf("%s: AroundDepth(%q, %d): unexpected error: %v", tc.name, tc.around, tc.depth, arErr)
+			t.Fatalf("%s: AroundDepth(%q, %s): unexpected error: %v", tc.name, tc.around, arDepthString(tc.depth), arErr)
 		}
 		if got != tc.want {
-			t.Fatalf("%s: AroundDepth(%q, %d): got depth %d, want %d", tc.name, tc.around, tc.depth, got, tc.want)
+			t.Fatalf("%s: AroundDepth(%q, %s): got depth %d, want %d", tc.name, tc.around, arDepthString(tc.depth), got, tc.want)
 		}
 	}
 }
@@ -294,6 +308,24 @@ func TestExtendByWindow(t *testing.T) {
 	}
 	if _, stillX := input["x"]; !stillX {
 		t.Fatalf("ExtendByWindow: input set was mutated, entity %q is gone", "x")
+	}
+}
+
+func TestExtendByWindowCap(t *testing.T) {
+	input := arSet("x")
+	entries := make([]Entry, 0, AroundMaxEntities+1)
+	for i := 0; i < AroundMaxEntities+1; i++ {
+		relID := model.RelationID(fmt.Sprintf("rel-xz-%d", i))
+		neighborID := model.EntityID(fmt.Sprintf("z-%d", i))
+		entries = append(entries, arRelationAdded(uint64(i+1), relID, "x", neighborID))
+	}
+
+	_, errCap := ExtendByWindow(input, entries)
+	if errCap == nil {
+		t.Fatalf("ExtendByWindow with %d relation additions: expected an error, got nil", AroundMaxEntities+1)
+	}
+	if !strings.Contains(errCap.Error(), "shorter window") {
+		t.Fatalf("ExtendByWindow with %d relation additions: expected error containing %q, got %q", AroundMaxEntities+1, "shorter window", errCap.Error())
 	}
 }
 
