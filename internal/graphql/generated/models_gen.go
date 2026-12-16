@@ -539,6 +539,38 @@ type PageInfo struct {
 	EndCursor *string `json:"endCursor,omitempty"`
 }
 
+// The shortest route between two entities, or the near miss when there is none.
+type Path struct {
+	// The entity the search started from.
+	From *Entity `json:"from"`
+	// The entity the search was trying to reach.
+	To *Entity `json:"to"`
+	// True when a route within maxHops was found.
+	Reachable bool `json:"reachable"`
+	// Number of edges on the path; 0 when from and to are the same entity, and 0 when unreachable.
+	Hops int `json:"hops"`
+	// The cap that was applied to the search.
+	MaxHops int `json:"maxHops"`
+	// Entities along the path, start first; empty when unreachable.
+	Path []PathHop `json:"path"`
+	// Terminal entities both ends reach when no path was found; empty when reachable.
+	Convergences []Entity `json:"convergences"`
+	// How many convergences were found, when convergences lists fewer.
+	ConvergenceTotal int `json:"convergenceTotal"`
+	// Caveats about the convergences; null unless convergences were found.
+	ConvergenceNote *string `json:"convergenceNote,omitempty"`
+}
+
+// One entity on a path.
+type PathHop struct {
+	// The entity at this position on the path.
+	Entity *Entity `json:"entity"`
+	// The relation type that led to this entity; null on the start entity.
+	ViaRelation *string `json:"viaRelation,omitempty"`
+	// outgoing when the edge points from the previous hop to this one, incoming otherwise; null on the start entity.
+	Direction *string `json:"direction,omitempty"`
+}
+
 // One producer and collection scope, and when Toise last heard it.
 type ProducerSeen struct {
 	// Identifier of the producer (its service.instance.id).
