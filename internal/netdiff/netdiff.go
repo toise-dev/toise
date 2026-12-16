@@ -63,12 +63,16 @@ func Events(entries []Entry) []model.Event {
 	return evs
 }
 
-// Filter restricts the fold to one entity type and/or one relation type. An
-// empty field means no filtering on that dimension. Filtering applies before
-// bucketing, totals, and the limit, so totals count only matching items.
+// Filter restricts the fold to one entity type, one relation type, and/or a
+// set of entities. An empty field means no filtering on that dimension. When
+// Entities is set, entity events are kept only if their entity is in the
+// set, relation events only if From or To is in the set; nil means no
+// restriction. Filtering applies before bucketing, totals, and the limit, so
+// totals count only matching items.
 type Filter struct {
 	EntityType   string
 	RelationType string
+	Entities     map[model.EntityID]struct{}
 }
 
 // DeletedEntity is an entity that disappeared, with the recorded motive and
@@ -168,6 +172,11 @@ func Fold(entries []Entry, f Filter, limit int) Result {
 			if f.EntityType != "" && ee.Entity.Type != model.StoredType(f.EntityType) {
 				continue
 			}
+			if f.Entities != nil {
+				if _, inSet := f.Entities[ee.Entity.ID]; !inSet {
+					continue
+				}
+			}
 			ef := entities[ee.Entity.ID]
 			if ef == nil {
 				ef = &entityFold{
@@ -201,6 +210,13 @@ func Fold(entries []Entry, f Filter, limit int) Result {
 			re := ev.Relation
 			if f.RelationType != "" && re.Relation.Type != f.RelationType {
 				continue
+			}
+			if f.Entities != nil {
+				_, fromIn := f.Entities[re.Relation.From]
+				_, toIn := f.Entities[re.Relation.To]
+				if !fromIn && !toIn {
+					continue
+				}
 			}
 			rf := relations[re.Relation.ID]
 			if rf == nil {

@@ -399,9 +399,11 @@ type EntityGroup struct {
 
 // Net difference between the graph at two instants.
 type GraphDiff struct {
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Summary string `json:"summary"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Set when the diff was restricted with `around`.
+	Around  *GraphDiffAround `json:"around,omitempty"`
+	Summary string           `json:"summary"`
 	// Set when retention cut the window; a small diff is then not evidence that little changed.
 	Covered *string `json:"covered,omitempty"`
 	// True when any list was cut by the requested limit.
@@ -416,6 +418,16 @@ type GraphDiff struct {
 	RelationsRemoved   []Relation      `json:"relationsRemoved"`
 	RelationsChanged   []Relation      `json:"relationsChanged"`
 	RelationsTransient []Relation      `json:"relationsTransient"`
+}
+
+// The neighborhood a graph diff was restricted to.
+type GraphDiffAround struct {
+	// The entity the diff is centered on.
+	Entity *Entity `json:"entity"`
+	// Hops taken in the live graph.
+	Depth int `json:"depth"`
+	// Entities in the neighborhood: the live graph within `depth` plus the other ends of relations changed in the window.
+	NeighborhoodSize int `json:"neighborhoodSize"`
 }
 
 // Counts over the whole window, regardless of list limits.
