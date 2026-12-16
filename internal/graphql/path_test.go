@@ -349,3 +349,56 @@ func TestPathQueryAcceptsFingerprintHandles(t *testing.T) {
 	// A fingerprint mixed with an inline handle.
 	assertDirectPath("fingerprint to inline handle", proc.Entity.IdentityFingerprint, "host:host.id=h1")
 }
+
+func TestPathQueryMaxHopsBoundsTheSearch(t *testing.T) {
+	s := newStack(t)
+	c := s.client(t)
+
+	if _, err := s.engine.ObserveEntity(change.EntityObservation{
+		Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", "h2")}, EventTime: t0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.engine.ObserveRelation(change.RelationObservation{
+		Type:      model.RelConnectedTo,
+		From:      change.EndpointRef{Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", "h1")}},
+		To:        change.EndpointRef{Type: model.TypeHost, Identity: []model.KeyValue{kv("host.id", "h2")}},
+		EventTime: t0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// With maxHops 1, the 2-hop chain cannot be traversed.
+	var resp pathResp
+	c.MustPost(pathQuery, &resp,
+		client.Var("from", "process:pid=100"), client.Var("to", "host:host.id=h2"),
+		client.Var("maxHops", 1))
+	if resp.Path == nil {
+		t.Fatal("path must not be null")
+	}
+	if resp.Path.Reachable {
+		t.Fatalf("with maxHops 1, 2-hop path must not be reachable: %+v", resp.Path)
+	}
+	if resp.Path.MaxHops != 1 {
+		t.Fatalf("maxHops echoed = %d, want 1", resp.Path.MaxHops)
+	}
+	if len(resp.Path.Path) != 0 || resp.Path.Hops != 0 {
+		t.Fatalf("unreachable path must be empty: path=%+v hops=%d", resp.Path.Path, resp.Path.Hops)
+	}
+
+	// With maxHops 2, the full chain process -> h1 -> h2 is reachable.
+	c.MustPost(pathQuery, &resp,
+		client.Var("from", "process:pid=100"), client.Var("to", "host:host.id=h2"),
+		client.Var("maxHops", 2))
+	if resp.Path == nil || !resp.Path.Reachable {
+		t.Fatalf("with maxHops 2, path must be reachable: %+v", resp.Path)
+	}
+	if resp.Path.Hops != 2 {
+		t.Fatalf("hops = %d, want 2", resp.Path.Hops)
+	}
+	if len(resp.Path.Path) != 3 {
+		t.Fatalf("len(path) = %d, want 3 (process, h1, h2)", len(resp.Path.Path))
+	}
+	if resp.Path.MaxHops != 2 {
+		t.Fatalf("maxHops echoed = %d, want 2", resp.Path.MaxHops)
+	}
+}
