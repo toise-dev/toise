@@ -9,19 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Ingest no longer slows down with the size of the graph.** Since 0.32.1,
-  every ingested record whose producer had no remembered relation list (a
-  record without embedded relationships, or the first one after a restart)
-  looked up its stale relations by scanning every relation in the graph. On
-  a network fleet of tens of thousands of entities, an export of a few
-  thousand interface records took longer than the 5 s default deadline of
-  an OTLP collector, which then sent the same batch again without end. The
-  lookup now uses the adjacency index and costs the entity's own degree: on
-  a synthetic graph of 12,000 entities, an export of 4,000 interface records
-  drops from 1.1 s and 6.2 GB allocated to about 50 ms and 34 MB, the level
-  of 0.32.0. Cascade deletions used the same full scan and are faster too.
-  A test now fails if this lookup grows with the graph again.
-
 - **`change_digest` is pinned in the MCP tool contract.** It was registered
   but missing from `testdata/tool_contract.golden`, so its shape could change
   unnoticed. A test now fails when a registered tool is not pinned.
@@ -58,6 +45,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `toise_ingest_identity_conflicts_total` for `shared_host_id`; and a
     `host_claim` block on the host in `get_entity`, naming the agents, the
     hosts sharing the name, or the identities this host replaced.
+
+## [0.32.2] - 2026-12-16
+
+### Fixed
+
+- **Ingest no longer slows down with the size of the graph.** Since 0.32.1,
+  every ingested record whose producer had no remembered relation list (a
+  record without embedded relationships, or the first one after a restart)
+  looked up its stale relations by scanning every relation in the graph. On
+  a network fleet of tens of thousands of entities, an export of a few
+  thousand interface records took longer than the 5 s default deadline of
+  an OTLP collector, which then sent the same batch again without end. The
+  lookup now uses the adjacency index and costs the entity's own degree: on
+  a synthetic graph of 12,000 entities, an export of 4,000 interface records
+  drops from 1.1 s and 6.2 GB allocated to about 50 ms and 34 MB, the level
+  of 0.32.0. Cascade deletions used the same full scan and are faster too.
+  A test now fails if this lookup grows with the graph again.
 
 ## [0.32.1] - 2026-12-14
 
