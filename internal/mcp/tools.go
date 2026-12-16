@@ -681,7 +681,7 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 			if ev.Entity != nil && attributeChangeEvent(ev.Entity) {
 				prevEnt, havePrev, berr := s.store.EntityBefore(ctx, ev.Entity.Entity.ID, e.Seq)
 				if berr != nil {
-					return berr
+					return fmt.Errorf("reading state before change of %s: %w", ev.Entity.Entity.ID, berr)
 				}
 				var prev []model.KeyValue
 				if havePrev {
