@@ -153,6 +153,7 @@ type ComplexityRoot struct {
 	}
 
 	GraphDiff struct {
+		Around             func(childComplexity int) int
 		Covered            func(childComplexity int) int
 		EntitiesChanged    func(childComplexity int) int
 		EntitiesCreated    func(childComplexity int) int
@@ -167,6 +168,12 @@ type ComplexityRoot struct {
 		To                 func(childComplexity int) int
 		Totals             func(childComplexity int) int
 		Truncated          func(childComplexity int) int
+	}
+
+	GraphDiffAround struct {
+		Depth            func(childComplexity int) int
+		Entity           func(childComplexity int) int
+		NeighborhoodSize func(childComplexity int) int
 	}
 
 	GraphDiffTotals struct {
@@ -246,7 +253,7 @@ type ComplexityRoot struct {
 		Entities      func(childComplexity int, filter *EntityFilter, first *int, after *string, asOf *string) int
 		Entity        func(childComplexity int, id string, asOf *string) int
 		EntityHistory func(childComplexity int, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) int
-		GraphDiff     func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int) int
+		GraphDiff     func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int, around *string, depth *int) int
 		GraphScope    func(childComplexity int, asOf *string) int
 		GroupSummary  func(childComplexity int, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) int
 		Impact        func(childComplexity int, id string, maxDepth *int, limit *int, asOf *string) int
@@ -328,7 +335,7 @@ type QueryResolver interface {
 	Relations(ctx context.Context, filter *RelationFilter, first *int, after *string, asOf *string) (*RelationConnection, error)
 	EntityHistory(ctx context.Context, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
 	RecentChanges(ctx context.Context, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
-	GraphDiff(ctx context.Context, from string, to *string, entityType *string, relationType *string, limit *int) (*GraphDiff, error)
+	GraphDiff(ctx context.Context, from string, to *string, entityType *string, relationType *string, limit *int, around *string, depth *int) (*GraphDiff, error)
 	Producers(ctx context.Context) ([]ProducerSeen, error)
 	Canonical(ctx context.Context, id string, asOf *string) (*CanonicalGroup, error)
 }
@@ -784,6 +791,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.EntityGroup.Value(childComplexity), true
 
+	case "GraphDiff.around":
+		if e.ComplexityRoot.GraphDiff.Around == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiff.Around(childComplexity), true
 	case "GraphDiff.covered":
 		if e.ComplexityRoot.GraphDiff.Covered == nil {
 			break
@@ -868,6 +881,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GraphDiff.Truncated(childComplexity), true
+
+	case "GraphDiffAround.depth":
+		if e.ComplexityRoot.GraphDiffAround.Depth == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiffAround.Depth(childComplexity), true
+	case "GraphDiffAround.entity":
+		if e.ComplexityRoot.GraphDiffAround.Entity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiffAround.Entity(childComplexity), true
+	case "GraphDiffAround.neighborhoodSize":
+		if e.ComplexityRoot.GraphDiffAround.NeighborhoodSize == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiffAround.NeighborhoodSize(childComplexity), true
 
 	case "GraphDiffTotals.entitiesChanged":
 		if e.ComplexityRoot.GraphDiffTotals.EntitiesChanged == nil {
@@ -1190,7 +1222,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.GraphDiff(childComplexity, args["from"].(string), args["to"].(*string), args["entityType"].(*string), args["relationType"].(*string), args["limit"].(*int)), true
+		return e.ComplexityRoot.Query.GraphDiff(childComplexity, args["from"].(string), args["to"].(*string), args["entityType"].(*string), args["relationType"].(*string), args["limit"].(*int), args["around"].(*string), args["depth"].(*int)), true
 	case "Query.graphScope":
 		if e.ComplexityRoot.Query.GraphScope == nil {
 			break
@@ -2363,8 +2395,18 @@ type Query {
   the window; in that case a small diff is not evidence that little changed.
   Computing the diff scans every event in the window, so a very wide window
   is slow.
+
+  ` + "`" + `around` + "`" + ` restricts the answer to the neighborhood of one entity (a fingerprint,
+  an inline identity ` + "`" + `type:key=value` + "`" + `, or an id) so that fleet-wide churn cannot
+  crowd the relevant changes out of the list limit. The neighborhood is taken in
+  the live graph now, up to ` + "`" + `depth` + "`" + ` hops (1 to 4, default 2) over relations of
+  any type in both directions, plus the other ends of relations that changed in
+  the window. An entity that was not linked within ` + "`" + `depth` + "`" + ` at any point the live
+  graph or the window shows is not included. ` + "`" + `depth` + "`" + ` without ` + "`" + `around` + "`" + ` is an
+  error; an ` + "`" + `around` + "`" + ` that is not in the live graph is an error. Totals, limits
+  and ` + "`" + `truncated` + "`" + ` then describe the neighborhood only.
   """
-  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
+  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50, around: String, depth: Int): GraphDiff!
 
   """
   One row per producer (its service.instance.id) and collection scope that
@@ -2467,10 +2509,22 @@ type ImpactTypeCount {
   count: Int!
 }
 
+"The neighborhood a graph diff was restricted to."
+type GraphDiffAround {
+  "The entity the diff is centered on."
+  entity: Entity!
+  "Hops taken in the live graph."
+  depth: Int!
+  "Entities in the neighborhood: the live graph within ` + "`" + `depth` + "`" + ` plus the other ends of relations changed in the window."
+  neighborhoodSize: Int!
+}
+
 "Net difference between the graph at two instants."
 type GraphDiff {
   from: String!
   to: String!
+  "Set when the diff was restricted with ` + "`" + `around` + "`" + `."
+  around: GraphDiffAround
   summary: String!
   "Set when retention cut the window; a small diff is then not evidence that little changed."
   covered: String
@@ -2826,6 +2880,8 @@ func (ec *executionContext) childFields_GraphDiff(ctx context.Context, field gra
 		return ec.fieldContext_GraphDiff_from(ctx, field)
 	case "to":
 		return ec.fieldContext_GraphDiff_to(ctx, field)
+	case "around":
+		return ec.fieldContext_GraphDiff_around(ctx, field)
 	case "summary":
 		return ec.fieldContext_GraphDiff_summary(ctx, field)
 	case "covered":
@@ -2852,6 +2908,18 @@ func (ec *executionContext) childFields_GraphDiff(ctx context.Context, field gra
 		return ec.fieldContext_GraphDiff_relationsTransient(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type GraphDiff", field.Name)
+}
+
+func (ec *executionContext) childFields_GraphDiffAround(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "entity":
+		return ec.fieldContext_GraphDiffAround_entity(ctx, field)
+	case "depth":
+		return ec.fieldContext_GraphDiffAround_depth(ctx, field)
+	case "neighborhoodSize":
+		return ec.fieldContext_GraphDiffAround_neighborhoodSize(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GraphDiffAround", field.Name)
 }
 
 func (ec *executionContext) childFields_GraphDiffTotals(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3425,6 +3493,22 @@ func (ec *executionContext) field_Query_graphDiff_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["limit"] = arg4
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "around",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["around"] = arg5
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "depth",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["depth"] = arg6
 	return args, nil
 }
 
@@ -5556,6 +5640,38 @@ func (ec *executionContext) fieldContext_GraphDiff_to(_ context.Context, field g
 	return graphql.NewScalarFieldContext("GraphDiff", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _GraphDiff_around(ctx context.Context, field graphql.CollectedField, obj *GraphDiff) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiff_around(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Around, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *GraphDiffAround) graphql.Marshaler {
+			return ec.marshalOGraphDiffAround2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGraphDiffAround(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiff_around(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GraphDiff",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GraphDiffAround(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _GraphDiff_summary(ctx context.Context, field graphql.CollectedField, obj *GraphDiff) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -5911,6 +6027,84 @@ func (ec *executionContext) fieldContext_GraphDiff_relationsTransient(_ context.
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _GraphDiffAround_entity(ctx context.Context, field graphql.CollectedField, obj *GraphDiffAround) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiffAround_entity(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Entity, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiffAround_entity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GraphDiffAround",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _GraphDiffAround_depth(ctx context.Context, field graphql.CollectedField, obj *GraphDiffAround) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiffAround_depth(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Depth, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiffAround_depth(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphDiffAround", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _GraphDiffAround_neighborhoodSize(ctx context.Context, field graphql.CollectedField, obj *GraphDiffAround) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiffAround_neighborhoodSize(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NeighborhoodSize, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiffAround_neighborhoodSize(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphDiffAround", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
 func (ec *executionContext) _GraphDiffTotals_entitiesCreated(ctx context.Context, field graphql.CollectedField, obj *GraphDiffTotals) (ret graphql.Marshaler) {
@@ -7325,7 +7519,7 @@ func (ec *executionContext) _Query_graphDiff(ctx context.Context, field graphql.
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().GraphDiff(ctx, fc.Args["from"].(string), fc.Args["to"].(*string), fc.Args["entityType"].(*string), fc.Args["relationType"].(*string), fc.Args["limit"].(*int))
+			return ec.Resolvers.Query().GraphDiff(ctx, fc.Args["from"].(string), fc.Args["to"].(*string), fc.Args["entityType"].(*string), fc.Args["relationType"].(*string), fc.Args["limit"].(*int), fc.Args["around"].(*string), fc.Args["depth"].(*int))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *GraphDiff) graphql.Marshaler {
@@ -10550,6 +10744,8 @@ func (ec *executionContext) _GraphDiff(ctx context.Context, sel ast.SelectionSet
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "around":
+			out.Values[i] = ec._GraphDiff_around(ctx, field, obj)
 		case "summary":
 			out.Values[i] = ec._GraphDiff_summary(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -10604,6 +10800,55 @@ func (ec *executionContext) _GraphDiff(ctx context.Context, sel ast.SelectionSet
 			}
 		case "relationsTransient":
 			out.Values[i] = ec._GraphDiff_relationsTransient(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var graphDiffAroundImplementors = []string{"GraphDiffAround"}
+
+func (ec *executionContext) _GraphDiffAround(ctx context.Context, sel ast.SelectionSet, obj *GraphDiffAround) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, graphDiffAroundImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GraphDiffAround")
+		case "entity":
+			out.Values[i] = ec._GraphDiffAround_entity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "depth":
+			out.Values[i] = ec._GraphDiffAround_depth(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "neighborhoodSize":
+			out.Values[i] = ec._GraphDiffAround_neighborhoodSize(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -13192,6 +13437,13 @@ func (ec *executionContext) unmarshalOEntityFilter2ᚖgithubᚗcomᚋtoiseᚑdev
 	}
 	res, err := ec.unmarshalInputEntityFilter(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOGraphDiffAround2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGraphDiffAround(ctx context.Context, sel ast.SelectionSet, v *GraphDiffAround) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._GraphDiffAround(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalOID2ᚖstring(ctx context.Context, v any) (*string, error) {

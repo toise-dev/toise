@@ -810,8 +810,18 @@ type Query {
   the window; in that case a small diff is not evidence that little changed.
   Computing the diff scans every event in the window, so a very wide window
   is slow.
+
+  `around` restricts the answer to the neighborhood of one entity (a fingerprint,
+  an inline identity `type:key=value`, or an id) so that fleet-wide churn cannot
+  crowd the relevant changes out of the list limit. The neighborhood is taken in
+  the live graph now, up to `depth` hops (1 to 4, default 2) over relations of
+  any type in both directions, plus the other ends of relations that changed in
+  the window. An entity that was not linked within `depth` at any point the live
+  graph or the window shows is not included. `depth` without `around` is an
+  error; an `around` that is not in the live graph is an error. Totals, limits
+  and `truncated` then describe the neighborhood only.
   """
-  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
+  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50, around: String, depth: Int): GraphDiff!
 
   """
   One row per producer (its service.instance.id) and collection scope that
@@ -914,10 +924,22 @@ type ImpactTypeCount {
   count: Int!
 }
 
+"The neighborhood a graph diff was restricted to."
+type GraphDiffAround {
+  "The entity the diff is centered on."
+  entity: Entity!
+  "Hops taken in the live graph."
+  depth: Int!
+  "Entities in the neighborhood: the live graph within `depth` plus the other ends of relations changed in the window."
+  neighborhoodSize: Int!
+}
+
 "Net difference between the graph at two instants."
 type GraphDiff {
   from: String!
   to: String!
+  "Set when the diff was restricted with `around`."
+  around: GraphDiffAround
   summary: String!
   "Set when retention cut the window; a small diff is then not evidence that little changed."
   covered: String

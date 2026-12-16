@@ -6,10 +6,40 @@ import (
 	"time"
 
 	"github.com/toise-dev/toise/internal/graphql/generated"
+	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/netdiff"
 )
 
-func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityType, relationType *string, limit *int) (*generated.GraphDiff, error) {
+func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityType, relationType *string, limit *int, around *string, depth *int) (*generated.GraphDiff, error) {
+	aroundStr := graphDiffString(around)
+	depthVal := 0
+	if depth != nil {
+		depthVal = *depth
+		if depthVal == 0 {
+			// an explicit 0 is out of range, not "not given"
+			depthVal = -1
+		}
+	}
+	// Validate the neighborhood inputs before anything else so bad input fails fast.
+	depthEff, err := netdiff.AroundDepth(aroundStr, depthVal)
+	if err != nil {
+		return nil, err
+	}
+	var aroundEnt model.Entity
+	var set map[model.EntityID]struct{}
+	if aroundStr != "" {
+		ent, resolveErr := netdiff.ResolveAround(r.Graph, aroundStr)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		aroundEnt = ent
+		nb, nbErr := netdiff.Neighborhood(r.Graph, ent.ID, depthEff)
+		if nbErr != nil {
+			return nil, nbErr
+		}
+		set = nb
+	}
+
 	start, end, err := r.changeWindow(nil, &from, to)
 	if err != nil {
 		return nil, err
@@ -27,9 +57,17 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 	if err != nil {
 		return nil, err
 	}
+	if aroundStr != "" {
+		ext, extErr := netdiff.ExtendByWindow(set, ents)
+		if extErr != nil {
+			return nil, extErr
+		}
+		set = ext
+	}
 	res := netdiff.Fold(ents, netdiff.Filter{
 		EntityType:   graphDiffString(entityType),
 		RelationType: graphDiffString(relationType),
+		Entities:     set,
 	}, n)
 	if fillErr := netdiff.FillValues(ctx, r.Store, &res); fillErr != nil {
 		return nil, fillErr
@@ -61,6 +99,13 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 	}
 	if w := netdiff.HorizonWarning(r.Store.PruneHorizon(), start, end.Add(-time.Nanosecond)); w != "" {
 		out.Covered = &w
+	}
+	if aroundStr != "" {
+		out.Around = &generated.GraphDiffAround{
+			Entity:           entityToGQL(aroundEnt, false),
+			Depth:            depthEff,
+			NeighborhoodSize: len(set),
+		}
 	}
 
 	for _, e := range res.EntitiesCreated {

@@ -453,11 +453,34 @@ tool recent_changes
   window_to string
 tool graph_diff
   in:
+  around string
+  depth int
   from string
   limit int
   to string
   window string
   out:
+  around object
+    depth int
+    entity object
+      asserted_by []string
+      attributes []object
+        key string
+        type string
+        value string
+      collected_by []string
+      deleted bool
+      display_name string
+      id string
+      identity []object
+        key string
+        type string
+        value string
+      identity_fingerprint string
+      label string
+      provenance string
+      type string
+    neighborhood_size int
   covered string
   entities_changed []object
     asserted_by []string

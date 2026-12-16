@@ -7,6 +7,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/netdiff"
 )
 
@@ -20,6 +21,8 @@ type GraphDiffInput struct {
 	From   string `json:"from,omitempty" jsonschema:"RFC 3339 start instant (use either window or from, not both)"`
 	To     string `json:"to,omitempty" jsonschema:"RFC 3339 end instant (default now; only valid with from)"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum items per bucket (default 50, max 200); totals always cover everything"`
+	Around string `json:"around,omitempty" jsonschema:"restrict the diff to the neighborhood of this entity, given as identity_fingerprint (preferred), identity written inline as type:key=value, or id. The neighborhood is taken in the live graph now (relations of any type, both directions, up to depth hops), plus the other ends of relations that changed in the window; an entity that was not linked within depth at any point the live graph or the window shows is not included. Totals, limits and truncated then describe the neighborhood only. Fails if the entity is not in the live graph"`
+	Depth  int    `json:"depth,omitempty" jsonschema:"hops of neighborhood when around is set: 1 to 4, default 2; an error without around"`
 }
 
 // EntityDiff is a changed entity with what changed.
@@ -42,6 +45,13 @@ type DiffTotals struct {
 	RelationsTransient int `json:"relations_transient"`
 }
 
+// GraphDiffAround echoes a neighborhood restriction when around was given.
+type GraphDiffAround struct {
+	Entity           Entity `json:"entity" jsonschema:"the entity the diff was restricted to"`
+	Depth            int    `json:"depth" jsonschema:"neighborhood depth in hops that was used"`
+	NeighborhoodSize int    `json:"neighborhood_size" jsonschema:"how many entities the neighborhood holds, including the other ends of relations that changed in the window"`
+}
+
 // GraphDiffOutput is the folded net difference between the two instants.
 type GraphDiffOutput struct {
 	Graph   GraphMeta `json:"graph" jsonschema:"what the answering graph holds and how fresh it is; read this before treating absence as fact"`
@@ -52,7 +62,8 @@ type GraphDiffOutput struct {
 	// instant lies before the prune horizon compares against a baseline rather
 	// than against reality at that instant, and a reader must not take the
 	// result as the change over the period they asked for.
-	Covered string `json:"covered,omitempty" jsonschema:"set when retention cut the asked-for window: which period this answer can actually speak for. A small diff here is NOT evidence that little changed"`
+	Covered string           `json:"covered,omitempty" jsonschema:"set when retention cut the asked-for window: which period this answer can actually speak for. A small diff here is NOT evidence that little changed"`
+	Around  *GraphDiffAround `json:"around,omitempty" jsonschema:"set when the diff was restricted with around: the resolved entity, the depth used and how many entities the neighborhood holds"`
 
 	EntitiesCreated   []Entity        `json:"entities_created,omitempty" jsonschema:"entities present at to but not at from"`
 	EntitiesDeleted   []DeletedEntity `json:"entities_deleted,omitempty" jsonschema:"entities present at from but not at to"`
@@ -81,6 +92,26 @@ type DeletedEntity struct {
 }
 
 func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in GraphDiffInput) (*mcpsdk.CallToolResult, GraphDiffOutput, error) {
+	// Validate the neighborhood inputs before anything else so bad input fails fast.
+	depthEff, err := netdiff.AroundDepth(in.Around, in.Depth)
+	if err != nil {
+		return nil, GraphDiffOutput{}, err
+	}
+	var aroundEnt model.Entity
+	var set map[model.EntityID]struct{}
+	if in.Around != "" {
+		ent, resolveErr := netdiff.ResolveAround(s.graph, in.Around)
+		if resolveErr != nil {
+			return nil, GraphDiffOutput{}, resolveErr
+		}
+		aroundEnt = ent
+		nb, nbErr := netdiff.Neighborhood(s.graph, ent.ID, depthEff)
+		if nbErr != nil {
+			return nil, GraphDiffOutput{}, nbErr
+		}
+		set = nb
+	}
+
 	from, to, err := s.diffBounds(in)
 	if err != nil {
 		return nil, GraphDiffOutput{}, err
@@ -90,12 +121,26 @@ func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in Gr
 	if err != nil {
 		return nil, GraphDiffOutput{}, err
 	}
-	res := netdiff.Fold(ents, netdiff.Filter{}, limit)
+	if in.Around != "" {
+		ext, extErr := netdiff.ExtendByWindow(set, ents)
+		if extErr != nil {
+			return nil, GraphDiffOutput{}, extErr
+		}
+		set = ext
+	}
+	res := netdiff.Fold(ents, netdiff.Filter{Entities: set}, limit)
 	if fillErr := netdiff.FillValues(ctx, s.store, &res); fillErr != nil {
 		return nil, GraphDiffOutput{}, fillErr
 	}
 
 	out := GraphDiffOutput{From: formatTime(from), To: formatTime(to)}
+	if in.Around != "" {
+		out.Around = &GraphDiffAround{
+			Entity:           entityOut(aroundEnt, false),
+			Depth:            depthEff,
+			NeighborhoodSize: len(set),
+		}
+	}
 	for _, ent := range res.EntitiesCreated {
 		out.EntitiesCreated = append(out.EntitiesCreated, entityOut(ent, false))
 	}

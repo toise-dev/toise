@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`graph_diff` can be restricted to the neighborhood of one entity.** New
+  `around` (an identity fingerprint, an inline `type:key=value` identity, or an
+  id) and `depth` (1 to 4, default 2) on `graph_diff` and `graphDiff` keep only
+  what changed around that entity, so a fleet-wide churn such as link-layer
+  neighbors on a network tenant can no longer crowd the relevant changes out of
+  the 200-per-list limit. The neighborhood is taken in the live graph now, over
+  relations of any type in both directions, plus the other ends of relations
+  that changed in the window (links removed and neighbors deleted in the window
+  stay visible). An entity that was not linked within `depth` at any point the
+  live graph or the window shows is not included. Totals, limits and
+  truncation then describe the neighborhood only, and the answer echoes the
+  resolved entity, the depth and the neighborhood size. An `around` that is not
+  in the live graph is an error.
 - **A changed attribute now shows the value it had before.** Each entity
   attribute or state change returned by `recent_changes` / `recentChanges`
   carries `changed_values` / `changedValues`, and each entry of
