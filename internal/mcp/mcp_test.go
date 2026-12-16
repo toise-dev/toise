@@ -1084,6 +1084,10 @@ func (blockingStore) ScanTimeIndex(ctx context.Context, _, _ time.Time, _ bool, 
 
 func (blockingStore) Resolve(uint64) (model.Event, bool, error) { return model.Event{}, false, nil }
 
+func (blockingStore) EntityBefore(context.Context, model.EntityID, uint64) (model.Entity, bool, error) {
+	return model.Entity{}, false, nil
+}
+
 func (blockingStore) NewestEventTime() (time.Time, bool, error) { return time.Time{}, false, nil }
 
 func (blockingStore) PruneHorizon() time.Time { return time.Time{} }

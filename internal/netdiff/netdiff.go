@@ -21,12 +21,19 @@ type Reader interface {
 	Resolve(seq uint64) (model.Event, bool, error)
 }
 
+// Entry pairs a resolved event with the sequence number of its time index
+// entry, so callers can ask for state as of just before the event.
+type Entry struct {
+	Seq   uint64
+	Event model.Event
+}
+
 // Collect streams the window oldest-first (the fold is order-sensitive) and
 // skips heartbeats from the index tag alone. The fold has always dropped
 // heartbeat-only entries as "no net difference"; resolving millions of them
 // first was the whole cost of a windowed diff at fleet scale (#351).
-func Collect(ctx context.Context, r Reader, from, to time.Time) ([]model.Event, error) {
-	var evs []model.Event
+func Collect(ctx context.Context, r Reader, from, to time.Time) ([]Entry, error) {
+	var entries []Entry
 	err := r.ScanTimeIndex(ctx, from, to, false, func(e store.TimeIndexEntry) error {
 		if e.Tagged && e.ChangeType == model.EntityUnchanged {
 			return nil
@@ -38,13 +45,22 @@ func Collect(ctx context.Context, r Reader, from, to time.Time) ([]model.Event, 
 		if !e.Tagged && ev.Entity != nil && ev.Entity.ChangeType == model.EntityUnchanged {
 			return nil
 		}
-		evs = append(evs, ev)
+		entries = append(entries, Entry{Seq: e.Seq, Event: ev})
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("reading changes: %w", err)
 	}
-	return evs, nil
+	return entries, nil
+}
+
+// Events returns the plain events of the entries, in order.
+func Events(entries []Entry) []model.Event {
+	evs := make([]model.Event, 0, len(entries))
+	for i := range entries {
+		evs = append(evs, entries[i].Event)
+	}
+	return evs
 }
 
 // Filter restricts the fold to one entity type and/or one relation type. An
@@ -63,12 +79,30 @@ type DeletedEntity struct {
 	DeleteSource model.DeleteSource
 }
 
+// ValueChange is one changed attribute of an entity. Key is the public
+// spelling of the stored key; a nil Before or After means the key was absent
+// on that side. BeforeKnown is false when the state before the change is not
+// in the log; in that case Before is nil and says nothing about whether the
+// key existed.
+type ValueChange struct {
+	Key         string
+	BeforeKnown bool
+	Before      *model.Value
+	After       *model.Value
+}
+
 // ChangedEntity is an entity present at both instants whose attributes
-// changed; ChangedKeys holds the public key spellings, sorted.
+// changed; ChangedKeys holds the public key spellings, sorted. FirstSeq is
+// the smallest sequence number among the entity's events in the window, i.e.
+// the earliest-appended one; the "before" state is the one held just before
+// it. Values is filled separately by FillValues.
 type ChangedEntity struct {
 	Entity       model.Entity
 	ChangedKeys  []string
 	StateChanged bool
+	FirstSeq     uint64
+	Values       []ValueChange
+	storedKeys   []string // changed keys in stored spelling, sorted, for FillValues
 }
 
 // Totals counts every bucket before the per-bucket limit.
@@ -106,6 +140,7 @@ type entityFold struct {
 	ent           model.Entity       // latest payload
 	deleteReason  string             // last entity.delete.reason seen (empty if none)
 	deleteSource  model.DeleteSource // author of the last delete seen (empty = unknown)
+	firstSeq      uint64             // smallest seq among the entity's events in the window, i.e. the earliest-appended one
 	seq           int                // arrival order, for stable output
 }
 
@@ -121,11 +156,12 @@ type relationFold struct {
 // Fold folds the events of a window into net lifecycle buckets. A limit <= 0
 // means no limit; when a bucket is cut, Truncated is set but Totals still
 // cover everything.
-func Fold(evs []model.Event, f Filter, limit int) Result {
+func Fold(entries []Entry, f Filter, limit int) Result {
 	var out Result
 	entities := make(map[model.EntityID]*entityFold)
 	relations := make(map[model.RelationID]*relationFold)
-	for _, ev := range evs {
+	for _, entry := range entries {
+		ev := entry.Event
 		switch {
 		case ev.Entity != nil:
 			ee := ev.Entity
@@ -137,9 +173,13 @@ func Fold(evs []model.Event, f Filter, limit int) Result {
 				ef = &entityFold{
 					createdFirst: ee.ChangeType == model.EntityCreated,
 					changedKeys:  make(map[string]struct{}),
+					firstSeq:     entry.Seq,
 					seq:          len(entities),
 				}
 				entities[ee.Entity.ID] = ef
+			}
+			if entry.Seq < ef.firstSeq {
+				ef.firstSeq = entry.Seq
 			}
 			ef.ent = ee.Entity
 			switch ee.ChangeType {
@@ -220,13 +260,19 @@ func Fold(evs []model.Event, f Filter, limit int) Result {
 		out.EntitiesTransient = append(out.EntitiesTransient, DeletedEntity{Entity: ef.ent, DeleteReason: ef.deleteReason, DeleteSource: ef.deleteSource})
 	}
 	for _, ef := range changed.folds {
-		keys := make([]string, 0, len(ef.changedKeys))
+		stored := make([]string, 0, len(ef.changedKeys))
 		for k := range ef.changedKeys {
+			stored = append(stored, k)
+		}
+		sort.Strings(stored)
+		keys := make([]string, 0, len(stored))
+		for _, k := range stored {
 			keys = append(keys, model.PublicKey(ef.ent.Type, k))
 		}
 		sort.Strings(keys)
 		out.EntitiesChanged = append(out.EntitiesChanged, ChangedEntity{
 			Entity: ef.ent, ChangedKeys: keys, StateChanged: ef.stateChanged,
+			FirstSeq: ef.firstSeq, storedKeys: stored,
 		})
 	}
 
@@ -266,6 +312,64 @@ func Fold(evs []model.Event, f Filter, limit int) Result {
 			*b.dst = append(*b.dst, rf.rel)
 		}
 	}
+	return out
+}
+
+// BeforeReader resolves an entity's full state as it was just before the
+// given sequence number.
+type BeforeReader interface {
+	EntityBefore(ctx context.Context, id model.EntityID, seq uint64) (model.Entity, bool, error)
+}
+
+// FillValues fills the Values field of every changed entity in res, in place,
+// by reading each entity's state just before its first event in the window.
+// When the earlier state is not in the log (ok false: never observed, pruned
+// by retention, or too far back), BeforeKnown is false and Before is nil for
+// every key.
+func FillValues(ctx context.Context, r BeforeReader, res *Result) error {
+	for i := range res.EntitiesChanged {
+		item := &res.EntitiesChanged[i]
+		before, ok, err := r.EntityBefore(ctx, item.Entity.ID, item.FirstSeq)
+		if err != nil {
+			return fmt.Errorf("reading state before change of %s: %w", item.Entity.ID, err)
+		}
+		var prev []model.KeyValue
+		if ok {
+			prev = before.Attributes
+		}
+		item.Values = AttributeChanges(item.Entity.Type, prev, item.Entity.Attributes, ok, item.storedKeys)
+	}
+	return nil
+}
+
+// AttributeChanges returns one ValueChange per stored key in storedKeys,
+// with values looked up by stored key in each of before and after, sorted by
+// public key. The returned pointers reference copies, not the input slices.
+// When beforeKnown is false, Before is nil for every key without looking it
+// up, and BeforeKnown records that on every entry.
+func AttributeChanges(entityType string, before, after []model.KeyValue, beforeKnown bool, storedKeys []string) []ValueChange {
+	lookup := func(attrs []model.KeyValue, key string) *model.Value {
+		for _, kv := range attrs {
+			if kv.Key == key {
+				v := kv.Value
+				return &v
+			}
+		}
+		return nil
+	}
+	out := make([]ValueChange, 0, len(storedKeys))
+	for _, sk := range storedKeys {
+		vc := ValueChange{
+			Key:         model.PublicKey(entityType, sk),
+			BeforeKnown: beforeKnown,
+			After:       lookup(after, sk),
+		}
+		if beforeKnown {
+			vc.Before = lookup(before, sk)
+		}
+		out = append(out, vc)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 

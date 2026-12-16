@@ -86,6 +86,9 @@ type EventReader interface {
 	// Resolve fetches the ones a caller keeps (#351).
 	ScanTimeIndex(ctx context.Context, start, end time.Time, newestFirst bool, fn func(store.TimeIndexEntry) error) error
 	Resolve(seq uint64) (model.Event, bool, error)
+	// EntityBefore returns the entity as recorded just before seq, backing the
+	// before values on changed attributes.
+	EntityBefore(ctx context.Context, id model.EntityID, seq uint64) (model.Entity, bool, error)
 	// NewestEventTime dates the newest event in the log — the freshness every
 	// read answer declares in its provenance block (#346).
 	NewestEventTime() (time.Time, bool, error)

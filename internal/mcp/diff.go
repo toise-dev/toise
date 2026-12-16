@@ -25,8 +25,9 @@ type GraphDiffInput struct {
 // EntityDiff is a changed entity with what changed.
 type EntityDiff struct {
 	Entity
-	ChangedKeys  []string `json:"changed_keys" jsonschema:"union of the attribute keys that changed in the window"`
-	StateChanged bool     `json:"state_changed" jsonschema:"true if a state-flagged attribute changed"`
+	ChangedKeys   []string      `json:"changed_keys" jsonschema:"union of the attribute keys that changed in the window"`
+	StateChanged  bool          `json:"state_changed" jsonschema:"true if a state-flagged attribute changed"`
+	ChangedValues []ValueChange `json:"changed_values,omitempty" jsonschema:"for each changed key, the value before the window's first change to this entity and the value at the end of the window; a key that changed and changed back appears with before equal to after"`
 }
 
 // DiffTotals counts every bucket before the per-bucket limit.
@@ -85,11 +86,14 @@ func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in Gr
 		return nil, GraphDiffOutput{}, err
 	}
 	limit := clampLimit(in.Limit)
-	evs, err := netdiff.Collect(ctx, s.store, from, to)
+	ents, err := netdiff.Collect(ctx, s.store, from, to)
 	if err != nil {
 		return nil, GraphDiffOutput{}, err
 	}
-	res := netdiff.Fold(evs, netdiff.Filter{}, limit)
+	res := netdiff.Fold(ents, netdiff.Filter{}, limit)
+	if fillErr := netdiff.FillValues(ctx, s.store, &res); fillErr != nil {
+		return nil, GraphDiffOutput{}, fillErr
+	}
 
 	out := GraphDiffOutput{From: formatTime(from), To: formatTime(to)}
 	for _, ent := range res.EntitiesCreated {
@@ -107,9 +111,10 @@ func (s *Server) graphDiff(ctx context.Context, _ *mcpsdk.CallToolRequest, in Gr
 		c := &res.EntitiesChanged[i]
 		out.EntitiesChanged = append(out.EntitiesChanged, EntityDiff{
 			Entity: entityOut(c.Entity, false), ChangedKeys: c.ChangedKeys, StateChanged: c.StateChanged,
+			ChangedValues: valueChangesOut(c.Values),
 		})
 	}
-	fp := windowFingerprintLookup(evs, graphFingerprintLookup(s.graph))
+	fp := windowFingerprintLookup(netdiff.Events(ents), graphFingerprintLookup(s.graph))
 	for _, rel := range res.RelationsAdded {
 		out.RelationsAdded = append(out.RelationsAdded, relationOut(rel, fp))
 	}

@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A changed attribute now shows the value it had before.** Each entity
+  attribute or state change returned by `recent_changes` / `recentChanges`
+  carries `changed_values` / `changedValues`, and each entry of
+  `entities_changed` in `graph_diff` / `graphDiff` carries the value before the
+  window's first change next to the value at its end. The earlier value is
+  computed from the event log at read time: no storage format change, no
+  migration. `before` is null when the key did not exist then, but only if
+  `before_known` (`beforeKnown`) is true; it is false when the earlier state
+  is no longer in the log (retention, or too far back), and `before` then says
+  nothing about whether the key existed. `after` is null when the key was
+  removed. Cost: one index read per returned change, bounded by the page
+  limit.
 - **Every event names its producer, and an as-of read says who asserted a
   thing then** (ADR 0037). Entity and relation events carry the
   `service.instance.id` of the observation that wrote them (new optional

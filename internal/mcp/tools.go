@@ -12,6 +12,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/netdiff"
 	"github.com/toise-dev/toise/internal/store"
 )
 
@@ -676,7 +677,19 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 				}
 				ev = rev
 			}
-			out.Changes = append(out.Changes, changeOut(ev, fp))
+			ch := changeOut(ev, fp)
+			if ev.Entity != nil && attributeChangeEvent(ev.Entity) {
+				prevEnt, havePrev, berr := s.store.EntityBefore(ctx, ev.Entity.Entity.ID, e.Seq)
+				if berr != nil {
+					return berr
+				}
+				var prev []model.KeyValue
+				if havePrev {
+					prev = prevEnt.Attributes
+				}
+				ch.ChangedValues = valueChangesOut(netdiff.AttributeChanges(ev.Entity.Entity.Type, prev, ev.Entity.Entity.Attributes, havePrev, ev.Entity.ChangedKeys))
+			}
+			out.Changes = append(out.Changes, ch)
 		}
 		return nil
 	})

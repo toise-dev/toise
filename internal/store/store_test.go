@@ -10,7 +10,7 @@ import (
 	"github.com/toise-dev/toise/internal/model"
 )
 
-func newTestStore(t *testing.T) *Store {
+func newTestStore(t testing.TB) *Store {
 	t.Helper()
 	s, err := Open(t.TempDir(), DefaultConfig())
 	if err != nil {

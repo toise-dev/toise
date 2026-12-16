@@ -23,14 +23,17 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 		return nil, fmt.Errorf("limit: %d is outside 1..%d; totals always count everything, so ask for at most %d per list", n, MaxPageSize, MaxPageSize)
 	}
 
-	evs, err := netdiff.Collect(ctx, r.Store, start, end)
+	ents, err := netdiff.Collect(ctx, r.Store, start, end)
 	if err != nil {
 		return nil, err
 	}
-	res := netdiff.Fold(evs, netdiff.Filter{
+	res := netdiff.Fold(ents, netdiff.Filter{
 		EntityType:   graphDiffString(entityType),
 		RelationType: graphDiffString(relationType),
 	}, n)
+	if fillErr := netdiff.FillValues(ctx, r.Store, &res); fillErr != nil {
+		return nil, fillErr
+	}
 
 	out := &generated.GraphDiff{
 		From:      start.UTC().Format(time.RFC3339Nano),
@@ -74,16 +77,17 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 			keys = []string{}
 		}
 		out.EntitiesChanged = append(out.EntitiesChanged, generated.ChangedEntity{
-			Entity:       entityToGQL(c.Entity, false),
-			ChangedKeys:  keys,
-			StateChanged: c.StateChanged,
+			Entity:        entityToGQL(c.Entity, false),
+			ChangedKeys:   keys,
+			ChangedValues: valueChangesToGQL(c.Values),
+			StateChanged:  c.StateChanged,
 		})
 	}
 	for i := range res.EntitiesTransient {
 		d := &res.EntitiesTransient[i]
 		out.EntitiesTransient = append(out.EntitiesTransient, deletedEntityToGQL(d))
 	}
-	fp := windowFingerprints(evs, graphFingerprints(r.Graph))
+	fp := windowFingerprints(netdiff.Events(ents), graphFingerprints(r.Graph))
 	for _, rel := range res.RelationsAdded {
 		out.RelationsAdded = append(out.RelationsAdded, *relationToGQL(rel, fp))
 	}
