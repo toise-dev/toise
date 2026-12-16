@@ -714,7 +714,7 @@ func (e *Engine) listRelationsTouching(id model.EntityID) []model.Relation {
 			}
 		}
 	}
-	for _, r := range append(e.graph.ListRelations("", id, ""), e.graph.ListRelations("", "", id)...) {
+	for _, r := range e.graph.RelationsTouching(id, "") {
 		if _, dup := seen[r.ID]; dup {
 			continue
 		}
