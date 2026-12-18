@@ -195,6 +195,19 @@ func TestHTTPMiddlewareOnBehalfOfRejectsInvalidValues(t *testing.T) {
 		{"newline", []string{"a\nb"}},
 		{"invalid utf-8", []string{"\xff\xfe"}},
 		{"two header values", []string{"alice", "bob"}},
+		{"token principal", []string{"token:abcd1234"}},
+		{"bare token prefix", []string{"token:"}},
+		{"oidc principal with subject", []string{"oidc:alice"}},
+		{"oidc principal", []string{"oidc"}},
+		{"unauthenticated principal", []string{"unauthenticated"}},
+		{"local principal", []string{"local"}},
+		{"comma-separated pair", []string{"a,b"}},
+		{"lone comma", []string{","}},
+		{"leading space", []string{" alice"}},
+		{"trailing space", []string{"alice "}},
+		{"whitespace only", []string{"   "}},
+		{"leading non-breaking space", []string{"\u00a0alice"}},
+		{"trailing em space", []string{"alice\u2003"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,6 +231,12 @@ func TestHTTPMiddlewareOnBehalfOfAcceptsValidValues(t *testing.T) {
 	}{
 		{"max length", strings.Repeat("x", 256)},
 		{"multi-byte utf-8", "Zoé Müller"},
+		{"contains token without prefix", "tokenizer"},
+		{"contains oidc without prefix", "oidc-bot"},
+		{"contains local as substring", "localhost"},
+		{"case differs from local", "Local"},
+		{"interior space", "alice smith"},
+		{"dotted name", "alice.smith"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

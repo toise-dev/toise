@@ -193,8 +193,10 @@ network (private datacenter segment or VPN; ADR 0014). Exposing it to other host
   portal's token. List that token in `delegating_tokens` as well (it must stay in
   the list that authenticates it) and have the portal send
   `Toise-On-Behalf-Of: <user>` with each request: the annotation author becomes
-  `<user>` (1 to 256 bytes, valid UTF-8, no control characters; anything else is a
-  400). The audit record keeps `actor` as the token principal and adds
+  `<user>` (1 to 256 bytes of valid UTF-8, with no control character, no comma, no
+  leading or trailing whitespace, and not starting with `token:` or `oidc:` nor
+  equal to `oidc`, `unauthenticated` or `local`, which are the names Toise records
+  for real credentials; anything else is a 400). The audit record keeps `actor` as the token principal and adds
   `on_behalf_of` with the person, so the trail says both who wrote it and through
   which credential. The header is refused with 403 from any other caller (a token
   not in `delegating_tokens`, an OIDC identity, or no authentication): it is never

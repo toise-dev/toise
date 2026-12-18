@@ -530,6 +530,16 @@ func tokenPrincipal(h string) string {
 	return "token:" + hex.EncodeToString(hashToken(bearer(h))[:4])
 }
 
+// reservedPrincipal reports whether v collides with a value the auth layer
+// itself may record as a principal — every literal given to WithPrincipal in
+// the code base: tokenPrincipal's "token:" prefix, "oidc"/"oidc:<subject>",
+// "unauthenticated", and "local" (set by cmd/toise-server). A future principal
+// kind must be added here.
+func reservedPrincipal(v string) bool {
+	return strings.HasPrefix(v, "token:") || strings.HasPrefix(v, "oidc:") ||
+		v == "oidc" || v == "unauthenticated" || v == "local"
+}
+
 // enabledWith reports whether the configuration represented by m — together
 // with the global token sets and the OIDC state — requires a credential.
 func (a *Authenticator) enabledWith(m *scopedSets) bool {
@@ -640,7 +650,10 @@ func (a *Authenticator) canWriteHeader(h string, m *scopedSets) bool {
 }
 
 // validateOnBehalfOf enforces the shape of a Toise-On-Behalf-Of value: 1 to
-// maxOnBehalfOfBytes bytes, valid UTF-8, no control characters.
+// maxOnBehalfOfBytes bytes, valid UTF-8, no control characters, no comma, no
+// leading or trailing whitespace (a whitespace-only value included — it is
+// never trimmed silently), and no collision with a reserved authentication
+// principal.
 func validateOnBehalfOf(v string) error {
 	if len(v) < 1 || len(v) > maxOnBehalfOfBytes {
 		return errors.New("Toise-On-Behalf-Of must be 1 to 256 bytes")
@@ -652,6 +665,19 @@ func validateOnBehalfOf(v string) error {
 		if unicode.IsControl(r) {
 			return errors.New("Toise-On-Behalf-Of must not contain control characters")
 		}
+	}
+	// HTTP may fold repeated headers into a single "a, b" value; a comma can
+	// never be a legitimate part of a single delegated user.
+	if strings.Contains(v, ",") {
+		return errors.New("Toise-On-Behalf-Of must not contain a comma")
+	}
+	first, _ := utf8.DecodeRuneInString(v)
+	last, _ := utf8.DecodeLastRuneInString(v)
+	if unicode.IsSpace(first) || unicode.IsSpace(last) {
+		return errors.New("Toise-On-Behalf-Of must not start or end with whitespace")
+	}
+	if reservedPrincipal(v) {
+		return errors.New("Toise-On-Behalf-Of must not collide with an authentication principal")
 	}
 	return nil
 }
