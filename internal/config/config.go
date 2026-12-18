@@ -200,6 +200,15 @@ type Config struct {
 	// TenantTokens stay full (both surfaces) for their tenant.
 	TenantReadTokens   []string `yaml:"tenant_read_tokens"`
 	TenantIngestTokens []string `yaml:"tenant_ingest_tokens"`
+	// DelegatingTokens are bearer tokens (plain, not "tenant:token") allowed to
+	// name the person a request acts for via the Toise-On-Behalf-Of header, so a
+	// portal relay can attribute annotations to its user. A delegating token
+	// grants no access by itself: each must also be listed in a list that
+	// authenticates it (auth_tokens, read_tokens, ingest_tokens, tenant_tokens,
+	// tenant_read_tokens, tenant_ingest_tokens), and Validate rejects one that
+	// no list holds. Secret: TOISE_DELEGATING_TOKENS (env), never a flag. Not
+	// reloadable — a restart applies it.
+	DelegatingTokens []string `yaml:"delegating_tokens"`
 	// TenantTrustMode selects how a request's tenant is decided (ADR 0028, tier-2,
 	// off by default):
 	//   "trust-header" (default) — the tenant comes from the X-Scope-OrgID header /
@@ -383,14 +392,42 @@ func (c Config) Validate() error {
 	if _, err := c.TenantNamesMap(); err != nil {
 		return err
 	}
-	if _, err := c.TenantTokensMap(); err != nil {
+	tenantTokens, err := c.TenantTokensMap()
+	if err != nil {
 		return err
 	}
-	if _, err := c.TenantReadTokensMap(); err != nil {
+	tenantReadTokens, err := c.TenantReadTokensMap()
+	if err != nil {
 		return err
 	}
-	if _, err := c.TenantIngestTokensMap(); err != nil {
+	tenantIngestTokens, err := c.TenantIngestTokensMap()
+	if err != nil {
 		return err
+	}
+	if len(c.DelegatingTokens) > 0 {
+		known := make(map[string]struct{})
+		add := func(tokens ...string) {
+			for _, t := range tokens {
+				known[t] = struct{}{}
+			}
+		}
+		add(c.AuthTokens...)
+		add(c.ReadTokens...)
+		add(c.IngestTokens...)
+		for _, tokens := range tenantTokens {
+			add(tokens...)
+		}
+		for _, tokens := range tenantReadTokens {
+			add(tokens...)
+		}
+		for _, tokens := range tenantIngestTokens {
+			add(tokens...)
+		}
+		for i, tok := range c.DelegatingTokens {
+			if _, ok := known[tok]; !ok {
+				return fmt.Errorf("delegating_tokens entry %d is not listed in any token list: a delegating token grants nothing by itself, add it to auth_tokens, read_tokens, tenant_tokens or another list that authenticates it", i+1)
+			}
+		}
 	}
 	if c.MaxTenants < 0 {
 		return fmt.Errorf("max_tenants must be >= 0 (0 = unbounded), got %d", c.MaxTenants)
@@ -599,6 +636,9 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 	}
 	if v := getenv("TOISE_TENANT_INGEST_TOKENS"); v != "" {
 		c.TenantIngestTokens = splitOrigins(v)
+	}
+	if v := getenv("TOISE_DELEGATING_TOKENS"); v != "" {
+		c.DelegatingTokens = splitOrigins(v)
 	}
 	if v := getenv("TOISE_ACCEPT_UNKNOWN_TYPES"); v != "" {
 		b, err := strconv.ParseBool(v)

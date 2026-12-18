@@ -258,6 +258,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 	}
 	authn := auth.NewWithRoles(cfg.AuthTokens, cfg.ReadTokens, cfg.IngestTokens, scopedTokens).
 		WithScopedRoleTokens(scopedRead, scopedIngest) // per-tenant RBAC (ADR 0028)
+	authn.SetDelegatingTokens(cfg.DelegatingTokens)
 	authn.SetTenantTrustMode(cfg.DeriveOnlyTenancy()) // ADR 0028 anti-spoofing; off by default
 	authn.SetIngestMTLSOnly(cfg.IngestMTLSOnly)       // #262: ingest gated by mTLS, reads by scoped token
 	if len(cfg.ProductionOverrides) > 0 {

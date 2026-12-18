@@ -17,12 +17,13 @@ import (
 
 // Event is one audited operation.
 type Event struct {
-	Time    time.Time `json:"time"`
-	Tenant  string    `json:"tenant"`
-	Surface string    `json:"surface"`          // "mcp" | "graphql"
-	Action  string    `json:"action"`           // e.g. "annotate_entity"
-	Target  string    `json:"target,omitempty"` // the affected entity id
-	Actor   string    `json:"actor,omitempty"`  // the authenticated principal that performed it
+	Time       time.Time `json:"time"`
+	Tenant     string    `json:"tenant"`
+	Surface    string    `json:"surface"`                // "mcp" | "graphql"
+	Action     string    `json:"action"`                 // e.g. "annotate_entity"
+	Target     string    `json:"target,omitempty"`       // the affected entity id
+	Actor      string    `json:"actor,omitempty"`        // the authenticated principal that performed it
+	OnBehalfOf string    `json:"on_behalf_of,omitempty"` // the person the credential acted for, when delegated
 }
 
 // Auditor appends JSON-line audit records to a sink. Safe for concurrent use.
