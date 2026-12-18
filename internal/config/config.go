@@ -80,7 +80,7 @@ type Config struct {
 	ResurrectionGrace Duration `yaml:"resurrection_grace"`
 	RetentionMaxAge   Duration `yaml:"retention_max_age"`
 	// TenantRetentionMaxAge overrides the retention bound per tenant, as
-	// "tenant:duration" pairs (e.g. "imagroupe:2160h"). An unlisted tenant keeps
+	// "tenant:duration" pairs (e.g. "globex:2160h"). An unlisted tenant keeps
 	// RetentionMaxAge; a listed tenant is pruned to its own bound even when the
 	// global one is 0/unlimited. Retention is what a multi-tenant offer prices,
 	// so it must be expressible per tenant (#350). Storage becomes a per-tenant
@@ -90,7 +90,7 @@ type Config struct {
 	// id must be the one identifier that works across every backend, and the
 	// Victoria family accepts nothing but an integer account id — so tenants are
 	// named 1, 3, 5. That is the right id and a poor label: every surface, and
-	// every LLM consumer, says "tenant 3" where a human says "imagroupe".
+	// every LLM consumer, says "tenant 3" where a human says "globex".
 	//
 	// Purely presentational, and deliberately one-way. The id stays the routing
 	// key, the on-disk directory, the allowlist entry and the audit field. A name
