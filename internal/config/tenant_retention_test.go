@@ -11,12 +11,12 @@ import (
 // bound, silently, which is the same accident class as a token pair widening
 // access.
 func TestTenantRetentionMap(t *testing.T) {
-	c := Config{TenantRetentionMaxAge: []string{"imagroupe:2160h", "acme:168h"}}
+	c := Config{TenantRetentionMaxAge: []string{"globex:2160h", "acme:168h"}}
 	m, err := c.TenantRetentionMap()
 	if err != nil {
 		t.Fatalf("valid pairs rejected: %v", err)
 	}
-	if m["imagroupe"] != 2160*time.Hour || m["acme"] != 168*time.Hour {
+	if m["globex"] != 2160*time.Hour || m["acme"] != 168*time.Hour {
 		t.Errorf("parsed map = %v", m)
 	}
 
@@ -25,14 +25,14 @@ func TestTenantRetentionMap(t *testing.T) {
 	}
 
 	for _, bad := range []string{
-		"imagroupe",           // no duration
-		"imagroupe:",          // empty duration
-		"imagroupe:soon",      // not a duration
-		"imagroupe:-24h",      // negative: use the global bound, not a pair
-		"imagroupe:0s",        // zero would silently mean "unlimited" — refuse
-		":720h",               // no tenant
-		"bad tenant:720h",     // not a canonical tenant id
-		"IMAGROUPE\ttab:720h", // sanitization must not quietly rewrite the id
+		"globex",           // no duration
+		"globex:",          // empty duration
+		"globex:soon",      // not a duration
+		"globex:-24h",      // negative: use the global bound, not a pair
+		"globex:0s",        // zero would silently mean "unlimited" — refuse
+		":720h",            // no tenant
+		"bad tenant:720h",  // not a canonical tenant id
+		"GLOBEX\ttab:720h", // sanitization must not quietly rewrite the id
 	} {
 		if _, err := (Config{TenantRetentionMaxAge: []string{bad}}).TenantRetentionMap(); err == nil {
 			t.Errorf("pair %q accepted; every malformed pair must refuse to boot", bad)
