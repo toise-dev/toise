@@ -310,6 +310,15 @@ tool entity_history
   changes []object
     change_type string
     changed_keys []string
+    changed_values []object
+      after object
+        type string
+        value string
+      before object
+        type string
+        value string
+      before_known bool
+      key string
     commit_seq uint64
     delete_reason string
     delete_source string
@@ -383,6 +392,15 @@ tool recent_changes
   changes []object
     change_type string
     changed_keys []string
+    changed_values []object
+      after object
+        type string
+        value string
+      before object
+        type string
+        value string
+      before_known bool
+      key string
     commit_seq uint64
     delete_reason string
     delete_source string
@@ -460,6 +478,15 @@ tool graph_diff
     provenance string
     type string
     changed_keys []string
+    changed_values []object
+      after object
+        type string
+        value string
+      before object
+        type string
+        value string
+      before_known bool
+      key string
     state_changed bool
   entities_created []object
     asserted_by []string

@@ -247,3 +247,44 @@ func checkEvery(ctx context.Context, n int) error {
 func timeKeyBound(eventNano int64) []byte {
 	return append([]byte(timePrefix), encodeU64(uint64(eventNano))...) // #nosec G115 -- callers reject pre-epoch instants, so the value is non-negative
 }
+
+const entityBeforeMaxSteps = 4096
+
+// EntityBefore returns the entity as recorded by the newest entity event
+// for id appended strictly before seq. ok is false when no such event is
+// within reach (never observed before, pruned, or more than
+// entityBeforeMaxSteps index rows to walk).
+func (s *Store) EntityBefore(ctx context.Context, id model.EntityID, seq uint64) (model.Entity, bool, error) {
+	prefix := append([]byte(entityPrefix), append([]byte(id), '/')...)
+	iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: entityKey(string(id), seq)})
+	if err != nil {
+		return model.Entity{}, false, fmt.Errorf("opening entity index iterator: %w", err)
+	}
+	defer func() { _ = iter.Close() }()
+
+	n := 0
+	for valid := iter.Last(); valid; valid = iter.Prev() {
+		if cerr := checkEvery(ctx, n); cerr != nil {
+			return model.Entity{}, false, cerr
+		}
+		if n >= entityBeforeMaxSteps {
+			return model.Entity{}, false, nil
+		}
+		n++
+		ev, ok, rerr := s.resolveSeq(seqFromKeySuffix(iter.Key()))
+		if rerr != nil {
+			return model.Entity{}, false, rerr
+		}
+		if !ok {
+			continue
+		}
+		if ev.Entity == nil || ev.Entity.Entity.ID != id {
+			continue
+		}
+		return ev.Entity.Entity, true, nil
+	}
+	if ierr := iter.Error(); ierr != nil {
+		return model.Entity{}, false, ierr
+	}
+	return model.Entity{}, false, nil
+}
