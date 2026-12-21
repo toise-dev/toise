@@ -39,7 +39,14 @@ func annotationOut(a annotations.Annotation) AnnotationOut {
 // overlay, NOT producer truth: they live in the per-tenant sidecar, never the
 // event log. It is the one write the read surface exposes, so it requires a
 // write-capable (full or tenant-scoped) token — a read-only token is refused.
-func (s *Server) annotateEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, in AnnotateEntityInput) (*mcpsdk.CallToolResult, AnnotateEntityOutput, error) {
+func (s *Server) annotateEntity(ctx context.Context, req *mcpsdk.CallToolRequest, in AnnotateEntityInput) (*mcpsdk.CallToolResult, AnnotateEntityOutput, error) {
+	if req != nil && req.Extra != nil && s.delegate != nil {
+		var err error
+		ctx, err = s.delegate(ctx, req.Extra.Header)
+		if err != nil {
+			return nil, AnnotateEntityOutput{}, fmt.Errorf("delegation refused: %w", err)
+		}
+	}
 	if s.ann == nil {
 		return nil, AnnotateEntityOutput{}, fmt.Errorf("annotations are not enabled on this server")
 	}

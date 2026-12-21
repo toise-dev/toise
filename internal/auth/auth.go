@@ -715,23 +715,18 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 				// With no credential configured, only a delegating bearer proves
 				// the proxy-injected delegation; anything else would let anyone
 				// forge an author.
-				if vals := r.Header.Values(OnBehalfOfHeader); len(vals) > 0 {
-					if !matchAny(hashToken(bearer(r.Header.Get("Authorization"))), a.delegating) {
+				user, code, err := a.delegation(r.Header)
+				if err != nil {
+					if code == http.StatusForbidden {
 						a.failed()
-						http.Error(w, "Toise-On-Behalf-Of is only accepted from a delegating token", http.StatusForbidden)
-						return
 					}
-					if len(vals) > 1 {
-						http.Error(w, "Toise-On-Behalf-Of must appear at most once", http.StatusBadRequest)
-						return
-					}
-					if err := validateOnBehalfOf(vals[0]); err != nil {
-						http.Error(w, err.Error(), http.StatusBadRequest)
-						return
-					}
+					http.Error(w, err.Error(), code)
+					return
+				}
+				if user != "" {
 					ctx := WithWritable(r.Context(), true)
 					ctx = WithPrincipal(ctx, "unauthenticated")
-					ctx = WithOnBehalfOf(ctx, vals[0])
+					ctx = WithOnBehalfOf(ctx, user)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -774,21 +769,16 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 				// other bearer it is refused, never silently dropped — a relay
 				// that believes it delegated would otherwise record the wrong
 				// author.
-				if vals := r.Header.Values(OnBehalfOfHeader); len(vals) > 0 {
-					if !matchAny(hashToken(bearer(h)), a.delegating) {
+				user, code, err := a.delegation(r.Header)
+				if err != nil {
+					if code == http.StatusForbidden {
 						a.failed()
-						http.Error(w, "Toise-On-Behalf-Of is only accepted from a delegating token", http.StatusForbidden)
-						return
 					}
-					if len(vals) > 1 {
-						http.Error(w, "Toise-On-Behalf-Of must appear at most once", http.StatusBadRequest)
-						return
-					}
-					if err := validateOnBehalfOf(vals[0]); err != nil {
-						http.Error(w, err.Error(), http.StatusBadRequest)
-						return
-					}
-					ctx = WithOnBehalfOf(ctx, vals[0])
+					http.Error(w, err.Error(), code)
+					return
+				}
+				if user != "" {
+					ctx = WithOnBehalfOf(ctx, user)
 				}
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
@@ -825,6 +815,51 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		})
 	}
+}
+
+// delegation applies the Toise-On-Behalf-Of rules to a header set: the bearer
+// must be a delegating token, the header may appear at most once, and its
+// value must be well-formed. Checks run in exactly that order. It returns the
+// validated on-behalf-of user, an HTTP status to reject with (0 on success),
+// and the reason for the rejection.
+func (a *Authenticator) delegation(h http.Header) (user string, code int, err error) {
+	vals := h.Values(OnBehalfOfHeader)
+	if len(vals) == 0 {
+		return "", 0, nil
+	}
+	if !matchAny(hashToken(bearer(h.Get("Authorization"))), a.delegating) {
+		return "", http.StatusForbidden, errors.New("Toise-On-Behalf-Of is only accepted from a delegating token")
+	}
+	if len(vals) > 1 {
+		return "", http.StatusBadRequest, errors.New("Toise-On-Behalf-Of must appear at most once")
+	}
+	if verr := validateOnBehalfOf(vals[0]); verr != nil {
+		return "", http.StatusBadRequest, verr
+	}
+	return vals[0], 0, nil
+}
+
+// DelegatedContext re-applies the Toise-On-Behalf-Of rules to a request
+// header set outside HTTPMiddleware. It exists because the MCP SDK runs tool
+// handlers on the session context, so the header of each tools/call request
+// must be re-read there.
+func (a *Authenticator) DelegatedContext(ctx context.Context, h http.Header) (context.Context, error) {
+	if len(h.Values(OnBehalfOfHeader)) == 0 {
+		return ctx, nil
+	}
+	user, _, err := a.delegation(h)
+	if err != nil {
+		return ctx, err
+	}
+	if !a.Enabled() {
+		ctx = WithWritable(ctx, true)
+		ctx = WithPrincipal(ctx, "unauthenticated")
+	} else if !a.validHeader(h.Get("Authorization"), surfaceRead, a.loadSets()) {
+		// Defense in depth: the middleware already authenticated the request,
+		// but this path must not trust a header it has not verified itself.
+		return ctx, errors.New("unauthorized")
+	}
+	return WithOnBehalfOf(ctx, user), nil
 }
 
 // UnaryInterceptor authenticates unary gRPC calls (the OTLP Export is unary).

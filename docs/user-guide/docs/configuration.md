@@ -201,7 +201,8 @@ network (private datacenter segment or VPN; ADR 0014). Exposing it to other host
   which credential. The header is refused with 403 from any other caller (a token
   not in `delegating_tokens`, an OIDC identity, or no authentication): it is never
   silently dropped, because a dropped header would record the portal again and
-  look like success. OIDC callers already record `oidc:<subject>`.
+  look like success. The header is read on each request, including each MCP tool
+  call, not once when the MCP session opens. OIDC callers already record `oidc:<subject>`.
   Behind a reverse proxy that authenticates people, with no token list in Toise,
   `delegating_tokens` may stand alone: the proxy injects the delegating bearer and
   `Toise-On-Behalf-Of` only for the relay's account, and strips the header for
