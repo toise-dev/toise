@@ -59,15 +59,20 @@ func publicKeys(keys []string, rename func(string) string) []string {
 
 func entityToGQL(e model.Entity, deleted bool) *generated.Entity {
 	rename := func(k string) string { return model.PublicKey(e.Type, k) }
+	var displayNameAbsentReason *string
+	if reason, declared := model.DisplayNameAbsentReason(e.Type); declared {
+		displayNameAbsentReason = &reason
+	}
 	return &generated.Entity{
-		ID:                  string(e.ID),
-		IdentityFingerprint: e.IdentityHash(),
-		DisplayName:         model.DisplayName(e),
-		Type:                model.PublicType(e.Type),
-		Identity:            attrsToGQLWith(e.Identity, rename),
-		Attributes:          attrsToGQLWith(e.Attributes, rename),
-		SchemaURL:           e.SchemaURL,
-		Deleted:             deleted,
+		ID:                      string(e.ID),
+		IdentityFingerprint:     e.IdentityHash(),
+		DisplayName:             model.DisplayName(e),
+		DisplayNameAbsentReason: displayNameAbsentReason,
+		Type:                    model.PublicType(e.Type),
+		Identity:                attrsToGQLWith(e.Identity, rename),
+		Attributes:              attrsToGQLWith(e.Attributes, rename),
+		SchemaURL:               e.SchemaURL,
+		Deleted:                 deleted,
 	}
 }
 

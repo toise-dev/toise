@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`Entity.displayNameAbsentReason` in GraphQL.** Some types deliberately
+  have no readable name (an opaque id is their only identity). The field
+  carries that declared reason, and is null for every other type, so a
+  client can tell a decision from missing data and say why instead of
+  printing the raw identity. MCP already returned it in `describe_type`.
+
 ### Fixed
 
 - **`recentChanges` and `recent_changes` name both ends of a relation whose

@@ -112,6 +112,14 @@ type Entity {
   invites the other's use (ADR 0035).
   """
   displayName: String!
+  """
+  Why this entity type deliberately has no readable display name, when the
+  convention declares that absence; null for every other type, even when
+  displayName is empty because data is missing rather than by decision. Show
+  it instead of the raw identity. It is explanatory text, never a key for
+  grouping, joining or matching; use `identityFingerprint` for that.
+  """
+  displayNameAbsentReason: String
   "Entity type, e.g. `host`, `process`, `network.interface`."
   type: String!
   "Identifying attributes — their values together identify the entity."
