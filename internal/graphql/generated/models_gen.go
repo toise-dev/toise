@@ -130,6 +130,40 @@ type ChangeConnection struct {
 	ByChangeType []ChangeTypeCount `json:"byChangeType,omitempty"`
 }
 
+type ChangeCountBucket struct {
+	Start             string `json:"start"`
+	End               string `json:"end"`
+	EntitiesCreated   int    `json:"entitiesCreated"`
+	EntitiesDeleted   int    `json:"entitiesDeleted"`
+	EntitiesChanged   int    `json:"entitiesChanged"`
+	EntitiesRecreated int    `json:"entitiesRecreated"`
+	RelationsAdded    int    `json:"relationsAdded"`
+	RelationsRemoved  int    `json:"relationsRemoved"`
+	RelationsChanged  int    `json:"relationsChanged"`
+}
+
+type ChangeCountTotals struct {
+	EntitiesCreated   int `json:"entitiesCreated"`
+	EntitiesDeleted   int `json:"entitiesDeleted"`
+	EntitiesChanged   int `json:"entitiesChanged"`
+	EntitiesRecreated int `json:"entitiesRecreated"`
+	RelationsAdded    int `json:"relationsAdded"`
+	RelationsRemoved  int `json:"relationsRemoved"`
+	RelationsChanged  int `json:"relationsChanged"`
+}
+
+type ChangeCounts struct {
+	From            string              `json:"from"`
+	To              string              `json:"to"`
+	Step            string              `json:"step"`
+	Covered         *string             `json:"covered,omitempty"`
+	Buckets         []ChangeCountBucket `json:"buckets"`
+	Totals          *ChangeCountTotals  `json:"totals"`
+	DeleteSources   []DeleteSourceCount `json:"deleteSources"`
+	Scopes          []ScopeChangeCounts `json:"scopes"`
+	ScopesTruncated bool                `json:"scopesTruncated"`
+}
+
 type ChangeEdge struct {
 	Cursor string       `json:"cursor"`
 	Node   *ChangeEvent `json:"node"`
@@ -249,6 +283,11 @@ type ChangedEntity struct {
 	Entity       *Entity  `json:"entity"`
 	ChangedKeys  []string `json:"changedKeys"`
 	StateChanged bool     `json:"stateChanged"`
+}
+
+type DeleteSourceCount struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
 }
 
 // An entity that is gone at `to`; who removed it is recorded but never implies a human acted.
@@ -645,6 +684,11 @@ type SameAsLink struct {
 	Confidence float64 `json:"confidence"`
 	// The evidence given for the belief, e.g. `hyperv-kvp` (may be empty).
 	Basis string `json:"basis"`
+}
+
+type ScopeChangeCounts struct {
+	Scope  string             `json:"scope"`
+	Totals *ChangeCountTotals `json:"totals"`
 }
 
 type Subscription struct {

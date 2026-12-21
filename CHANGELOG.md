@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Change counts per time step, in GraphQL (`changeCounts`) and MCP
+  (`change_counts`).** One pass over the window returns, per bucket of
+  `step` (at least 1m, at most 1000 buckets), the entities created,
+  deleted, changed and recreated and the relations added, removed and
+  changed, with window totals, the deletions split by `delete_source`, and
+  optionally the same totals per instrumentation scope. `entitiesRecreated`
+  counts creations whose identity was deleted earlier in the window: a
+  producer deleting and re-creating the same thing. Events are bucketed by
+  event time, the producer's observation instant, like `graphDiff`; `covered`
+  says when retention cut the window. A changes histogram or a per-producer
+  churn alert no longer has to page `recentChanges` and re-read every event.
 - **Every event names its producer, and an as-of read says who asserted a
   thing then** (ADR 0037). Entity and relation events carry the
   `service.instance.id` of the observation that wrote them (new optional

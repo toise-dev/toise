@@ -40,6 +40,7 @@ curl -s http://127.0.0.1:8080/graphql \
 | `recentChanges(window = "1h", includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | changes across all entities within a window; heartbeats excluded by default |
 | `groupSummary(key!, inherit = true, includeTypes, excludeTypes, asOf)` | `GroupSummary!` | entities counted per value of one attribute key, with relations within and between groups (see [Grouping](#grouping-the-graph-by-an-attribute)) |
 | `graphDiff(from!, to, entityType, relationType, limit = 50)` | `GraphDiff!` | the folded net difference between two instants: created, deleted, changed and transient entities and relations |
+| `changeCounts(from!, to, step!, scope, entityType, relationType, groupByScope = false)` | `ChangeCounts!` | counts of change events per time step (1m minimum, 1000 buckets maximum): created, deleted, changed, recreated entities and added, removed, changed relations, with totals, the deletions by `deleteSource` and optional per-scope totals |
 | `canonical(id!, asOf)` | `CanonicalGroup` | what is believed to be the same real thing as this entity (null if nothing is) |
 
 ### Subscriptions

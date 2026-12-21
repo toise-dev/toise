@@ -29,6 +29,7 @@ var toolContract = []struct {
 	{"entity_history", EntityHistoryInput{}, EntityHistoryOutput{}},
 	{"recent_changes", RecentChangesInput{}, RecentChangesOutput{}},
 	{"graph_diff", GraphDiffInput{}, GraphDiffOutput{}},
+	{"change_counts", ChangeCountsInput{}, ChangeCountsOutput{}},
 	{"describe_type", DescribeTypeInput{}, DescribeTypeOutput{}},
 	{"telemetry_keys", TelemetryKeysInput{}, TelemetryKeysOutput{}},
 	{"describe_schema", DescribeSchemaInput{}, DescribeSchemaOutput{}},

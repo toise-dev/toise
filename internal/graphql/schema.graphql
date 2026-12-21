@@ -807,6 +807,30 @@ type Query {
   graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
 
   """
+  Event counts per fixed `step` bucket over the window from `from` up to but not including
+  `to` (RFC 3339 instants; `to` defaults to now). Each event lands in the
+  bucket containing its event time — the instant the producer observed the
+  change, the same instants `graphDiff` and `recentChanges` window on — not
+  when the fact became true and not when it was ingested; heartbeats are
+  excluded. `entitiesRecreated` counts `entity.created` events whose
+  identity had an `entity.deleted` earlier in the window (a producer
+  deleting and re-creating the same thing); it is a subset of
+  `entitiesCreated`, not extra events. `entityType` keeps only entity
+  events of that type and `relationType` only relation events of that
+  type; neither filters the other kind. `scope` is an exact
+  instrumentation-scope match. `groupByScope` additionally breaks the
+  totals down per scope (at most 50 scopes; `scopesTruncated` says the
+  list was cut). `step` must be at least 1m and the window must fit in
+  1000 buckets; asking for more is an error. `deleteSources` always has
+  four rows (producer, liveness_expiry, cascade, other) and never means a
+  human deleted anything. `covered` is set when retention cut the window;
+  in that case a small count is not evidence that little happened.
+  Counting is a single pass over the window events, so a very wide window
+  is slow.
+  """
+  changeCounts(from: String!, to: String, step: String!, scope: String, entityType: String, relationType: String, groupByScope: Boolean = false): ChangeCounts!
+
+  """
   One row per producer (its service.instance.id) and collection scope that
   has spoken to this tenant, with when Toise last heard it. The time is
   Toise's clock, not the producer's. A producer that sends only changes plus
@@ -938,6 +962,50 @@ type GraphDiffTotals {
   relationsRemoved: Int!
   relationsChanged: Int!
   relationsTransient: Int!
+}
+
+type ChangeCounts {
+  from: String!
+  to: String!
+  step: String!
+  covered: String
+  buckets: [ChangeCountBucket!]!
+  totals: ChangeCountTotals!
+  deleteSources: [DeleteSourceCount!]!
+  scopes: [ScopeChangeCounts!]!
+  scopesTruncated: Boolean!
+}
+
+type ChangeCountBucket {
+  start: String!
+  end: String!
+  entitiesCreated: Int!
+  entitiesDeleted: Int!
+  entitiesChanged: Int!
+  entitiesRecreated: Int!
+  relationsAdded: Int!
+  relationsRemoved: Int!
+  relationsChanged: Int!
+}
+
+type ChangeCountTotals {
+  entitiesCreated: Int!
+  entitiesDeleted: Int!
+  entitiesChanged: Int!
+  entitiesRecreated: Int!
+  relationsAdded: Int!
+  relationsRemoved: Int!
+  relationsChanged: Int!
+}
+
+type ScopeChangeCounts {
+  scope: String!
+  totals: ChangeCountTotals!
+}
+
+type DeleteSourceCount {
+  source: String!
+  count: Int!
 }
 
 "An entity that is gone at `to`; who removed it is recorded but never implies a human acted."

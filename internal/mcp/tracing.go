@@ -22,6 +22,7 @@ var knownTools = map[string]bool{
 	"impact_of":       true,
 	"recent_changes":  true,
 	"graph_diff":      true,
+	"change_counts":   true,
 	"entity_history":  true,
 	"describe_schema": true,
 	"describe_type":   true,
