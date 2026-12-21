@@ -389,6 +389,28 @@ func (s *Server) register(srv *mcpsdk.Server) {
 	}, observe(s, "graph_diff", s.graphDiff))
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name: "change_counts",
+		Description: "Count change events per time step over a window: entities created, deleted, " +
+			"changed and recreated, relations added, removed and changed, bucketed into equal " +
+			"steps. This is the SHAPE of change over time - how many, per step, per scope - not " +
+			"the items: use recent_changes to list individual events and graph_diff for the net " +
+			"difference between two instants. Use it to draw a changes histogram, or to spot a " +
+			"producer churning: entities_recreated counts entity.created events whose identity " +
+			"was deleted earlier in the same window (a subset of entities_created), so a high " +
+			"value for one scope means that collector deletes and re-creates the same things. " +
+			"Read delete_sources before saying why things vanished: it attributes deletions to " +
+			"the producer, liveness_expiry (missed heartbeat), cascade or other - it never " +
+			"means a human deleted anything. Buckets are keyed by event_time, the producer's " +
+			"observation instant (the same windowing as graph_diff and recent_changes), not " +
+			"when the fact became true and not ingestion time; heartbeats are excluded. When " +
+			"covered reports that retention cut the window, a small count is NOT evidence that " +
+			"little happened. Bounds: step >= 1m, 1..1000 buckets, to > from. Filters: scope " +
+			"(exact instrumentation-scope match), entity_type (entity events only), " +
+			"relation_type (relation events only), group_by_scope (per-scope totals, at most " +
+			"50 scopes).",
+	}, observe(s, "change_counts", s.changeCounts))
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "change_digest",
 		Description: "What changed in the short window (15m to 1h) before an instant — an alert's start or a question's time — " +
 			"folded into readable groups (type of change, kind of thing, keys, collector), newest first, each with an exact count, " +

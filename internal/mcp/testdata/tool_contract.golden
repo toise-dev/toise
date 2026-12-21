@@ -627,6 +627,60 @@ tool graph_diff
     relations_removed int
     relations_transient int
   truncated bool
+tool change_counts
+  in:
+  entity_type string
+  from string
+  group_by_scope bool
+  relation_type string
+  scope string
+  step string
+  to string
+  out:
+  buckets []object
+    end string
+    entities_changed int
+    entities_created int
+    entities_deleted int
+    entities_recreated int
+    relations_added int
+    relations_changed int
+    relations_removed int
+    start string
+  covered string
+  delete_sources []object
+    count int
+    source string
+  from string
+  graph object
+    as_of string
+    entities int
+    newest_event string
+    oldest_answerable string
+    relations int
+    tenant string
+    tenant_name string
+  scopes []object
+    scope string
+    totals object
+      entities_changed int
+      entities_created int
+      entities_deleted int
+      entities_recreated int
+      relations_added int
+      relations_changed int
+      relations_removed int
+  scopes_truncated bool
+  step string
+  to string
+  totals object
+    entities_changed int
+    entities_created int
+    entities_deleted int
+    entities_recreated int
+    relations_added int
+    relations_changed int
+    relations_removed int
 tool describe_type
   in:
   as_of string
