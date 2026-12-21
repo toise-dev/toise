@@ -313,6 +313,11 @@ func (s *Server) register(srv *mcpsdk.Server) {
 	}, observe(s, "find_entities", s.findEntities))
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        "search_entities",
+		Description: searchEntitiesDescription,
+	}, observe(s, "search_entities", s.searchEntities))
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "get_entity",
 		Description: "Fetch a single entity by its logical id, with all of its identifying " +
 			"and descriptive attributes. Use the id returned by find_entities, get_neighbors, " +

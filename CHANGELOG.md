@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Text search over the live graph.** GraphQL `searchEntities` and MCP
+  `search_entities` expose the same function: a bounded, ranked,
+  case-insensitive match of free text against the display names, identity
+  values and identity fingerprint prefixes of the tenant's live entities.
+  - Live graph only, and deliberately no as-of variant: a past-instant
+    search would replay the whole event log per keystroke; this is one
+    linear in-memory pass over the live entities.
+  - Text is 2 to 128 characters, first/limit is 1 to 50 (default 20);
+    results are ranked exact before prefix before substring, and
+    matchedOn/matched_on names the field that matched.
+  - Descriptive attributes are not searched: `find_entities` remains the
+    tool for exact attribute filters and type enumeration, and
+    `describe_schema` for type names.
 - **Every event names its producer, and an as-of read says who asserted a
   thing then** (ADR 0037). Entity and relation events carry the
   `service.instance.id` of the observation that wrote them (new optional
