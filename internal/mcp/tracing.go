@@ -16,6 +16,7 @@ import (
 // TestKnownToolsMatchRegistered verifies this.
 var knownTools = map[string]bool{
 	"find_entities":   true,
+	"search_entities": true,
 	"get_entity":      true,
 	"get_neighbors":   true,
 	"find_path":       true,

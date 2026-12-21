@@ -22,6 +22,7 @@ var toolContract = []struct {
 	in, out any
 }{
 	{"find_entities", FindEntitiesInput{}, FindEntitiesOutput{}},
+	{"search_entities", SearchEntitiesInput{}, SearchEntitiesOutput{}},
 	{"get_entity", GetEntityInput{}, GetEntityOutput{}},
 	{"get_neighbors", GetNeighborsInput{}, GetNeighborsOutput{}},
 	{"find_path", FindPathInput{}, FindPathOutput{}},

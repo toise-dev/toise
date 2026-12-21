@@ -429,6 +429,26 @@ type EntityGroup struct {
 	InternalRelations int `json:"internalRelations"`
 }
 
+// Result of a text search over the live entity graph.
+type EntitySearch struct {
+	// Matching entities, best rank first, cut short by the first argument.
+	Hits []EntitySearchHit `json:"hits"`
+	// Total number of matches, before the limit was applied.
+	Total int `json:"total"`
+	// True when hits was cut short by the first argument; there is no paging — narrow the text or pass types.
+	Truncated bool `json:"truncated"`
+}
+
+// One entity matched by a text search.
+type EntitySearchHit struct {
+	// The matched entity.
+	Entity *Entity `json:"entity"`
+	// The field that matched: display_name, an identity key's public name, or identity_fingerprint.
+	MatchedOn string `json:"matchedOn"`
+	// 0 exact match, 1 prefix, 2 substring.
+	Rank int `json:"rank"`
+}
+
 // Net difference between the graph at two instants.
 type GraphDiff struct {
 	From    string `json:"from"`
