@@ -9,6 +9,11 @@
 // token (ingest_tokens) only on OTLP ingest — least privilege for a producer
 // that should never read, or a dashboard that should never write (0.7.0).
 //
+// A delegating token may additionally name the user it acts for with the
+// Toise-On-Behalf-Of header, for a portal relay that holds one static bearer
+// for many people. The header is honored only for such a token and refused
+// everywhere else, so an ordinary bearer can never forge an author.
+//
 // Ingest and read auth are decoupled (#262): in ingest-mTLS-only mode the OTLP
 // surface is authenticated by mutual TLS and requires no bearer, while the read
 // surfaces (GraphQL, MCP) still require their per-client scoped tokens or OIDC.
@@ -23,6 +28,8 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -31,6 +38,12 @@ import (
 
 	"github.com/toise-dev/toise/internal/tenant"
 )
+
+// OnBehalfOfHeader names the request header a delegating token uses to name the
+// user it acts for.
+const OnBehalfOfHeader = "Toise-On-Behalf-Of"
+
+const maxOnBehalfOfBytes = 256
 
 // ctxKey is the private type for context values this package sets.
 type ctxKey int
@@ -43,6 +56,7 @@ const (
 	// reads it so the tenant router routes to the claim's tenant.
 	resolvedTenantKey
 	principalKey
+	onBehalfOfKey
 )
 
 // OIDCVerifier verifies an OIDC/JWT bearer on the read surfaces and returns the
@@ -69,6 +83,26 @@ func WithPrincipal(ctx context.Context, principal string) context.Context {
 func Principal(ctx context.Context) string {
 	v, _ := ctx.Value(principalKey).(string)
 	return v
+}
+
+// WithOnBehalfOf records the user a delegating token named as the author.
+func WithOnBehalfOf(ctx context.Context, user string) context.Context {
+	return context.WithValue(ctx, onBehalfOfKey, user)
+}
+
+// OnBehalfOf returns the user a delegating token named, or "" if none was.
+func OnBehalfOf(ctx context.Context) string {
+	v, _ := ctx.Value(onBehalfOfKey).(string)
+	return v
+}
+
+// Author returns the identity a write should be attributed to: the delegated
+// user when one was accepted, else the authenticated principal.
+func Author(ctx context.Context) string {
+	if user := OnBehalfOf(ctx); user != "" {
+		return user
+	}
+	return Principal(ctx)
 }
 
 // CanWrite reports whether the caller in ctx may perform a write (e.g. annotate
@@ -112,6 +146,10 @@ type Authenticator struct {
 	tokens       [][]byte // global, both surfaces, every tenant
 	readTokens   [][]byte // global, read surface only
 	ingestTokens [][]byte // global, ingest surface only
+	// delegating holds the hashes of tokens whose bearer may name the user it
+	// acts for via the Toise-On-Behalf-Of header. It grants no access by
+	// itself; the bearer must also be a valid token for the surface.
+	delegating [][]byte
 	// sets holds the three tenant-scoped maps behind an atomic pointer so they
 	// can be replaced wholesale at runtime (ReloadScopedTokens) without a
 	// request ever seeing half of the swap. loadSets never returns nil.
@@ -175,6 +213,18 @@ func (a *Authenticator) loadSets() *scopedSets {
 // none, and rejects the token for a tenant it never asked about. Set before
 // serving; not synchronized against concurrent use.
 func (a *Authenticator) SetTenantExemptPaths(paths map[string]bool) { a.tenantExempt = paths }
+
+// SetDelegatingTokens marks tokens whose bearer may name the user it acts for
+// via the Toise-On-Behalf-Of header. A delegating token grants no access by
+// itself: when auth is on it must also be configured as a full, read, or
+// tenant-scoped token, and the header is refused for every other bearer; when
+// auth is off it alone proves the delegation and grants nothing else — except
+// that a call carrying a valid delegation header may write, since it names a
+// person. Returns a for chaining; set before serving, like SetOIDC.
+func (a *Authenticator) SetDelegatingTokens(tokens []string) *Authenticator {
+	a.delegating = toBytes(tokens)
+	return a
+}
 
 // SetOIDC attaches an OIDC verifier for the read surfaces (ADR 0028); returns a
 // for chaining. nil (the default) leaves OIDC off. Set before serving.
@@ -482,6 +532,16 @@ func tokenPrincipal(h string) string {
 	return "token:" + hex.EncodeToString(hashToken(bearer(h))[:4])
 }
 
+// reservedPrincipal reports whether v collides with a value the auth layer
+// itself may record as a principal — every literal given to WithPrincipal in
+// the code base: tokenPrincipal's "token:" prefix, "oidc"/"oidc:<subject>",
+// "unauthenticated", and "local" (set by cmd/toise-server). A future principal
+// kind must be added here.
+func reservedPrincipal(v string) bool {
+	return strings.HasPrefix(v, "token:") || strings.HasPrefix(v, "oidc:") ||
+		v == "oidc" || v == "unauthenticated" || v == "local"
+}
+
 // enabledWith reports whether the configuration represented by m — together
 // with the global token sets and the OIDC state — requires a credential.
 func (a *Authenticator) enabledWith(m *scopedSets) bool {
@@ -591,6 +651,39 @@ func (a *Authenticator) canWriteHeader(h string, m *scopedSets) bool {
 	return false
 }
 
+// validateOnBehalfOf enforces the shape of a Toise-On-Behalf-Of value: 1 to
+// maxOnBehalfOfBytes bytes, valid UTF-8, no control characters, no comma, no
+// leading or trailing whitespace (a whitespace-only value included — it is
+// never trimmed silently), and no collision with a reserved authentication
+// principal.
+func validateOnBehalfOf(v string) error {
+	if len(v) < 1 || len(v) > maxOnBehalfOfBytes {
+		return errors.New("Toise-On-Behalf-Of must be 1 to 256 bytes")
+	}
+	if !utf8.ValidString(v) {
+		return errors.New("Toise-On-Behalf-Of must be valid UTF-8")
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return errors.New("Toise-On-Behalf-Of must not contain control characters")
+		}
+	}
+	// HTTP may fold repeated headers into a single "a, b" value; a comma can
+	// never be a legitimate part of a single delegated user.
+	if strings.Contains(v, ",") {
+		return errors.New("Toise-On-Behalf-Of must not contain a comma")
+	}
+	first, _ := utf8.DecodeRuneInString(v)
+	last, _ := utf8.DecodeLastRuneInString(v)
+	if unicode.IsSpace(first) || unicode.IsSpace(last) {
+		return errors.New("Toise-On-Behalf-Of must not start or end with whitespace")
+	}
+	if reservedPrincipal(v) {
+		return errors.New("Toise-On-Behalf-Of must not collide with an authentication principal")
+	}
+	return nil
+}
+
 // AllowedForTenantGRPC reports whether the bearer carried in ctx's gRPC metadata
 // may ingest into tenantID. With auth disabled it always allows. The ingest
 // receiver calls it per resolved tenant — including the per-ResourceLogs
@@ -619,6 +712,24 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 		if !a.Enabled() {
 			writable := a.UnauthenticatedWritesAllowed()
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// With no credential configured, only a delegating bearer proves
+				// the proxy-injected delegation; anything else would let anyone
+				// forge an author.
+				user, code, err := a.delegation(r.Header)
+				if err != nil {
+					if code == http.StatusForbidden {
+						a.failed()
+					}
+					http.Error(w, err.Error(), code)
+					return
+				}
+				if user != "" {
+					ctx := WithWritable(r.Context(), true)
+					ctx = WithPrincipal(ctx, "unauthenticated")
+					ctx = WithOnBehalfOf(ctx, user)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
 				ctx := WithWritable(r.Context(), writable)
 				ctx = WithPrincipal(ctx, "unauthenticated")
 				next.ServeHTTP(w, r.WithContext(ctx))
@@ -654,6 +765,21 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 						ctx = context.WithValue(ctx, resolvedTenantKey, id)
 					}
 				}
+				// The header is honored only for a delegating token; for any
+				// other bearer it is refused, never silently dropped — a relay
+				// that believes it delegated would otherwise record the wrong
+				// author.
+				user, code, err := a.delegation(r.Header)
+				if err != nil {
+					if code == http.StatusForbidden {
+						a.failed()
+					}
+					http.Error(w, err.Error(), code)
+					return
+				}
+				if user != "" {
+					ctx = WithOnBehalfOf(ctx, user)
+				}
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -666,6 +792,11 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 					if role == "ingest" {
 						a.failed()
 						http.Error(w, "token not authorized for this tenant", http.StatusForbidden)
+						return
+					}
+					if len(r.Header.Values(OnBehalfOfHeader)) > 0 {
+						a.failed()
+						http.Error(w, "Toise-On-Behalf-Of is only accepted from a delegating token", http.StatusForbidden)
 						return
 					}
 					ctx := context.WithValue(r.Context(), resolvedTenantKey, tID)
@@ -684,6 +815,86 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 		})
 	}
+}
+
+// delegation applies the Toise-On-Behalf-Of rules to a header set: the bearer
+// must be a delegating token, the header may appear at most once, and its
+// value must be well-formed. Checks run in exactly that order. It returns the
+// validated on-behalf-of user, an HTTP status to reject with (0 on success),
+// and the reason for the rejection.
+func (a *Authenticator) delegation(h http.Header) (user string, code int, err error) {
+	vals := h.Values(OnBehalfOfHeader)
+	if len(vals) == 0 {
+		return "", 0, nil
+	}
+	if !matchAny(hashToken(bearer(h.Get("Authorization"))), a.delegating) {
+		return "", http.StatusForbidden, errors.New("Toise-On-Behalf-Of is only accepted from a delegating token")
+	}
+	if len(vals) > 1 {
+		return "", http.StatusBadRequest, errors.New("Toise-On-Behalf-Of must appear at most once")
+	}
+	if verr := validateOnBehalfOf(vals[0]); verr != nil {
+		return "", http.StatusBadRequest, verr
+	}
+	return vals[0], 0, nil
+}
+
+// DelegatedContext re-applies the Toise-On-Behalf-Of rules to a request
+// header set outside HTTPMiddleware. It exists because the MCP SDK runs tool
+// handlers on the session context, so the header of each tools/call request
+// must be re-read there. The session context is derived from the initialize
+// request and may still carry delegation, writability, and a principal from
+// that request's token, so none of them may be inherited: the write
+// credential is always recomputed from this call's Authorization header,
+// never taken from the session, and an absent header clears any delegation
+// left over from the session.
+func (a *Authenticator) DelegatedContext(ctx context.Context, h http.Header) (context.Context, error) {
+	if a.Enabled() {
+		// Recompute the write credential from this call's bearer, whether
+		// or not a delegation header is present: the session context may
+		// carry the initialize request's writable flag and principal, and a
+		// read-only credential on this call must not inherit them.
+		// Per-tenant authorization is not repeated here because the MCP
+		// handler is built per tenant stack and HTTPMiddleware already
+		// refused, on this same POST, a token not allowed for the tenant.
+		callAuth := h.Get("Authorization")
+		m := a.loadSets()
+		switch {
+		case a.validHeader(callAuth, surfaceRead, m):
+			ctx = WithWritable(ctx, a.canWriteHeader(callAuth, m))
+			ctx = WithPrincipal(ctx, tokenPrincipal(callAuth))
+		case a.oidc != nil:
+			_, role, subject, ok := a.oidc.Verify(ctx, bearer(callAuth))
+			if !ok || role == "ingest" {
+				return ctx, errors.New("unauthorized")
+			}
+			ctx = WithWritable(ctx, role == "full")
+			principal := "oidc"
+			if subject != "" {
+				principal = "oidc:" + subject
+			}
+			ctx = WithPrincipal(ctx, principal)
+		default:
+			return ctx, errors.New("unauthorized")
+		}
+	}
+	if len(h.Values(OnBehalfOfHeader)) == 0 {
+		ctx = WithOnBehalfOf(ctx, "")
+		if !a.Enabled() {
+			ctx = WithWritable(ctx, a.UnauthenticatedWritesAllowed())
+			ctx = WithPrincipal(ctx, "unauthenticated")
+		}
+		return ctx, nil
+	}
+	user, _, err := a.delegation(h)
+	if err != nil {
+		return ctx, err
+	}
+	if !a.Enabled() {
+		ctx = WithWritable(ctx, true)
+		ctx = WithPrincipal(ctx, "unauthenticated")
+	}
+	return WithOnBehalfOf(ctx, user), nil
 }
 
 // UnaryInterceptor authenticates unary gRPC calls (the OTLP Export is unary).

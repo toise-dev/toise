@@ -157,6 +157,7 @@ type Server struct {
 	conflicts  ProducerConflicts  // shared-identity lookup; nil omits the producer_conflict block
 	contested  ContestedNames     // alternating display-name lookup; nil omits the contested_name block
 	hostClaims HostClaims         // host identity claims; nil omits the host_claim block
+	delegate   func(context.Context, http.Header) (context.Context, error)
 }
 
 // defaultIdentityThreshold is the same_as confidence at or above which an alias
@@ -187,6 +188,17 @@ func (s *Server) SetTenant(id string) *Server {
 // never a substitute: nothing resolves a name back to a tenant.
 func (s *Server) SetTenantName(name string) *Server {
 	s.tenantName = name
+	return s
+}
+
+// SetDelegation installs an optional per-request delegation hook.
+//
+// Over Streamable HTTP, tool handlers run on the session context built at
+// initialize time, so the delegated person named on each tools/call request
+// must be re-derived from that request's headers (req.Extra.Header). Passing
+// nil disables delegation.
+func (s *Server) SetDelegation(fn func(context.Context, http.Header) (context.Context, error)) *Server {
+	s.delegate = fn
 	return s
 }
 
