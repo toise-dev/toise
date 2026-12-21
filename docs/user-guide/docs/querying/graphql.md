@@ -35,6 +35,7 @@ curl -s http://127.0.0.1:8080/graphql \
 | --- | --- | --- |
 | `entity(id: ID!)` | `Entity` | one entity by its logical id (null if unknown) |
 | `entities(filter, first = 50, after)` | `EntityConnection!` | current entities, **oldest-first** (ascending ULID), paginated |
+| `searchEntities(text!, types, first = 20)` | `EntitySearch!` | find live entities from a fragment of text: display name, identity values, or an identity fingerprint prefix; case-insensitive, ranked exact > prefix > substring, with `total` and `truncated`; text 2 to 128 characters, `first` 1 to 50; live graph only |
 | `relations(filter, first = 50, after)` | `RelationConnection!` | current relations, paginated |
 | `entityHistory(id!, since, until, asKnownAt, includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | one entity's change timeline (bi-temporal); heartbeats excluded by default |
 | `recentChanges(window = "1h", includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | changes across all entities within a window; heartbeats excluded by default |
