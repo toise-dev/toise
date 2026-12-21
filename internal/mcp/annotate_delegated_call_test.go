@@ -19,10 +19,12 @@ import (
 )
 
 // authRT authenticates every request but attaches the delegation header only
-// to tools/call requests, so initialize never carries delegation.
+// to the requests it is configured for, so delegation can be present on
+// initialize, on tools/call, or both, independently.
 type authRT struct {
-	token  string
-	person string // empty: never send Toise-On-Behalf-Of
+	token      string
+	person     string // empty: never send Toise-On-Behalf-Of on tools/call
+	initPerson string // empty: never send Toise-On-Behalf-Of on initialize
 }
 
 func (rt *authRT) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -43,13 +45,18 @@ func (rt *authRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	var env struct {
 		Method string `json:"method"`
 	}
-	if rt.person != "" && json.Unmarshal(body, &env) == nil && env.Method == "tools/call" {
-		clone.Header.Set("Toise-On-Behalf-Of", rt.person)
+	if json.Unmarshal(body, &env) == nil {
+		switch {
+		case rt.person != "" && env.Method == "tools/call":
+			clone.Header.Set("Toise-On-Behalf-Of", rt.person)
+		case rt.initPerson != "" && env.Method == "initialize":
+			clone.Header.Set("Toise-On-Behalf-Of", rt.initPerson)
+		}
 	}
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
-func runDelegatedCall(t *testing.T, a *auth.Authenticator, token, person string) (*mcpsdk.CallToolResult, string, error) {
+func runDelegatedCall(t *testing.T, a *auth.Authenticator, token, person, initPerson string) (*mcpsdk.CallToolResult, string, error) {
 	t.Helper()
 
 	s := newTestServer()
@@ -72,8 +79,12 @@ func runDelegatedCall(t *testing.T, a *auth.Authenticator, token, person string)
 
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "delegated-call-test", Version: "0"}, nil)
 	sess, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint:   srv.URL,
-		HTTPClient: &http.Client{Transport: &authRT{token: token, person: person}},
+		Endpoint: srv.URL,
+		HTTPClient: &http.Client{Transport: &authRT{
+			token:      token,
+			person:     person,
+			initPerson: initPerson,
+		}},
 	}, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
@@ -116,7 +127,7 @@ func resultText(res *mcpsdk.CallToolResult) string {
 
 func TestAnnotateEntityDelegatedAuthOn(t *testing.T) {
 	a := delegatingAuth()
-	res, auditOut, err := runDelegatedCall(t, a, "relay-full", "alice")
+	res, auditOut, err := runDelegatedCall(t, a, "relay-full", "alice", "")
 	if err != nil {
 		t.Fatalf("call tool: %v", err)
 	}
@@ -141,7 +152,7 @@ func TestAnnotateEntityDelegatedAuthOff(t *testing.T) {
 	}
 
 	t.Run("delegating token with person header", func(t *testing.T) {
-		res, auditOut, err := runDelegatedCall(t, newAuth(), "relay-off", "alice")
+		res, auditOut, err := runDelegatedCall(t, newAuth(), "relay-off", "alice", "")
 		if err != nil {
 			t.Fatalf("call tool: %v", err)
 		}
@@ -160,7 +171,7 @@ func TestAnnotateEntityDelegatedAuthOff(t *testing.T) {
 	})
 
 	t.Run("no person header", func(t *testing.T) {
-		res, auditOut, err := runDelegatedCall(t, newAuth(), "relay-off", "")
+		res, auditOut, err := runDelegatedCall(t, newAuth(), "relay-off", "", "")
 		if err != nil {
 			t.Fatalf("call tool: %v", err)
 		}
@@ -178,11 +189,52 @@ func TestAnnotateEntityDelegatedAuthOff(t *testing.T) {
 
 func TestAnnotateEntityDelegatedNonDelegatingToken(t *testing.T) {
 	a := delegatingAuth()
-	res, auditOut, err := runDelegatedCall(t, a, "plain-full", "alice")
+	res, auditOut, err := runDelegatedCall(t, a, "plain-full", "alice", "")
 	if err == nil && (res == nil || !res.IsError) {
 		t.Fatalf("expected refusal, got err=%v res=%+v", err, res)
 	}
 	if auditOut != "" {
 		t.Fatalf("expected no audit output, got %q", auditOut)
 	}
+}
+
+func TestAnnotateEntityDoesNotInheritSessionDelegation(t *testing.T) {
+	t.Run("auth on", func(t *testing.T) {
+		a := delegatingAuth()
+		res, auditOut, err := runDelegatedCall(t, a, "relay-full", "", "mallory")
+		if err != nil {
+			t.Fatalf("call tool: %v", err)
+		}
+		if res.IsError {
+			t.Fatalf("tool error: %s", resultText(res))
+		}
+		wantAuthor := tokenAuthor("relay-full")
+		if got := annotationAuthor(t, res); got != wantAuthor {
+			t.Fatalf("annotation author = %q, want %q", got, wantAuthor)
+		}
+		if strings.Contains(auditOut, `"on_behalf_of":"`) && !strings.Contains(auditOut, `"on_behalf_of":""`) {
+			t.Fatalf("audit unexpectedly records on_behalf_of: %s", auditOut)
+		}
+		wantActor := `"actor":"` + wantAuthor + `"`
+		if !strings.Contains(auditOut, wantActor) {
+			t.Fatalf("audit missing actor %s: %s", wantActor, auditOut)
+		}
+	})
+
+	t.Run("auth off", func(t *testing.T) {
+		a := auth.New(nil).SetDelegatingTokens([]string{"relay-off"}).SetUnauthenticatedWrites(false)
+		res, auditOut, err := runDelegatedCall(t, a, "relay-off", "", "mallory")
+		if err != nil {
+			t.Fatalf("call tool: %v", err)
+		}
+		if res == nil || !res.IsError {
+			t.Fatalf("expected tool refusal, got res=%+v", res)
+		}
+		if text := resultText(res); !strings.Contains(text, "may not annotate") {
+			t.Fatalf("error text = %q, want it to contain %q", text, "may not annotate")
+		}
+		if auditOut != "" {
+			t.Fatalf("expected no audit output, got %q", auditOut)
+		}
+	})
 }

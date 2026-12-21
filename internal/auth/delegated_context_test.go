@@ -27,26 +27,56 @@ func dcxHeader(onBehalfOf []string, bearer string) http.Header {
 func TestDelegatedContext(t *testing.T) {
 	authOn := NewWithRoles([]string{dcxRelayTok, dcxPlainTok}, nil, nil, nil).SetDelegatingTokens([]string{dcxRelayTok})
 	authOff := New(nil).SetDelegatingTokens([]string{dcxOffTok}).SetUnauthenticatedWrites(false)
+	authOffWrites := New(nil).SetDelegatingTokens([]string{dcxOffTok}).SetUnauthenticatedWrites(true)
 
-	t.Run("no header auth on returns ctx unchanged", func(t *testing.T) {
-		ctx := WithPrincipal(WithWritable(context.Background(), false), "token:x")
+	t.Run("no header auth on clears session delegation", func(t *testing.T) {
+		ctx := WithPrincipal(WithWritable(WithOnBehalfOf(context.Background(), "alice"), false), "token:x")
 		got, err := authOn.DelegatedContext(ctx, dcxHeader(nil, dcxRelayTok))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != ctx {
-			t.Fatal("expected identical context value")
+		if OnBehalfOf(got) != "" {
+			t.Fatalf("OnBehalfOf = %q, want empty", OnBehalfOf(got))
+		}
+		if CanWrite(got) {
+			t.Fatal("session writable flag not preserved")
+		}
+		if Principal(got) != "token:x" {
+			t.Fatalf("Principal = %q, want %q", Principal(got), "token:x")
 		}
 	})
 
-	t.Run("no header auth off returns ctx unchanged", func(t *testing.T) {
-		ctx := WithWritable(context.Background(), false)
+	t.Run("no header auth off clears session delegation and writable", func(t *testing.T) {
+		ctx := WithPrincipal(WithWritable(WithOnBehalfOf(context.Background(), "alice"), true), "unauthenticated")
 		got, err := authOff.DelegatedContext(ctx, dcxHeader(nil, dcxOffTok))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != ctx {
-			t.Fatal("expected identical context value")
+		if OnBehalfOf(got) != "" {
+			t.Fatalf("OnBehalfOf = %q, want empty", OnBehalfOf(got))
+		}
+		if CanWrite(got) {
+			t.Fatal("CanWrite = true, want false")
+		}
+		if Principal(got) != "unauthenticated" {
+			t.Fatalf("Principal = %q, want %q", Principal(got), "unauthenticated")
+		}
+	})
+
+	t.Run("no header auth off unauthenticated writes allowed", func(t *testing.T) {
+		ctx := WithPrincipal(WithWritable(WithOnBehalfOf(context.Background(), "alice"), false), "unauthenticated")
+		got, err := authOffWrites.DelegatedContext(ctx, dcxHeader(nil, dcxOffTok))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if OnBehalfOf(got) != "" {
+			t.Fatalf("OnBehalfOf = %q, want empty", OnBehalfOf(got))
+		}
+		if !CanWrite(got) {
+			t.Fatal("CanWrite = false, want true")
+		}
+		if Principal(got) != "unauthenticated" {
+			t.Fatalf("Principal = %q, want %q", Principal(got), "unauthenticated")
 		}
 	})
 

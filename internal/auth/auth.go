@@ -842,9 +842,17 @@ func (a *Authenticator) delegation(h http.Header) (user string, code int, err er
 // DelegatedContext re-applies the Toise-On-Behalf-Of rules to a request
 // header set outside HTTPMiddleware. It exists because the MCP SDK runs tool
 // handlers on the session context, so the header of each tools/call request
-// must be re-read there.
+// must be re-read there. The session context is derived from the initialize
+// request and may still carry delegation from that request's header, so a
+// call that omits the header must never inherit it: an absent header clears
+// any delegation left over from the session.
 func (a *Authenticator) DelegatedContext(ctx context.Context, h http.Header) (context.Context, error) {
 	if len(h.Values(OnBehalfOfHeader)) == 0 {
+		ctx = WithOnBehalfOf(ctx, "")
+		if !a.Enabled() {
+			ctx = WithWritable(ctx, a.UnauthenticatedWritesAllowed())
+			ctx = WithPrincipal(ctx, "unauthenticated")
+		}
 		return ctx, nil
 	}
 	user, _, err := a.delegation(h)
