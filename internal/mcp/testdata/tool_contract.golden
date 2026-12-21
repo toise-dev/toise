@@ -38,6 +38,45 @@ tool find_entities
   total int
   truncated bool
   truncation string
+tool search_entities
+  in:
+  limit int
+  text string
+  types []string
+  out:
+  graph object
+    as_of string
+    entities int
+    newest_event string
+    oldest_answerable string
+    relations int
+    tenant string
+    tenant_name string
+  hits []object
+    entity object
+      asserted_by []string
+      attributes []object
+        key string
+        type string
+        value string
+      collected_by []string
+      deleted bool
+      display_name string
+      id string
+      identity []object
+        key string
+        type string
+        value string
+      identity_fingerprint string
+      label string
+      provenance string
+      type string
+    matched_on string
+    rank int
+  no_match string
+  total int
+  truncated bool
+  truncation string
 tool get_entity
   in:
   as_of string

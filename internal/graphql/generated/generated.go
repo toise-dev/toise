@@ -150,6 +150,18 @@ type ComplexityRoot struct {
 		Value             func(childComplexity int) int
 	}
 
+	EntitySearch struct {
+		Hits      func(childComplexity int) int
+		Total     func(childComplexity int) int
+		Truncated func(childComplexity int) int
+	}
+
+	EntitySearchHit struct {
+		Entity    func(childComplexity int) int
+		MatchedOn func(childComplexity int) int
+		Rank      func(childComplexity int) int
+	}
+
 	GraphDiff struct {
 		Covered            func(childComplexity int) int
 		EntitiesChanged    func(childComplexity int) int
@@ -240,17 +252,18 @@ type ComplexityRoot struct {
 	}
 
 	Query struct {
-		Canonical     func(childComplexity int, id string, asOf *string) int
-		Entities      func(childComplexity int, filter *EntityFilter, first *int, after *string, asOf *string) int
-		Entity        func(childComplexity int, id string, asOf *string) int
-		EntityHistory func(childComplexity int, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) int
-		GraphDiff     func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int) int
-		GraphScope    func(childComplexity int, asOf *string) int
-		GroupSummary  func(childComplexity int, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) int
-		Impact        func(childComplexity int, id string, maxDepth *int, limit *int, asOf *string) int
-		Producers     func(childComplexity int) int
-		RecentChanges func(childComplexity int, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) int
-		Relations     func(childComplexity int, filter *RelationFilter, first *int, after *string, asOf *string) int
+		Canonical      func(childComplexity int, id string, asOf *string) int
+		Entities       func(childComplexity int, filter *EntityFilter, first *int, after *string, asOf *string) int
+		Entity         func(childComplexity int, id string, asOf *string) int
+		EntityHistory  func(childComplexity int, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) int
+		GraphDiff      func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int) int
+		GraphScope     func(childComplexity int, asOf *string) int
+		GroupSummary   func(childComplexity int, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) int
+		Impact         func(childComplexity int, id string, maxDepth *int, limit *int, asOf *string) int
+		Producers      func(childComplexity int) int
+		RecentChanges  func(childComplexity int, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) int
+		Relations      func(childComplexity int, filter *RelationFilter, first *int, after *string, asOf *string) int
+		SearchEntities func(childComplexity int, text string, types []string, first *int) int
 	}
 
 	Relation struct {
@@ -316,6 +329,7 @@ type QueryResolver interface {
 	Entity(ctx context.Context, id string, asOf *string) (*Entity, error)
 	Impact(ctx context.Context, id string, maxDepth *int, limit *int, asOf *string) (*Impact, error)
 	Entities(ctx context.Context, filter *EntityFilter, first *int, after *string, asOf *string) (*EntityConnection, error)
+	SearchEntities(ctx context.Context, text string, types []string, first *int) (*EntitySearch, error)
 	Relations(ctx context.Context, filter *RelationFilter, first *int, after *string, asOf *string) (*RelationConnection, error)
 	EntityHistory(ctx context.Context, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
 	RecentChanges(ctx context.Context, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
@@ -762,6 +776,44 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.EntityGroup.Value(childComplexity), true
+
+	case "EntitySearch.hits":
+		if e.ComplexityRoot.EntitySearch.Hits == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntitySearch.Hits(childComplexity), true
+	case "EntitySearch.total":
+		if e.ComplexityRoot.EntitySearch.Total == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntitySearch.Total(childComplexity), true
+	case "EntitySearch.truncated":
+		if e.ComplexityRoot.EntitySearch.Truncated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntitySearch.Truncated(childComplexity), true
+
+	case "EntitySearchHit.entity":
+		if e.ComplexityRoot.EntitySearchHit.Entity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntitySearchHit.Entity(childComplexity), true
+	case "EntitySearchHit.matchedOn":
+		if e.ComplexityRoot.EntitySearchHit.MatchedOn == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntitySearchHit.MatchedOn(childComplexity), true
+	case "EntitySearchHit.rank":
+		if e.ComplexityRoot.EntitySearchHit.Rank == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntitySearchHit.Rank(childComplexity), true
 
 	case "GraphDiff.covered":
 		if e.ComplexityRoot.GraphDiff.Covered == nil {
@@ -1232,6 +1284,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Relations(childComplexity, args["filter"].(*RelationFilter), args["first"].(*int), args["after"].(*string), args["asOf"].(*string)), true
+	case "Query.searchEntities":
+		if e.ComplexityRoot.Query.SearchEntities == nil {
+			break
+		}
+
+		args, err := ec.field_Query_searchEntities_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.SearchEntities(childComplexity, args["text"].(string), args["types"].([]string), args["first"].(*int)), true
 
 	case "Relation.assertedBy":
 		if e.ComplexityRoot.Relation.AssertedBy == nil {
@@ -2238,6 +2301,21 @@ type Query {
   entities(filter: EntityFilter, first: Int = 50, after: String, asOf: String): EntityConnection!
 
   """
+  Case-insensitive text search (exact, prefix or substring match; no typo
+  tolerance) over the live entity graph, for human text: a hostname
+  fragment, an IP, a service name, a pasted identity fingerprint. One linear
+  pass over the tenant's live entities, in memory. Live graph only, and
+  deliberately no asOf: a past-instant search would replay the whole event
+  log on every keystroke, which is a different class of cost entirely. text
+  is 2 to 128 characters, first is 1 to 50 (default 20); results are ranked
+  exact before prefix before substring; matchedOn names the field that
+  matched; types are exact public type names; total counts all matches
+  before the limit. Descriptive attributes are not searched — use
+  ` + "`" + `findEntities` + "`" + ` for exact attribute filters.
+  """
+  searchEntities(text: String!, types: [String!], first: Int = 20): EntitySearch!
+
+  """
   List relations (current state) with Relay pagination. ` + "`" + `first` + "`" + ` defaults to 50
   and is capped at 200; asking for more is an error rather than a smaller page.
   Provide ` + "`" + `asOf` + "`" + ` (RFC 3339) to list the graph as it was at that instant.
@@ -2378,6 +2456,26 @@ type Subscription {
   entityChanged(filter: ChangeFilter): ChangeEvent!
   "Stream relation change events as they are classified."
   relationChanged(filter: ChangeFilter): ChangeEvent!
+}
+
+"Result of a text search over the live entity graph."
+type EntitySearch {
+  "Matching entities, best rank first, cut short by the first argument."
+  hits: [EntitySearchHit!]!
+  "Total number of matches, before the limit was applied."
+  total: Int!
+  "True when hits was cut short by the first argument; there is no paging — narrow the text or pass types."
+  truncated: Boolean!
+}
+
+"One entity matched by a text search."
+type EntitySearchHit {
+  "The matched entity."
+  entity: Entity!
+  "The field that matched: display_name, an identity key's public name, or identity_fingerprint."
+  matchedOn: String!
+  "0 exact match, 1 prefix, 2 substring."
+  rank: Int!
 }
 
 """The blast radius of one entity's failure, nearest first."""
@@ -2747,6 +2845,30 @@ func (ec *executionContext) childFields_EntityGroup(ctx context.Context, field g
 		return ec.fieldContext_EntityGroup_internalRelations(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type EntityGroup", field.Name)
+}
+
+func (ec *executionContext) childFields_EntitySearch(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "hits":
+		return ec.fieldContext_EntitySearch_hits(ctx, field)
+	case "total":
+		return ec.fieldContext_EntitySearch_total(ctx, field)
+	case "truncated":
+		return ec.fieldContext_EntitySearch_truncated(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type EntitySearch", field.Name)
+}
+
+func (ec *executionContext) childFields_EntitySearchHit(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "entity":
+		return ec.fieldContext_EntitySearchHit_entity(ctx, field)
+	case "matchedOn":
+		return ec.fieldContext_EntitySearchHit_matchedOn(ctx, field)
+	case "rank":
+		return ec.fieldContext_EntitySearchHit_rank(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type EntitySearchHit", field.Name)
 }
 
 func (ec *executionContext) childFields_GraphDiff(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3554,6 +3676,36 @@ func (ec *executionContext) field_Query_relations_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["asOf"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_searchEntities_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "text",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["text"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "types",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["types"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "first",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["first"] = arg2
 	return args, nil
 }
 
@@ -5361,6 +5513,162 @@ func (ec *executionContext) fieldContext_EntityGroup_internalRelations(_ context
 	return graphql.NewScalarFieldContext("EntityGroup", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
+func (ec *executionContext) _EntitySearch_hits(ctx context.Context, field graphql.CollectedField, obj *EntitySearch) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntitySearch_hits(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Hits, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []EntitySearchHit) graphql.Marshaler {
+			return ec.marshalNEntitySearchHit2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearchHitᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntitySearch_hits(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "EntitySearch",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_EntitySearchHit(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _EntitySearch_total(ctx context.Context, field graphql.CollectedField, obj *EntitySearch) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntitySearch_total(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Total, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntitySearch_total(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntitySearch", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _EntitySearch_truncated(ctx context.Context, field graphql.CollectedField, obj *EntitySearch) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntitySearch_truncated(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Truncated, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntitySearch_truncated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntitySearch", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _EntitySearchHit_entity(ctx context.Context, field graphql.CollectedField, obj *EntitySearchHit) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntitySearchHit_entity(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Entity, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntitySearchHit_entity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "EntitySearchHit",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _EntitySearchHit_matchedOn(ctx context.Context, field graphql.CollectedField, obj *EntitySearchHit) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntitySearchHit_matchedOn(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.MatchedOn, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntitySearchHit_matchedOn(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntitySearchHit", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _EntitySearchHit_rank(ctx context.Context, field graphql.CollectedField, obj *EntitySearchHit) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_EntitySearchHit_rank(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Rank, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_EntitySearchHit_rank(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntitySearchHit", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
 func (ec *executionContext) _GraphDiff_from(ctx context.Context, field graphql.CollectedField, obj *GraphDiff) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -7028,6 +7336,50 @@ func (ec *executionContext) fieldContext_Query_entities(ctx context.Context, fie
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_entities_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_searchEntities(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_searchEntities(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().SearchEntities(ctx, fc.Args["text"].(string), fc.Args["types"].([]string), fc.Args["first"].(*int))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *EntitySearch) graphql.Marshaler {
+			return ec.marshalNEntitySearch2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearch(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_searchEntities(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_EntitySearch(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_searchEntities_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -10260,6 +10612,104 @@ func (ec *executionContext) _EntityGroup(ctx context.Context, sel ast.SelectionS
 	return out
 }
 
+var entitySearchImplementors = []string{"EntitySearch"}
+
+func (ec *executionContext) _EntitySearch(ctx context.Context, sel ast.SelectionSet, obj *EntitySearch) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, entitySearchImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("EntitySearch")
+		case "hits":
+			out.Values[i] = ec._EntitySearch_hits(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "total":
+			out.Values[i] = ec._EntitySearch_total(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "truncated":
+			out.Values[i] = ec._EntitySearch_truncated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var entitySearchHitImplementors = []string{"EntitySearchHit"}
+
+func (ec *executionContext) _EntitySearchHit(ctx context.Context, sel ast.SelectionSet, obj *EntitySearchHit) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, entitySearchHitImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("EntitySearchHit")
+		case "entity":
+			out.Values[i] = ec._EntitySearchHit_entity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "matchedOn":
+			out.Values[i] = ec._EntitySearchHit_matchedOn(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rank":
+			out.Values[i] = ec._EntitySearchHit_rank(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var graphDiffImplementors = []string{"GraphDiff"}
 
 func (ec *executionContext) _GraphDiff(ctx context.Context, sel ast.SelectionSet, obj *GraphDiff) graphql.Marshaler {
@@ -11014,6 +11464,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_entities(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "searchEntities":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_searchEntities(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -12228,6 +12700,40 @@ func (ec *executionContext) marshalNEntityGroup2ᚕgithubᚗcomᚋtoiseᚑdevᚋ
 		fc := graphql.GetFieldContext(ctx)
 		fc.Result = &v[i]
 		return ec.marshalNEntityGroup2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntityGroup(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNEntitySearch2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearch(ctx context.Context, sel ast.SelectionSet, v EntitySearch) graphql.Marshaler {
+	return ec._EntitySearch(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNEntitySearch2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearch(ctx context.Context, sel ast.SelectionSet, v *EntitySearch) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._EntitySearch(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNEntitySearchHit2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearchHit(ctx context.Context, sel ast.SelectionSet, v EntitySearchHit) graphql.Marshaler {
+	return ec._EntitySearchHit(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNEntitySearchHit2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearchHitᚄ(ctx context.Context, sel ast.SelectionSet, v []EntitySearchHit) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNEntitySearchHit2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntitySearchHit(ctx, sel, v[i])
 	})
 
 	for _, e := range ret {
