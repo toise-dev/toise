@@ -26,6 +26,11 @@ func (tracing) Validate(gql.ExecutableSchema) error { return nil }
 
 // InterceptResponse implements graphql.ResponseInterceptor.
 func (tracing) InterceptResponse(ctx context.Context, next gql.ResponseHandler) *gql.Response {
+	// A request that fails before parsing (bad JSON, unknown operation) has no
+	// operation context yet; asking for it panics.
+	if !gql.HasOperationContext(ctx) {
+		return next(ctx)
+	}
 	oc := gql.GetOperationContext(ctx)
 	// Subscriptions live for hours; a span per subscription is useless.
 	if oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
