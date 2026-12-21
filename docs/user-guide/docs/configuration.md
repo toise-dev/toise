@@ -59,7 +59,7 @@ for the rationale.
 | `tenant_tokens` | `TOISE_TENANT_TOKENS` | *(none — secret)* | (empty) | comma-separated `tenant:token` pairs — full role, authorized only for its tenant (HTTP 403 / gRPC PermissionDenied elsewhere) |
 | `tenant_read_tokens` | `TOISE_TENANT_READ_TOKENS` | *(none — secret)* | (empty) | `tenant:token` pairs — **read-only** role, that tenant's read surfaces only (per-tenant RBAC, ADR 0028) |
 | `tenant_ingest_tokens` | `TOISE_TENANT_INGEST_TOKENS` | *(none — secret)* | (empty) | `tenant:token` pairs — **ingest-only** role, that tenant's OTLP ingest only |
-| `delegating_tokens` | `TOISE_DELEGATING_TOKENS` | *(none — secret)* | (empty) | comma-separated bearer tokens allowed to send `Toise-On-Behalf-Of: <user>`, so an annotation written through a portal relay names the person, not the relay. Grants no access by itself: each must also be listed in a token list above, or the config is rejected. Applied at restart, not on `SIGHUP` |
+| `delegating_tokens` | `TOISE_DELEGATING_TOKENS` | *(none — secret)* | (empty) | comma-separated bearer tokens allowed to send `Toise-On-Behalf-Of: <user>`, so an annotation written through a portal relay names the person, not the relay. Grants no access by itself: when a token list is configured, each must also be listed in one, or the config is rejected; with no token list it stands alone behind a trusted proxy (see Acting for a person). Applied at restart, not on `SIGHUP` |
 | `metrics_public` | `TOISE_METRICS_PUBLIC` | — | `false` | keep `/metrics` outside authentication, as before 0.23. **Transitional**: set it only long enough to add a bearer token to an existing scrape, then unset it. See [the scrape surface](#the-scrape-surface) |
 | `accept_unknown_types` | `TOISE_ACCEPT_UNKNOWN_TYPES` | `--accept-unknown-types` | `false` | accept entity/relation types outside the built-in registry (shape still validated; counted on /metrics) |
 | `tenant_auto_create` | `TOISE_TENANT_AUTO_CREATE` | `--tenant-auto-create` | `true` | allow a first write to a new tenant id to create its stack; off = only pre-existing tenants (and `default`) are served |
@@ -202,6 +202,14 @@ network (private datacenter segment or VPN; ADR 0014). Exposing it to other host
   not in `delegating_tokens`, an OIDC identity, or no authentication): it is never
   silently dropped, because a dropped header would record the portal again and
   look like success. OIDC callers already record `oidc:<subject>`.
+  Behind a reverse proxy that authenticates people, with no token list in Toise,
+  `delegating_tokens` may stand alone: the proxy injects the delegating bearer and
+  `Toise-On-Behalf-Of` only for the relay's account, and strips the header for
+  everyone else. Set `allow_unauthenticated_writes` to false: only a call that
+  carries the delegating bearer and a valid header may write, attributed to the
+  named person. The same bearer without the header stays an anonymous call
+  (read-only), and the token grants nothing else, so reads and OTLP ingest still
+  need no credential.
 - **OIDC / JWT (read surfaces).** Set `oidc_issuer` (and `oidc_audience`) to verify
   JWT bearers on GraphQL/MCP/debug as a second path after the static tokens: the
   token is validated against the issuer (discovery + JWKS, signature, audience,

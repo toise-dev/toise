@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gains `on_behalf_of` next to the unchanged `actor`. The header is refused with
   403 from any caller that is not a delegating token, and with 400 when the
   value is empty, over 256 bytes, not UTF-8 or carries a control character.
+  Behind a reverse proxy that authenticates people, with no token list,
+  `delegating_tokens` now works on its own: the proxy injects the delegating
+  bearer and the header only for the relay's account and strips the header for
+  everyone else. Such a call may write even with `allow_unauthenticated_writes`
+  off, attributed to the named person; the bearer without the header stays an
+  anonymous call, and nothing else is granted (reads and OTLP ingest still need
+  no credential).
 - **Every event names its producer, and an as-of read says who asserted a
   thing then** (ADR 0037). Entity and relation events carry the
   `service.instance.id` of the observation that wrote them (new optional

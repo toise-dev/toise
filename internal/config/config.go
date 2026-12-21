@@ -203,11 +203,17 @@ type Config struct {
 	// DelegatingTokens are bearer tokens (plain, not "tenant:token") allowed to
 	// name the person a request acts for via the Toise-On-Behalf-Of header, so a
 	// portal relay can attribute annotations to its user. A delegating token
-	// grants no access by itself: each must also be listed in a list that
-	// authenticates it (auth_tokens, read_tokens, ingest_tokens, tenant_tokens,
-	// tenant_read_tokens, tenant_ingest_tokens), and Validate rejects one that
-	// no list holds. Secret: TOISE_DELEGATING_TOKENS (env), never a flag. Not
-	// reloadable — a restart applies it.
+	// grants no access by itself: when a list that authenticates it is
+	// configured (auth_tokens, read_tokens, ingest_tokens, tenant_tokens,
+	// tenant_read_tokens, tenant_ingest_tokens, or OIDC), each must also be
+	// held by one such list and Validate rejects one that no list holds. When
+	// no list authenticates, delegating_tokens alone is valid behind a trusted
+	// proxy: a call with the delegating bearer and Toise-On-Behalf-Of is
+	// attributed to that person and may write even when
+	// allow_unauthenticated_writes is false; without the header it stays an
+	// anonymous call; nothing else is granted. Secret:
+	// TOISE_DELEGATING_TOKENS (env), never a flag. Not reloadable — a restart
+	// applies it.
 	DelegatingTokens []string `yaml:"delegating_tokens"`
 	// TenantTrustMode selects how a request's tenant is decided (ADR 0028, tier-2,
 	// off by default):
@@ -405,27 +411,32 @@ func (c Config) Validate() error {
 		return err
 	}
 	if len(c.DelegatingTokens) > 0 {
-		known := make(map[string]struct{})
-		add := func(tokens ...string) {
-			for _, t := range tokens {
-				known[t] = struct{}{}
+		anyAuth := len(c.AuthTokens) > 0 || len(c.ReadTokens) > 0 || len(c.IngestTokens) > 0 ||
+			len(c.TenantTokens) > 0 || len(c.TenantReadTokens) > 0 || len(c.TenantIngestTokens) > 0 ||
+			c.OIDCEnabled()
+		if anyAuth {
+			known := make(map[string]struct{})
+			add := func(tokens ...string) {
+				for _, t := range tokens {
+					known[t] = struct{}{}
+				}
 			}
-		}
-		add(c.AuthTokens...)
-		add(c.ReadTokens...)
-		add(c.IngestTokens...)
-		for _, tokens := range tenantTokens {
-			add(tokens...)
-		}
-		for _, tokens := range tenantReadTokens {
-			add(tokens...)
-		}
-		for _, tokens := range tenantIngestTokens {
-			add(tokens...)
-		}
-		for i, tok := range c.DelegatingTokens {
-			if _, ok := known[tok]; !ok {
-				return fmt.Errorf("delegating_tokens entry %d is not listed in any token list: a delegating token grants nothing by itself, add it to auth_tokens, read_tokens, tenant_tokens or another list that authenticates it", i+1)
+			add(c.AuthTokens...)
+			add(c.ReadTokens...)
+			add(c.IngestTokens...)
+			for _, tokens := range tenantTokens {
+				add(tokens...)
+			}
+			for _, tokens := range tenantReadTokens {
+				add(tokens...)
+			}
+			for _, tokens := range tenantIngestTokens {
+				add(tokens...)
+			}
+			for i, tok := range c.DelegatingTokens {
+				if _, ok := known[tok]; !ok {
+					return fmt.Errorf("delegating_tokens entry %d is not listed in any token list: with a token list configured, a delegating token must also be held by one that authenticates it (auth_tokens, read_tokens, tenant_tokens or another list); with none configured it stands alone", i+1)
+				}
 			}
 		}
 	}

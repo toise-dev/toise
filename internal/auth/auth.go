@@ -216,9 +216,11 @@ func (a *Authenticator) SetTenantExemptPaths(paths map[string]bool) { a.tenantEx
 
 // SetDelegatingTokens marks tokens whose bearer may name the user it acts for
 // via the Toise-On-Behalf-Of header. A delegating token grants no access by
-// itself: it must also be configured as a full, read, or tenant-scoped token,
-// and the header is refused for every other bearer. Returns a for chaining; set
-// before serving, like SetOIDC.
+// itself: when auth is on it must also be configured as a full, read, or
+// tenant-scoped token, and the header is refused for every other bearer; when
+// auth is off it alone proves the delegation and grants nothing else — except
+// that a call carrying a valid delegation header may write, since it names a
+// person. Returns a for chaining; set before serving, like SetOIDC.
 func (a *Authenticator) SetDelegatingTokens(tokens []string) *Authenticator {
 	a.delegating = toBytes(tokens)
 	return a
@@ -710,12 +712,27 @@ func (a *Authenticator) HTTPMiddleware(public map[string]bool) func(http.Handler
 		if !a.Enabled() {
 			writable := a.UnauthenticatedWritesAllowed()
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// Even with auth off, the header is never silently ignored: with
-				// no credential to delegate from, honoring it would let anyone
+				// With no credential configured, only a delegating bearer proves
+				// the proxy-injected delegation; anything else would let anyone
 				// forge an author.
-				if len(r.Header.Values(OnBehalfOfHeader)) > 0 {
-					a.failed()
-					http.Error(w, "Toise-On-Behalf-Of is only accepted from a delegating token", http.StatusForbidden)
+				if vals := r.Header.Values(OnBehalfOfHeader); len(vals) > 0 {
+					if !matchAny(hashToken(bearer(r.Header.Get("Authorization"))), a.delegating) {
+						a.failed()
+						http.Error(w, "Toise-On-Behalf-Of is only accepted from a delegating token", http.StatusForbidden)
+						return
+					}
+					if len(vals) > 1 {
+						http.Error(w, "Toise-On-Behalf-Of must appear at most once", http.StatusBadRequest)
+						return
+					}
+					if err := validateOnBehalfOf(vals[0]); err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					ctx := WithWritable(r.Context(), true)
+					ctx = WithPrincipal(ctx, "unauthenticated")
+					ctx = WithOnBehalfOf(ctx, vals[0])
+					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
 				ctx := WithWritable(r.Context(), writable)
