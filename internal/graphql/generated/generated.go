@@ -2301,7 +2301,8 @@ type Query {
   entities(filter: EntityFilter, first: Int = 50, after: String, asOf: String): EntityConnection!
 
   """
-  Fuzzy text search over the live entity graph, for human text: a hostname
+  Case-insensitive text search (exact, prefix or substring match; no typo
+  tolerance) over the live entity graph, for human text: a hostname
   fragment, an IP, a service name, a pasted identity fingerprint. One linear
   pass over the tenant's live entities, in memory. Live graph only, and
   deliberately no asOf: a past-instant search would replay the whole event

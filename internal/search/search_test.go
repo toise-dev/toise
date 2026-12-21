@@ -281,6 +281,10 @@ func TestSearchTypeFilter(t *testing.T) {
 		t.Errorf("unknown type: total = %d, len(hits) = %d, want 0, 0", total, len(hits))
 	}
 
+	if _, total, _ = Search(g, "web", []string{"", model.TypeHost}, 0); total != 2 {
+		t.Errorf("empty name beside host: total = %d, want 2 (an empty name must not widen the filter)", total)
+	}
+
 	_, total, err = Search(g, "web", nil, 0)
 	if err != nil {
 		t.Fatalf("Search all types: %v", err)

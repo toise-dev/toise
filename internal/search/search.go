@@ -74,6 +74,9 @@ func Search(g Lister, text string, types []string, limit int) (hits []Hit, total
 	storedTypes := make([]string, 0, len(types))
 	seen := make(map[string]bool, len(types))
 	for _, t := range types {
+		if strings.TrimSpace(t) == "" {
+			continue // an empty name would mean "every type" and scan twice
+		}
 		st := model.StoredType(t)
 		if seen[st] {
 			continue

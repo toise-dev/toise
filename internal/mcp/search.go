@@ -11,7 +11,7 @@ import (
 
 // searchEntitiesDescription is the tool description shown to LLM clients for
 // search_entities.
-const searchEntitiesDescription = "Fuzzy text search over the live entity graph, for human text: a hostname fragment, an IP, a service name, a pasted identity fingerprint. Use find_entities instead when you have an exact key=value attribute filter or want to enumerate a type. Live graph only — there is no as_of. Bounded: text is 2 to 128 characters, limit defaults to 20 and is capped at 50. Results are ranked exact match before prefix before substring, and matched_on says which field matched (display_name, an identity key, or identity_fingerprint). Descriptive attributes are not searched."
+const searchEntitiesDescription = "Case-insensitive text search (exact, prefix or substring match; no typo tolerance) over the live entity graph, for human text: a hostname fragment, an IP, a service name, a pasted identity fingerprint. Use find_entities instead when you have an exact key=value attribute filter or want to enumerate a type. Live graph only — there is no as_of. Bounded: text is 2 to 128 characters, limit defaults to 20 and is capped at 50. Results are ranked exact match before prefix before substring, and matched_on says which field matched (display_name, an identity key, or identity_fingerprint). Descriptive attributes are not searched."
 
 // SearchEntitiesInput is the input of the search_entities tool.
 type SearchEntitiesInput struct {
