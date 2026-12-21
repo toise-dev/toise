@@ -21,12 +21,11 @@ type Reader interface {
 	Resolve(seq uint64) (model.Event, bool, error)
 }
 
-// Collect streams the window oldest-first (the fold is order-sensitive) and
+// Walk streams the window oldest-first (the fold is order-sensitive) and
 // skips heartbeats from the index tag alone. The fold has always dropped
 // heartbeat-only entries as "no net difference"; resolving millions of them
 // first was the whole cost of a windowed diff at fleet scale (#351).
-func Collect(ctx context.Context, r Reader, from, to time.Time) ([]model.Event, error) {
-	var evs []model.Event
+func Walk(ctx context.Context, r Reader, from, to time.Time, fn func(model.Event) error) error {
 	err := r.ScanTimeIndex(ctx, from, to, false, func(e store.TimeIndexEntry) error {
 		if e.Tagged && e.ChangeType == model.EntityUnchanged {
 			return nil
@@ -38,11 +37,22 @@ func Collect(ctx context.Context, r Reader, from, to time.Time) ([]model.Event, 
 		if !e.Tagged && ev.Entity != nil && ev.Entity.ChangeType == model.EntityUnchanged {
 			return nil
 		}
-		evs = append(evs, ev)
-		return nil
+		return fn(ev)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading changes: %w", err)
+		return fmt.Errorf("reading changes: %w", err)
+	}
+	return nil
+}
+
+// Collect materializes the window that Walk streams.
+func Collect(ctx context.Context, r Reader, from, to time.Time) ([]model.Event, error) {
+	var evs []model.Event
+	if err := Walk(ctx, r, from, to, func(ev model.Event) error {
+		evs = append(evs, ev)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return evs, nil
 }

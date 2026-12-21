@@ -633,8 +633,8 @@ func TestMCPRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	if len(tools.Tools) != 15 {
-		t.Fatalf("want 15 tools, got %d", len(tools.Tools))
+	if len(tools.Tools) != 16 {
+		t.Fatalf("want 16 tools, got %d", len(tools.Tools))
 	}
 
 	// Resources and prompts are part of the same surface — exercise them over the
