@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client can tell a decision from missing data and say why instead of
   printing the raw identity. MCP already returned it in `describe_type`.
 
+### Fixed
+
+- **`recentChanges` and `recent_changes` name both ends of a relation whose
+  endpoint the graph has forgotten.** Relation endpoints were resolved
+  against the live graph only, so an entity created and deleted, then
+  dropped from memory, left `fromFingerprint` or `toFingerprint` empty even
+  when its own event was in the same answer. They now resolve first from the
+  entity events of the returned page, as `graphDiff` already did from its
+  window, and fall back to the graph.
+
 ## [0.33.0] - 2026-12-21
 
 ### Added
