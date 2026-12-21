@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GraphQL error responses no longer panic in tracing.** A request that
+  failed before an operation existed (for example a validation error) made
+  the tracing interceptor ask for a missing operation context and panic;
+  gqlgen recovered it, but the client got an internal error instead of the
+  real one.
+
 - **`change_digest` is pinned in the MCP tool contract.** It was registered
   but missing from `testdata/tool_contract.golden`, so its shape could change
   unnoticed. A test now fails when a registered tool is not pinned.
