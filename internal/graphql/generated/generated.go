@@ -155,19 +155,20 @@ type ComplexityRoot struct {
 	}
 
 	Entity struct {
-		Annotations         func(childComplexity int) int
-		AssertedBy          func(childComplexity int) int
-		Attributes          func(childComplexity int) int
-		CollectedBy         func(childComplexity int) int
-		Deleted             func(childComplexity int) int
-		DisplayName         func(childComplexity int) int
-		ID                  func(childComplexity int) int
-		Identity            func(childComplexity int) int
-		IdentityFingerprint func(childComplexity int) int
-		Provenance          func(childComplexity int) int
-		Resolution          func(childComplexity int) int
-		SchemaURL           func(childComplexity int) int
-		Type                func(childComplexity int) int
+		Annotations             func(childComplexity int) int
+		AssertedBy              func(childComplexity int) int
+		Attributes              func(childComplexity int) int
+		CollectedBy             func(childComplexity int) int
+		Deleted                 func(childComplexity int) int
+		DisplayName             func(childComplexity int) int
+		DisplayNameAbsentReason func(childComplexity int) int
+		ID                      func(childComplexity int) int
+		Identity                func(childComplexity int) int
+		IdentityFingerprint     func(childComplexity int) int
+		Provenance              func(childComplexity int) int
+		Resolution              func(childComplexity int) int
+		SchemaURL               func(childComplexity int) int
+		Type                    func(childComplexity int) int
 	}
 
 	EntityConnection struct {
@@ -883,6 +884,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Entity.DisplayName(childComplexity), true
+	case "Entity.displayNameAbsentReason":
+		if e.ComplexityRoot.Entity.DisplayNameAbsentReason == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Entity.DisplayNameAbsentReason(childComplexity), true
 	case "Entity.id":
 		if e.ComplexityRoot.Entity.ID == nil {
 			break
@@ -1918,6 +1925,14 @@ type Entity {
   invites the other's use (ADR 0035).
   """
   displayName: String!
+  """
+  Why this entity type deliberately has no readable display name, when the
+  convention declares that absence; null for every other type, even when
+  displayName is empty because data is missing rather than by decision. Show
+  it instead of the raw identity. It is explanatory text, never a key for
+  grouping, joining or matching; use ` + "`" + `identityFingerprint` + "`" + ` for that.
+  """
+  displayNameAbsentReason: String
   "Entity type, e.g. ` + "`" + `host` + "`" + `, ` + "`" + `process` + "`" + `, ` + "`" + `network.interface` + "`" + `."
   type: String!
   "Identifying attributes — their values together identify the entity."
@@ -3167,6 +3182,8 @@ func (ec *executionContext) childFields_Entity(ctx context.Context, field graphq
 		return ec.fieldContext_Entity_identityFingerprint(ctx, field)
 	case "displayName":
 		return ec.fieldContext_Entity_displayName(ctx, field)
+	case "displayNameAbsentReason":
+		return ec.fieldContext_Entity_displayNameAbsentReason(ctx, field)
 	case "type":
 		return ec.fieldContext_Entity_type(ctx, field)
 	case "identity":
@@ -6089,6 +6106,29 @@ func (ec *executionContext) _Entity_displayName(ctx context.Context, field graph
 	)
 }
 func (ec *executionContext) fieldContext_Entity_displayName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Entity", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _Entity_displayNameAbsentReason(ctx context.Context, field graphql.CollectedField, obj *Entity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Entity_displayNameAbsentReason(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayNameAbsentReason, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Entity_displayNameAbsentReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Entity", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
@@ -11719,6 +11759,8 @@ func (ec *executionContext) _Entity(ctx context.Context, sel ast.SelectionSet, o
 			if out.Values[i] == graphql.Null {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "displayNameAbsentReason":
+			out.Values[i] = ec._Entity_displayNameAbsentReason(ctx, field, obj)
 		case "type":
 			out.Values[i] = ec._Entity_type(ctx, field, obj)
 			if out.Values[i] == graphql.Null {

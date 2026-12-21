@@ -324,6 +324,12 @@ type Entity struct {
 	// `identityFingerprint` for that. The two exist separately so that neither
 	// invites the other's use (ADR 0035).
 	DisplayName string `json:"displayName"`
+	// Why this entity type deliberately has no readable display name, when the
+	// convention declares that absence; null for every other type, even when
+	// displayName is empty because data is missing rather than by decision. Show
+	// it instead of the raw identity. It is explanatory text, never a key for
+	// grouping, joining or matching; use `identityFingerprint` for that.
+	DisplayNameAbsentReason *string `json:"displayNameAbsentReason,omitempty"`
 	// Entity type, e.g. `host`, `process`, `network.interface`.
 	Type string `json:"type"`
 	// Identifying attributes — their values together identify the entity.
