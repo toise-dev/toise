@@ -843,10 +843,41 @@ func (a *Authenticator) delegation(h http.Header) (user string, code int, err er
 // header set outside HTTPMiddleware. It exists because the MCP SDK runs tool
 // handlers on the session context, so the header of each tools/call request
 // must be re-read there. The session context is derived from the initialize
-// request and may still carry delegation from that request's header, so a
-// call that omits the header must never inherit it: an absent header clears
-// any delegation left over from the session.
+// request and may still carry delegation, writability, and a principal from
+// that request's token, so none of them may be inherited: the write
+// credential is always recomputed from this call's Authorization header,
+// never taken from the session, and an absent header clears any delegation
+// left over from the session.
 func (a *Authenticator) DelegatedContext(ctx context.Context, h http.Header) (context.Context, error) {
+	if a.Enabled() {
+		// Recompute the write credential from this call's bearer, whether
+		// or not a delegation header is present: the session context may
+		// carry the initialize request's writable flag and principal, and a
+		// read-only credential on this call must not inherit them.
+		// Per-tenant authorization is not repeated here because the MCP
+		// handler is built per tenant stack and HTTPMiddleware already
+		// refused, on this same POST, a token not allowed for the tenant.
+		callAuth := h.Get("Authorization")
+		m := a.loadSets()
+		switch {
+		case a.validHeader(callAuth, surfaceRead, m):
+			ctx = WithWritable(ctx, a.canWriteHeader(callAuth, m))
+			ctx = WithPrincipal(ctx, tokenPrincipal(callAuth))
+		case a.oidc != nil:
+			_, role, subject, ok := a.oidc.Verify(ctx, bearer(callAuth))
+			if !ok || role == "ingest" {
+				return ctx, errors.New("unauthorized")
+			}
+			ctx = WithWritable(ctx, role == "full")
+			principal := "oidc"
+			if subject != "" {
+				principal = "oidc:" + subject
+			}
+			ctx = WithPrincipal(ctx, principal)
+		default:
+			return ctx, errors.New("unauthorized")
+		}
+	}
 	if len(h.Values(OnBehalfOfHeader)) == 0 {
 		ctx = WithOnBehalfOf(ctx, "")
 		if !a.Enabled() {
@@ -862,10 +893,6 @@ func (a *Authenticator) DelegatedContext(ctx context.Context, h http.Header) (co
 	if !a.Enabled() {
 		ctx = WithWritable(ctx, true)
 		ctx = WithPrincipal(ctx, "unauthenticated")
-	} else if !a.validHeader(h.Get("Authorization"), surfaceRead, a.loadSets()) {
-		// Defense in depth: the middleware already authenticated the request,
-		// but this path must not trust a header it has not verified itself.
-		return ctx, errors.New("unauthorized")
 	}
 	return WithOnBehalfOf(ctx, user), nil
 }
