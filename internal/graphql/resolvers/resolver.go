@@ -14,6 +14,7 @@ import (
 	"github.com/toise-dev/toise/internal/canonical"
 	"github.com/toise-dev/toise/internal/change"
 	"github.com/toise-dev/toise/internal/graphql/generated"
+	"github.com/toise-dev/toise/internal/hostclaim"
 	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/projection"
 	"github.com/toise-dev/toise/internal/store"
@@ -74,13 +75,19 @@ type Resolver struct {
 	Tenant string
 	// TenantName is the operator's label for that tenant (#361). Decoration:
 	// compare Tenant, render TenantName. Nothing resolves a name to an id.
-	TenantName  string
+	TenantName string
+	// Retention is a func because tenant_retention_max_age reloads without a
+	// restart; nil or a value <= 0 means history is kept without limit.
+	Retention   func() time.Duration
 	Graph       Graph
 	Store       EventReader
 	Engine      *change.Engine
 	Annotations *annotations.Store
 	Audit       *audit.Auditor // nil/disabled = no audit records (ADR 0028)
-	Now         func() time.Time
+	// HostClaims names the agents reporting one host.id; nil leaves the
+	// producer part of hostClaim empty.
+	HostClaims hostclaim.Agents
+	Now        func() time.Time
 	// IdentityThreshold is the same_as confidence at or above which an alias
 	// joins the canonical view (ADR 0020). Zero means canonical.DefaultThreshold,
 	// so a Resolver built without it still answers like the MCP surface rather

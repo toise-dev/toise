@@ -64,6 +64,12 @@ func (r *queryResolver) GraphScope(ctx context.Context, asOf *string) (*generate
 		n := r.TenantName
 		out.TenantName = &n
 	}
+	if r.Retention != nil {
+		if d := r.Retention(); d > 0 {
+			retention := formatRetention(d)
+			out.Retention = &retention
+		}
+	}
 	if r.Store != nil {
 		if h := r.Store.PruneHorizon(); !h.IsZero() {
 			s := h.UTC().Format(time.RFC3339Nano)
@@ -75,4 +81,11 @@ func (r *queryResolver) GraphScope(ctx context.Context, asOf *string) (*generate
 		}
 	}
 	return out, nil
+}
+
+func formatRetention(d time.Duration) string {
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	return d.String()
 }

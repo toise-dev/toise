@@ -399,6 +399,35 @@ type Entity struct {
 	// How finely any timestamp about this entity may be read, or null when no live
 	// producer declares a cadence. Ask for it before comparing event times.
 	Resolution *Resolution `json:"resolution,omitempty"`
+	// Keys for finding this entity's metrics and logs.
+	//
+	// Null only when the entity is no longer resolvable. **Live state, like
+	// `collectedBy`: an `asOf` query answers it from today's graph and not from the
+	// instant asked for.** The MCP `telemetry_keys` tool accepts `as_of`, where this
+	// field does not.
+	//
+	// An empty list of keys is an answer — an address or a route has no telemetry
+	// of its own — not a "not found yet".
+	TelemetryKeys *TelemetryKeys `json:"telemetryKeys,omitempty"`
+	// Present only on a host whose identity is claimed twice, null on every other
+	// entity and on a host with no conflict. Toise reports the conflict and merges
+	// nothing: the host stays one entity, so its attributes and edges may belong to
+	// any of the machines involved.
+	//
+	// Agents are known from live ingestion and, on a node that did not receive the
+	// exports or has restarted, from the last 30 minutes of the event log: null
+	// means no conflict seen, and an agent the log cannot name stays unseen. The
+	// reasons: several agents report this
+	// `host.id` within the last 30 minutes (machines cloned with one identity,
+	// held here as one host); several `host.id` values report this host's name
+	// within the last 30 minutes (one machine identified twice, or two machines
+	// sharing a name); or this host replaced earlier `host.id` values under its
+	// name within the last 30 days (hardware replaced, a migration, a reinstall).
+	//
+	// **Live state: an `asOf` query answers it from today's view, not from the
+	// instant asked for**, and is null when the host is no longer in the live graph.
+	// The MCP surface withholds the block on an `asOf` read; this one does not.
+	HostClaim *HostClaim `json:"hostClaim,omitempty"`
 }
 
 // A paginated list of entities.
@@ -528,6 +557,8 @@ type GraphScope struct {
 	NewestEvent *string `json:"newestEvent,omitempty"`
 	// The retention horizon. History and asOf reads reach no further back, and a window starting before it cannot be answered in full.
 	OldestAnswerable *string `json:"oldestAnswerable,omitempty"`
+	// The retention bound configured for this tenant, as a Go duration like "720h"; null when none is configured, meaning history is kept without limit. Unlike oldestAnswerable it is the setting, not what has already been pruned.
+	Retention *string `json:"retention,omitempty"`
 	// The past instant this scope describes, or null when it describes the present.
 	//
 	// Under `asOf` the counts above come from the folded graph, not the live one: an
@@ -557,6 +588,21 @@ type GroupSummary struct {
 	Groups []EntityGroup `json:"groups"`
 	// Relations from one group to a different one, most numerous first.
 	Links []GroupLink `json:"links"`
+}
+
+// What is claimed twice about a host's identity, and what it means. Each list is
+// empty when that reason does not apply; `message` names the case in one sentence.
+type HostClaim struct {
+	// One sentence naming what is claimed twice and what it means for this host's attributes and edges.
+	Message string `json:"message"`
+	// The agents (`service.instance.id`) reporting this host.id; filled when several do.
+	Producers []string `json:"producers"`
+	// The `host.id` values of live hosts sharing this host's name; filled when several do.
+	HostIds []string `json:"hostIds"`
+	// The `host.id` values this host replaced under its name in the last 30 days of the event log (deleted after appearing before it); filled only on the replacing host.
+	FormerHostIds []string `json:"formerHostIds"`
+	// Set when the log does not fully cover the last 30 minutes, or holds events with no producer: an agent absent from `producers` then proves nothing. Null when the coverage is complete.
+	Coverage *string `json:"coverage,omitempty"`
 }
 
 // The blast radius of one entity's failure, nearest first.
@@ -773,6 +819,48 @@ type ScopeChangeCounts struct {
 }
 
 type Subscription struct {
+}
+
+// One attribute usable to find the entity's metrics and logs. Values must match
+// exactly: a join that almost matches silently returns nothing.
+type TelemetryKey struct {
+	// The OTel resource attribute name, e.g. host.id. Log pipelines usually keep
+	// this dotted form. The value must match exactly.
+	Key string `json:"key"`
+	// The attribute value. It must match the backend value exactly.
+	Value string `json:"value"`
+	// The key as Prometheus-style backends usually spell it: dots are flattened to
+	// underscores, so host.name becomes host_name. Log pipelines usually keep the
+	// dotted form in `key`. Values must match exactly.
+	MetricLabel string `json:"metricLabel"`
+	// Where the key comes from: identity, attribute, or a related entity reached
+	// via a relation.
+	Source string `json:"source"`
+	// Caveat for using this key correctly.
+	Note *string `json:"note,omitempty"`
+}
+
+// The telemetry join keys derived for an entity and guidance for applying them,
+// as exposed by the MCP `telemetry_keys` tool. These keys join the Toise entity
+// to its metrics and logs. Values must match exactly: a join that almost matches
+// silently returns nothing.
+//
+// Whether a join holds depends on how the telemetry reached the backend. It is
+// guaranteed on the OTLP rail, where these keys travel as resource attributes or
+// per-datapoint attributes. On a Prometheus-family backend it holds only where the
+// collector was configured to flatten resource attributes into labels, which is a
+// deployment choice and not a property of the wire, and those backends spell the
+// key with underscores (`host_name`, not `host.name`). On a producer's own scrape
+// endpoint there is no resource at all, so resource-borne keys are simply absent.
+// Log pipelines keep the dotted form.
+type TelemetryKeys struct {
+	// The usable join keys. An empty list is a definite answer that this entity and
+	// the entity that owns it have no telemetry join key, not a lookup still in
+	// progress.
+	Keys []TelemetryKey `json:"keys"`
+	// How to apply the keys against metric and log backends. Values must match
+	// exactly.
+	Guidance string `json:"guidance"`
 }
 
 // A count for one entity or relation type.
