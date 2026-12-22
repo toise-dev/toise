@@ -89,6 +89,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and change reads could take minutes or time out. Lookups are now bounded to
   the event range. No change to the stored format.
 
+- **Concurrent past-instant reads no longer exhaust memory.** Only the
+  rebuild of a past graph was bounded, not the graphs a request then kept
+  until its answer: four clients asking for four instants each added 1.5 GB
+  on a 12,000 entity log. A request now holds one process-wide slot until it
+  ends (one slot per eight CPUs, at least one), and the others wait for it
+  within their own time budget. The same load now adds 280 MB; under heavy
+  concurrent use some requests time out instead. `graphScope(asOf:)` now
+  counts toward the four distinct instants an operation may read, and shares
+  the rebuilt graph with the other fields of the query.
+
 ## [0.33.1] - 2026-12-22
 
 ### Added

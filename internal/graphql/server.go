@@ -19,6 +19,7 @@ import (
 
 	"github.com/toise-dev/toise/internal/graphql/generated"
 	"github.com/toise-dev/toise/internal/graphql/resolvers"
+	"github.com/toise-dev/toise/internal/projection"
 )
 
 // Config tunes the GraphQL server guardrails (patch 5).
@@ -143,7 +144,12 @@ func NewHandler(r *resolvers.Resolver, cfg Config) http.Handler {
 		if oc := gql.GetOperationContext(ctx); oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
 			return next(ctx)
 		}
-		return next(resolvers.WithPastGraphs(ctx))
+		ctx, release := projection.WithPastLease(resolvers.WithPastGraphs(ctx))
+		respond := next(ctx)
+		return func(ctx context.Context) *gql.Response {
+			defer release()
+			return respond(ctx)
+		}
 	})
 
 	// The per-request timeout uses http.TimeoutHandler, whose ResponseWriter

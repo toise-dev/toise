@@ -10,6 +10,7 @@ import (
 	"github.com/toise-dev/toise/internal/annotations"
 	"github.com/toise-dev/toise/internal/audit"
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/projection"
 	"github.com/toise-dev/toise/internal/store"
 	"github.com/toise-dev/toise/internal/version"
 )
@@ -107,6 +108,8 @@ func withTimeout[I, O any](timeout func() time.Duration, fn func(context.Context
 	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in I) (*mcpsdk.CallToolResult, O, error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout())
 		defer cancel()
+		ctx, release := projection.WithPastLease(ctx)
+		defer release()
 		return fn(ctx, req, in)
 	}
 }
