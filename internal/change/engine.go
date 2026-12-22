@@ -142,8 +142,11 @@ type pendingRelation struct {
 
 // liveRef is one armed liveness backstop: the absolute expiry deadline and the
 // producer-declared heartbeat interval that armed it. The interval is kept so
-// a deadline restored from a snapshot can be re-floored after downtime (see
-// RestoreLiveness). A zero deadline means explicit-only (no interval).
+// a deadline restored from a snapshot that lapsed during the downtime can be
+// raised to one interval after the restart, once; a deadline still in the
+// future is extended by at most min(interval, restoreGrace) per restart (see
+// RestoreLiveness, floorDeadline). A zero deadline means explicit-only (no
+// interval).
 //
 // The collection method is NOT a field here: it is half of the map key (refKey),
 // so there is one place holding it and no way for the two to disagree. It was a
@@ -2178,19 +2181,30 @@ func (e *Engine) RestoreLiveness(blob []byte) error {
 	return nil
 }
 
-// floorDeadline raises a restored deadline to now+interval: after downtime
-// longer than a producer's heartbeat interval every stored deadline has
-// lapsed, and without the floor the first sweep would mass-delete entities of
-// producers that are alive but have not re-exported yet, only for them to be
-// re-created moments later. The trade-off: an entity of a producer that truly
-// died during the downtime lingers at most one extra interval before the
-// sweep reaps it. Zero deadlines (explicit-only) and entries without a known
+// restoreGrace is the time a producer is given to re-export after a restart
+// before a restored deadline that is about to fall can expire the entity.
+const restoreGrace = 5 * time.Minute
+
+// floorDeadline keeps a restored deadline from expiring entities of producers
+// that are alive but have not re-exported since the restart. A deadline that
+// lapsed during the downtime is raised to now+interval: after a long outage
+// every stored deadline has lapsed, and without it the first sweep would
+// mass-delete live entities only for them to be re-created moments later. A
+// deadline still in the future is raised to now+min(interval, restoreGrace) if
+// it falls sooner than that, and kept otherwise: a restart extends a future
+// deadline by at most min(interval, restoreGrace), never a full long interval,
+// so the 24 h re-arm per restart is gone. Restarts spaced closer than the
+// grace can still extend a deadline each time: that is a crash loop, not a
+// schedule. Zero deadlines (explicit-only) and entries without a known
 // interval (pre-interval blobs) are returned unchanged.
 func floorDeadline(deadline time.Time, interval time.Duration, now time.Time) time.Time {
 	if deadline.IsZero() || interval <= 0 {
 		return deadline
 	}
-	if floor := now.Add(interval); deadline.Before(floor) {
+	if deadline.Before(now) {
+		return now.Add(interval)
+	}
+	if floor := now.Add(min(interval, restoreGrace)); deadline.Before(floor) {
 		return floor
 	}
 	return deadline

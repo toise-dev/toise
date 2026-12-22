@@ -119,6 +119,7 @@ type ComplexityRoot struct {
 	ChangeEvent struct {
 		ChangeType    func(childComplexity int) int
 		ChangedKeys   func(childComplexity int) int
+		ChangedValues func(childComplexity int) int
 		CommitSeq     func(childComplexity int) int
 		DeleteReason  func(childComplexity int) int
 		DeleteSource  func(childComplexity int) int
@@ -138,9 +139,10 @@ type ComplexityRoot struct {
 	}
 
 	ChangedEntity struct {
-		ChangedKeys  func(childComplexity int) int
-		Entity       func(childComplexity int) int
-		StateChanged func(childComplexity int) int
+		ChangedKeys   func(childComplexity int) int
+		ChangedValues func(childComplexity int) int
+		Entity        func(childComplexity int) int
+		StateChanged  func(childComplexity int) int
 	}
 
 	DeleteSourceCount struct {
@@ -204,6 +206,7 @@ type ComplexityRoot struct {
 	}
 
 	GraphDiff struct {
+		Around             func(childComplexity int) int
 		Covered            func(childComplexity int) int
 		EntitiesChanged    func(childComplexity int) int
 		EntitiesCreated    func(childComplexity int) int
@@ -218,6 +221,12 @@ type ComplexityRoot struct {
 		To                 func(childComplexity int) int
 		Totals             func(childComplexity int) int
 		Truncated          func(childComplexity int) int
+	}
+
+	GraphDiffAround struct {
+		Depth            func(childComplexity int) int
+		Entity           func(childComplexity int) int
+		NeighborhoodSize func(childComplexity int) int
 	}
 
 	GraphDiffTotals struct {
@@ -285,6 +294,24 @@ type ComplexityRoot struct {
 		HasNextPage func(childComplexity int) int
 	}
 
+	Path struct {
+		ConvergenceNote  func(childComplexity int) int
+		ConvergenceTotal func(childComplexity int) int
+		Convergences     func(childComplexity int) int
+		From             func(childComplexity int) int
+		Hops             func(childComplexity int) int
+		MaxHops          func(childComplexity int) int
+		Path             func(childComplexity int) int
+		Reachable        func(childComplexity int) int
+		To               func(childComplexity int) int
+	}
+
+	PathHop struct {
+		Direction   func(childComplexity int) int
+		Entity      func(childComplexity int) int
+		ViaRelation func(childComplexity int) int
+	}
+
 	ProducerSeen struct {
 		AgeSeconds func(childComplexity int) int
 		LastSeen   func(childComplexity int) int
@@ -298,10 +325,11 @@ type ComplexityRoot struct {
 		Entities       func(childComplexity int, filter *EntityFilter, first *int, after *string, asOf *string) int
 		Entity         func(childComplexity int, id string, asOf *string) int
 		EntityHistory  func(childComplexity int, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) int
-		GraphDiff      func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int) int
+		GraphDiff      func(childComplexity int, from string, to *string, entityType *string, relationType *string, limit *int, around *string, depth *int) int
 		GraphScope     func(childComplexity int, asOf *string) int
 		GroupSummary   func(childComplexity int, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) int
 		Impact         func(childComplexity int, id string, maxDepth *int, limit *int, asOf *string) int
+		Path           func(childComplexity int, from string, to string, maxHops *int, relationType *string, asOf *string) int
 		Producers      func(childComplexity int) int
 		RecentChanges  func(childComplexity int, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) int
 		Relations      func(childComplexity int, filter *RelationFilter, first *int, after *string, asOf *string) int
@@ -371,6 +399,13 @@ type ComplexityRoot struct {
 		Count func(childComplexity int) int
 		Type  func(childComplexity int) int
 	}
+
+	ValueChange struct {
+		After       func(childComplexity int) int
+		Before      func(childComplexity int) int
+		BeforeKnown func(childComplexity int) int
+		Key         func(childComplexity int) int
+	}
 }
 
 type EntityResolver interface {
@@ -389,12 +424,13 @@ type QueryResolver interface {
 	GroupSummary(ctx context.Context, key string, inherit *bool, includeTypes []string, excludeTypes []string, asOf *string) (*GroupSummary, error)
 	Entity(ctx context.Context, id string, asOf *string) (*Entity, error)
 	Impact(ctx context.Context, id string, maxDepth *int, limit *int, asOf *string) (*Impact, error)
+	Path(ctx context.Context, from string, to string, maxHops *int, relationType *string, asOf *string) (*Path, error)
 	Entities(ctx context.Context, filter *EntityFilter, first *int, after *string, asOf *string) (*EntityConnection, error)
 	SearchEntities(ctx context.Context, text string, types []string, first *int) (*EntitySearch, error)
 	Relations(ctx context.Context, filter *RelationFilter, first *int, after *string, asOf *string) (*RelationConnection, error)
 	EntityHistory(ctx context.Context, id string, since *string, until *string, asKnownAt *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
 	RecentChanges(ctx context.Context, window *string, from *string, to *string, scope *string, match []AttributeMatch, entityType *string, includeHeartbeats bool, first *int, after *string) (*ChangeConnection, error)
-	GraphDiff(ctx context.Context, from string, to *string, entityType *string, relationType *string, limit *int) (*GraphDiff, error)
+	GraphDiff(ctx context.Context, from string, to *string, entityType *string, relationType *string, limit *int, around *string, depth *int) (*GraphDiff, error)
 	ChangeCounts(ctx context.Context, from string, to *string, step string, scope *string, entityType *string, relationType *string, groupByScope *bool) (*ChangeCounts, error)
 	Producers(ctx context.Context) ([]ProducerSeen, error)
 	Canonical(ctx context.Context, id string, asOf *string) (*CanonicalGroup, error)
@@ -732,6 +768,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ChangeEvent.ChangedKeys(childComplexity), true
+	case "ChangeEvent.changedValues":
+		if e.ComplexityRoot.ChangeEvent.ChangedValues == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangeEvent.ChangedValues(childComplexity), true
 	case "ChangeEvent.commitSeq":
 		if e.ComplexityRoot.ChangeEvent.CommitSeq == nil {
 			break
@@ -818,6 +860,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ChangedEntity.ChangedKeys(childComplexity), true
+	case "ChangedEntity.changedValues":
+		if e.ComplexityRoot.ChangedEntity.ChangedValues == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangedEntity.ChangedValues(childComplexity), true
 	case "ChangedEntity.entity":
 		if e.ComplexityRoot.ChangedEntity.Entity == nil {
 			break
@@ -1055,6 +1103,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.EntitySearchHit.Rank(childComplexity), true
 
+	case "GraphDiff.around":
+		if e.ComplexityRoot.GraphDiff.Around == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiff.Around(childComplexity), true
 	case "GraphDiff.covered":
 		if e.ComplexityRoot.GraphDiff.Covered == nil {
 			break
@@ -1139,6 +1193,25 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GraphDiff.Truncated(childComplexity), true
+
+	case "GraphDiffAround.depth":
+		if e.ComplexityRoot.GraphDiffAround.Depth == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiffAround.Depth(childComplexity), true
+	case "GraphDiffAround.entity":
+		if e.ComplexityRoot.GraphDiffAround.Entity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiffAround.Entity(childComplexity), true
+	case "GraphDiffAround.neighborhoodSize":
+		if e.ComplexityRoot.GraphDiffAround.NeighborhoodSize == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphDiffAround.NeighborhoodSize(childComplexity), true
 
 	case "GraphDiffTotals.entitiesChanged":
 		if e.ComplexityRoot.GraphDiffTotals.EntitiesChanged == nil {
@@ -1382,6 +1455,80 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.PageInfo.HasNextPage(childComplexity), true
 
+	case "Path.convergenceNote":
+		if e.ComplexityRoot.Path.ConvergenceNote == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.ConvergenceNote(childComplexity), true
+	case "Path.convergenceTotal":
+		if e.ComplexityRoot.Path.ConvergenceTotal == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.ConvergenceTotal(childComplexity), true
+	case "Path.convergences":
+		if e.ComplexityRoot.Path.Convergences == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.Convergences(childComplexity), true
+	case "Path.from":
+		if e.ComplexityRoot.Path.From == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.From(childComplexity), true
+	case "Path.hops":
+		if e.ComplexityRoot.Path.Hops == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.Hops(childComplexity), true
+	case "Path.maxHops":
+		if e.ComplexityRoot.Path.MaxHops == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.MaxHops(childComplexity), true
+	case "Path.path":
+		if e.ComplexityRoot.Path.Path == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.Path(childComplexity), true
+	case "Path.reachable":
+		if e.ComplexityRoot.Path.Reachable == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.Reachable(childComplexity), true
+	case "Path.to":
+		if e.ComplexityRoot.Path.To == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Path.To(childComplexity), true
+
+	case "PathHop.direction":
+		if e.ComplexityRoot.PathHop.Direction == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PathHop.Direction(childComplexity), true
+	case "PathHop.entity":
+		if e.ComplexityRoot.PathHop.Entity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PathHop.Entity(childComplexity), true
+	case "PathHop.viaRelation":
+		if e.ComplexityRoot.PathHop.ViaRelation == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PathHop.ViaRelation(childComplexity), true
+
 	case "ProducerSeen.ageSeconds":
 		if e.ComplexityRoot.ProducerSeen.AgeSeconds == nil {
 			break
@@ -1472,7 +1619,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.GraphDiff(childComplexity, args["from"].(string), args["to"].(*string), args["entityType"].(*string), args["relationType"].(*string), args["limit"].(*int)), true
+		return e.ComplexityRoot.Query.GraphDiff(childComplexity, args["from"].(string), args["to"].(*string), args["entityType"].(*string), args["relationType"].(*string), args["limit"].(*int), args["around"].(*string), args["depth"].(*int)), true
 	case "Query.graphScope":
 		if e.ComplexityRoot.Query.GraphScope == nil {
 			break
@@ -1507,6 +1654,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Query.Impact(childComplexity, args["id"].(string), args["maxDepth"].(*int), args["limit"].(*int), args["asOf"].(*string)), true
 
+	case "Query.path":
+		if e.ComplexityRoot.Query.Path == nil {
+			break
+		}
+
+		args, err := ec.field_Query_path_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Path(childComplexity, args["from"].(string), args["to"].(string), args["maxHops"].(*int), args["relationType"].(*string), args["asOf"].(*string)), true
 	case "Query.producers":
 		if e.ComplexityRoot.Query.Producers == nil {
 			break
@@ -1770,6 +1928,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.TypeCount.Type(childComplexity), true
+
+	case "ValueChange.after":
+		if e.ComplexityRoot.ValueChange.After == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.After(childComplexity), true
+	case "ValueChange.before":
+		if e.ComplexityRoot.ValueChange.Before == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.Before(childComplexity), true
+	case "ValueChange.beforeKnown":
+		if e.ComplexityRoot.ValueChange.BeforeKnown == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.BeforeKnown(childComplexity), true
+	case "ValueChange.key":
+		if e.ComplexityRoot.ValueChange.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.Key(childComplexity), true
 
 	}
 	return 0, false
@@ -2416,6 +2599,13 @@ type ChangeEvent {
   "For attribute/state changes, the keys that changed."
   changedKeys: [String!]!
   """
+  For attribute/state changes returned by ` + "`" + `recentChanges` + "`" + `: each changed key with
+  the value Toise held just before the change and the value after it. Empty when
+  not applicable (relation events, other change types, and every other query or
+  subscription that returns this type).
+  """
+  changedValues: [ValueChange!]!
+  """
   For an entity.deleted event, the producer's motive (entity.delete.reason):
   an OPEN enum (e.g. ` + "`" + `terminated` + "`" + `, ` + "`" + `expired` + "`" + `, ` + "`" + `evicted` + "`" + `, ` + "`" + `user_requested` + "`" + `,
   ` + "`" + `scaled_down` + "`" + `) kept verbatim. Null when none was given or for non-delete
@@ -2672,6 +2862,23 @@ type Query {
   impact(id: ID!, maxDepth: Int = 10, limit: Int = 50, asOf: String): Impact
 
   """
+  The shortest path between two entities, traversing relations in either
+  direction: the same walk the MCP find_path tool performs. A dependency on
+  an observed network endpoint is reached but not crossed, since two
+  dependents dialing the same destination is not a route; a weak same_as
+  alias is not crossed either, while a strong one is and appears as a
+  same_as hop. When to is unreachable within maxHops, reachable=false is an
+  answer, not an error, and convergences lists the terminal entities both
+  ends reach — read convergenceNote before concluding anything from it.
+  from and to accept the identity fingerprint, an inline identity
+  (type:key=value) or a logical id; returns null when either is unknown or
+  deleted. maxHops must be 1 to 10 (outside that range is an error).
+  relationType restricts traversal to a single relation type. asOf replays
+  the log (costly; same caveat as ` + "`" + `entity` + "`" + `).
+  """
+  path(from: ID!, to: ID!, maxHops: Int = 10, relationType: String, asOf: String): Path
+
+  """
   List entities (current state) in ascending id order (ULIDs are time-sortable,
   so this is oldest-first), with Relay pagination. Use ` + "`" + `first` + "`" + ` (default 50,
   **maximum 200**) and ` + "`" + `after` + "`" + ` (an ` + "`" + `endCursor` + "`" + ` from a previous page). Provide
@@ -2781,8 +2988,18 @@ type Query {
   the window; in that case a small diff is not evidence that little changed.
   Computing the diff scans every event in the window, so a very wide window
   is slow.
+
+  ` + "`" + `around` + "`" + ` restricts the answer to the neighborhood of one entity (a fingerprint,
+  an inline identity ` + "`" + `type:key=value` + "`" + `, or an id) so that fleet-wide churn cannot
+  crowd the relevant changes out of the list limit. The neighborhood is taken in
+  the live graph now, up to ` + "`" + `depth` + "`" + ` hops (1 to 4, default 2) over relations of
+  any type in both directions, plus the other ends of relations that changed in
+  the window. An entity that was not linked within ` + "`" + `depth` + "`" + ` at any point the live
+  graph or the window shows is not included. ` + "`" + `depth` + "`" + ` without ` + "`" + `around` + "`" + ` is an
+  error; an ` + "`" + `around` + "`" + ` that is not in the live graph is an error. Totals, limits
+  and ` + "`" + `truncated` + "`" + ` then describe the neighborhood only.
   """
-  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
+  graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50, around: String, depth: Int): GraphDiff!
 
   """
   Event counts per fixed ` + "`" + `step` + "`" + ` bucket over the window from ` + "`" + `from` + "`" + ` up to but not including
@@ -2875,6 +3092,38 @@ type Subscription {
   relationChanged(filter: ChangeFilter): ChangeEvent!
 }
 
+"""The shortest route between two entities, or the near miss when there is none."""
+type Path {
+  "The entity the search started from."
+  from: Entity!
+  "The entity the search was trying to reach."
+  to: Entity!
+  "True when a route within maxHops was found."
+  reachable: Boolean!
+  "Number of edges on the path; 0 when from and to are the same entity, and 0 when unreachable."
+  hops: Int!
+  "The cap that was applied to the search."
+  maxHops: Int!
+  "Entities along the path, start first; empty when unreachable."
+  path: [PathHop!]!
+  "Terminal entities both ends reach when no path was found; empty when reachable."
+  convergences: [Entity!]!
+  "How many convergences were found, when convergences lists fewer."
+  convergenceTotal: Int!
+  "Caveats about the convergences; null unless convergences were found."
+  convergenceNote: String
+}
+
+"""One entity on a path."""
+type PathHop {
+  "The entity at this position on the path."
+  entity: Entity!
+  "The relation type that led to this entity; null on the start entity."
+  viaRelation: String
+  "outgoing when the edge points from the previous hop to this one, incoming otherwise; null on the start entity."
+  direction: String
+}
+
 "Result of a text search over the live entity graph."
 type EntitySearch {
   "Matching entities, best rank first, cut short by the first argument."
@@ -2929,10 +3178,22 @@ type ImpactTypeCount {
   count: Int!
 }
 
+"The neighborhood a graph diff was restricted to."
+type GraphDiffAround {
+  "The entity the diff is centered on."
+  entity: Entity!
+  "Hops taken in the live graph."
+  depth: Int!
+  "Entities in the neighborhood: the live graph within ` + "`" + `depth` + "`" + ` plus the other ends of relations changed in the window."
+  neighborhoodSize: Int!
+}
+
 "Net difference between the graph at two instants."
 type GraphDiff {
   from: String!
   to: String!
+  "Set when the diff was restricted with ` + "`" + `around` + "`" + `."
+  around: GraphDiffAround
   summary: String!
   "Set when retention cut the window; a small diff is then not evidence that little changed."
   covered: String
@@ -3013,11 +3274,25 @@ type DeletedEntity {
   deleteReason: String
 }
 
+"One changed attribute: the value Toise held just before the change and the value after it."
+type ValueChange {
+  "The attribute key, in its public spelling."
+  key: String!
+  "The value Toise held just before the change. Null when the key did not exist then, but only if ` + "`" + `beforeKnown` + "`" + ` is true."
+  before: Attribute
+  "False when Toise no longer holds the state before this change (retention, or too far back in the log): ` + "`" + `before` + "`" + ` is then null and says nothing about whether the key existed."
+  beforeKnown: Boolean!
+  "Null when the change removed the key."
+  after: Attribute
+}
+
 "An entity whose attributes or state differ between the two instants."
 type ChangedEntity {
   entity: Entity!
   changedKeys: [String!]!
   stateChanged: Boolean!
+  "For each changed key, the value before the window's first change to this entity and the value at the end of the window. A key that changed and changed back appears with before equal to after."
+  changedValues: [ValueChange!]!
 }
 
 "One producer and collection scope, and when Toise last heard it."
@@ -3258,6 +3533,8 @@ func (ec *executionContext) childFields_ChangeEvent(ctx context.Context, field g
 		return ec.fieldContext_ChangeEvent_schemaVersion(ctx, field)
 	case "changedKeys":
 		return ec.fieldContext_ChangeEvent_changedKeys(ctx, field)
+	case "changedValues":
+		return ec.fieldContext_ChangeEvent_changedValues(ctx, field)
 	case "deleteReason":
 		return ec.fieldContext_ChangeEvent_deleteReason(ctx, field)
 	case "deleteSource":
@@ -3290,6 +3567,8 @@ func (ec *executionContext) childFields_ChangedEntity(ctx context.Context, field
 		return ec.fieldContext_ChangedEntity_changedKeys(ctx, field)
 	case "stateChanged":
 		return ec.fieldContext_ChangedEntity_stateChanged(ctx, field)
+	case "changedValues":
+		return ec.fieldContext_ChangedEntity_changedValues(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ChangedEntity", field.Name)
 }
@@ -3420,6 +3699,8 @@ func (ec *executionContext) childFields_GraphDiff(ctx context.Context, field gra
 		return ec.fieldContext_GraphDiff_from(ctx, field)
 	case "to":
 		return ec.fieldContext_GraphDiff_to(ctx, field)
+	case "around":
+		return ec.fieldContext_GraphDiff_around(ctx, field)
 	case "summary":
 		return ec.fieldContext_GraphDiff_summary(ctx, field)
 	case "covered":
@@ -3446,6 +3727,18 @@ func (ec *executionContext) childFields_GraphDiff(ctx context.Context, field gra
 		return ec.fieldContext_GraphDiff_relationsTransient(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type GraphDiff", field.Name)
+}
+
+func (ec *executionContext) childFields_GraphDiffAround(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "entity":
+		return ec.fieldContext_GraphDiffAround_entity(ctx, field)
+	case "depth":
+		return ec.fieldContext_GraphDiffAround_depth(ctx, field)
+	case "neighborhoodSize":
+		return ec.fieldContext_GraphDiffAround_neighborhoodSize(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type GraphDiffAround", field.Name)
 }
 
 func (ec *executionContext) childFields_GraphDiffTotals(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3568,6 +3861,42 @@ func (ec *executionContext) childFields_PageInfo(ctx context.Context, field grap
 		return ec.fieldContext_PageInfo_endCursor(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type PageInfo", field.Name)
+}
+
+func (ec *executionContext) childFields_Path(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "from":
+		return ec.fieldContext_Path_from(ctx, field)
+	case "to":
+		return ec.fieldContext_Path_to(ctx, field)
+	case "reachable":
+		return ec.fieldContext_Path_reachable(ctx, field)
+	case "hops":
+		return ec.fieldContext_Path_hops(ctx, field)
+	case "maxHops":
+		return ec.fieldContext_Path_maxHops(ctx, field)
+	case "path":
+		return ec.fieldContext_Path_path(ctx, field)
+	case "convergences":
+		return ec.fieldContext_Path_convergences(ctx, field)
+	case "convergenceTotal":
+		return ec.fieldContext_Path_convergenceTotal(ctx, field)
+	case "convergenceNote":
+		return ec.fieldContext_Path_convergenceNote(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type Path", field.Name)
+}
+
+func (ec *executionContext) childFields_PathHop(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "entity":
+		return ec.fieldContext_PathHop_entity(ctx, field)
+	case "viaRelation":
+		return ec.fieldContext_PathHop_viaRelation(ctx, field)
+	case "direction":
+		return ec.fieldContext_PathHop_direction(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type PathHop", field.Name)
 }
 
 func (ec *executionContext) childFields_ProducerSeen(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3700,6 +4029,20 @@ func (ec *executionContext) childFields_TypeCount(ctx context.Context, field gra
 		return ec.fieldContext_TypeCount_count(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type TypeCount", field.Name)
+}
+
+func (ec *executionContext) childFields_ValueChange(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "key":
+		return ec.fieldContext_ValueChange_key(ctx, field)
+	case "before":
+		return ec.fieldContext_ValueChange_before(ctx, field)
+	case "beforeKnown":
+		return ec.fieldContext_ValueChange_beforeKnown(ctx, field)
+	case "after":
+		return ec.fieldContext_ValueChange_after(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ValueChange", field.Name)
 }
 
 func (ec *executionContext) childFields___Directive(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -4103,6 +4446,22 @@ func (ec *executionContext) field_Query_graphDiff_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["limit"] = arg4
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "around",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["around"] = arg5
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "depth",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["depth"] = arg6
 	return args, nil
 }
 
@@ -4201,6 +4560,52 @@ func (ec *executionContext) field_Query_impact_args(ctx context.Context, rawArgs
 		return nil, err
 	}
 	args["asOf"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_path_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "from",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["from"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "to",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["to"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "maxHops",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["maxHops"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "relationType",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["relationType"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "asOf",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["asOf"] = arg4
 	return args, nil
 }
 
@@ -5829,6 +6234,38 @@ func (ec *executionContext) fieldContext_ChangeEvent_changedKeys(_ context.Conte
 	return graphql.NewScalarFieldContext("ChangeEvent", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _ChangeEvent_changedValues(ctx context.Context, field graphql.CollectedField, obj *ChangeEvent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangeEvent_changedValues(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ChangedValues, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ValueChange) graphql.Marshaler {
+			return ec.marshalNValueChange2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChangeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ChangeEvent_changedValues(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChangeEvent",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ValueChange(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChangeEvent_deleteReason(ctx context.Context, field graphql.CollectedField, obj *ChangeEvent) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -6084,6 +6521,38 @@ func (ec *executionContext) _ChangedEntity_stateChanged(ctx context.Context, fie
 }
 func (ec *executionContext) fieldContext_ChangedEntity_stateChanged(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ChangedEntity", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _ChangedEntity_changedValues(ctx context.Context, field graphql.CollectedField, obj *ChangedEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangedEntity_changedValues(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ChangedValues, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ValueChange) graphql.Marshaler {
+			return ec.marshalNValueChange2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChangeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ChangedEntity_changedValues(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChangedEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ValueChange(ctx, field)
+		},
+	}
+	return fc, nil
 }
 
 func (ec *executionContext) _DeleteSourceCount_source(ctx context.Context, field graphql.CollectedField, obj *DeleteSourceCount) (ret graphql.Marshaler) {
@@ -7068,6 +7537,38 @@ func (ec *executionContext) fieldContext_GraphDiff_to(_ context.Context, field g
 	return graphql.NewScalarFieldContext("GraphDiff", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _GraphDiff_around(ctx context.Context, field graphql.CollectedField, obj *GraphDiff) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiff_around(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Around, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *GraphDiffAround) graphql.Marshaler {
+			return ec.marshalOGraphDiffAround2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGraphDiffAround(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiff_around(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GraphDiff",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_GraphDiffAround(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _GraphDiff_summary(ctx context.Context, field graphql.CollectedField, obj *GraphDiff) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -7423,6 +7924,84 @@ func (ec *executionContext) fieldContext_GraphDiff_relationsTransient(_ context.
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _GraphDiffAround_entity(ctx context.Context, field graphql.CollectedField, obj *GraphDiffAround) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiffAround_entity(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Entity, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiffAround_entity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "GraphDiffAround",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _GraphDiffAround_depth(ctx context.Context, field graphql.CollectedField, obj *GraphDiffAround) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiffAround_depth(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Depth, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiffAround_depth(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphDiffAround", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _GraphDiffAround_neighborhoodSize(ctx context.Context, field graphql.CollectedField, obj *GraphDiffAround) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphDiffAround_neighborhoodSize(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NeighborhoodSize, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_GraphDiffAround_neighborhoodSize(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphDiffAround", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
 func (ec *executionContext) _GraphDiffTotals_entitiesCreated(ctx context.Context, field graphql.CollectedField, obj *GraphDiffTotals) (ret graphql.Marshaler) {
@@ -8383,6 +8962,327 @@ func (ec *executionContext) fieldContext_PageInfo_endCursor(_ context.Context, f
 	return graphql.NewScalarFieldContext("PageInfo", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _Path_from(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_from(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.From, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Path",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Path_to(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_to(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.To, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Path",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Path_reachable(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_reachable(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Reachable, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_reachable(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Path", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _Path_hops(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_hops(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Hops, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_hops(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Path", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Path_maxHops(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_maxHops(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.MaxHops, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_maxHops(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Path", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Path_path(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_path(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Path, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []PathHop) graphql.Marshaler {
+			return ec.marshalNPathHop2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐPathHopᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_path(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Path",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PathHop(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Path_convergences(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_convergences(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Convergences, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntityᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_convergences(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Path",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Path_convergenceTotal(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_convergenceTotal(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ConvergenceTotal, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Path_convergenceTotal(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Path", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _Path_convergenceNote(ctx context.Context, field graphql.CollectedField, obj *Path) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Path_convergenceNote(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ConvergenceNote, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Path_convergenceNote(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Path", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _PathHop_entity(ctx context.Context, field graphql.CollectedField, obj *PathHop) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PathHop_entity(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Entity, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Entity) graphql.Marshaler {
+			return ec.marshalNEntity2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐEntity(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PathHop_entity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PathHop",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Entity(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PathHop_viaRelation(ctx context.Context, field graphql.CollectedField, obj *PathHop) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PathHop_viaRelation(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ViaRelation, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_PathHop_viaRelation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PathHop", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _PathHop_direction(ctx context.Context, field graphql.CollectedField, obj *PathHop) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PathHop_direction(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Direction, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_PathHop_direction(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PathHop", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _ProducerSeen_producer(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -8651,6 +9551,50 @@ func (ec *executionContext) fieldContext_Query_impact(ctx context.Context, field
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_path(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_path(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Path(ctx, fc.Args["from"].(string), fc.Args["to"].(string), fc.Args["maxHops"].(*int), fc.Args["relationType"].(*string), fc.Args["asOf"].(*string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Path) graphql.Marshaler {
+			return ec.marshalOPath2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐPath(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Query_path(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Path(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_path_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_entities(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -8881,7 +9825,7 @@ func (ec *executionContext) _Query_graphDiff(ctx context.Context, field graphql.
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().GraphDiff(ctx, fc.Args["from"].(string), fc.Args["to"].(*string), fc.Args["entityType"].(*string), fc.Args["relationType"].(*string), fc.Args["limit"].(*int))
+			return ec.Resolvers.Query().GraphDiff(ctx, fc.Args["from"].(string), fc.Args["to"].(*string), fc.Args["entityType"].(*string), fc.Args["relationType"].(*string), fc.Args["limit"].(*int), fc.Args["around"].(*string), fc.Args["depth"].(*int))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *GraphDiff) graphql.Marshaler {
@@ -9987,6 +10931,116 @@ func (ec *executionContext) _TypeCount_count(ctx context.Context, field graphql.
 }
 func (ec *executionContext) fieldContext_TypeCount_count(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("TypeCount", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _ValueChange_key(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_key(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValueChange", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ValueChange_before(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_before(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Before, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Attribute) graphql.Marshaler {
+			return ec.marshalOAttribute2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttribute(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_before(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ValueChange",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Attribute(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ValueChange_beforeKnown(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_beforeKnown(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.BeforeKnown, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_beforeKnown(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValueChange", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _ValueChange_after(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_after(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.After, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Attribute) graphql.Marshaler {
+			return ec.marshalOAttribute2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttribute(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_after(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ValueChange",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Attribute(ctx, field)
+		},
+	}
+	return fc, nil
 }
 
 func (ec *executionContext) ___Directive_name(ctx context.Context, field graphql.CollectedField, obj *introspection.Directive) (ret graphql.Marshaler) {
@@ -11889,6 +12943,11 @@ func (ec *executionContext) _ChangeEvent(ctx context.Context, sel ast.SelectionS
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "changedValues":
+			out.Values[i] = ec._ChangeEvent_changedValues(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "deleteReason":
 			out.Values[i] = ec._ChangeEvent_deleteReason(ctx, field, obj)
 		case "deleteSource":
@@ -11992,6 +13051,11 @@ func (ec *executionContext) _ChangedEntity(ctx context.Context, sel ast.Selectio
 			}
 		case "stateChanged":
 			out.Values[i] = ec._ChangedEntity_stateChanged(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "changedValues":
+			out.Values[i] = ec._ChangedEntity_changedValues(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -12656,6 +13720,8 @@ func (ec *executionContext) _GraphDiff(ctx context.Context, sel ast.SelectionSet
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "around":
+			out.Values[i] = ec._GraphDiff_around(ctx, field, obj)
 		case "summary":
 			out.Values[i] = ec._GraphDiff_summary(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -12710,6 +13776,55 @@ func (ec *executionContext) _GraphDiff(ctx context.Context, sel ast.SelectionSet
 			}
 		case "relationsTransient":
 			out.Values[i] = ec._GraphDiff_relationsTransient(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var graphDiffAroundImplementors = []string{"GraphDiffAround"}
+
+func (ec *executionContext) _GraphDiffAround(ctx context.Context, sel ast.SelectionSet, obj *GraphDiffAround) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, graphDiffAroundImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("GraphDiffAround")
+		case "entity":
+			out.Values[i] = ec._GraphDiffAround_entity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "depth":
+			out.Values[i] = ec._GraphDiffAround_depth(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "neighborhoodSize":
+			out.Values[i] = ec._GraphDiffAround_neighborhoodSize(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -13224,6 +14339,125 @@ func (ec *executionContext) _PageInfo(ctx context.Context, sel ast.SelectionSet,
 	return out
 }
 
+var pathImplementors = []string{"Path"}
+
+func (ec *executionContext) _Path(ctx context.Context, sel ast.SelectionSet, obj *Path) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pathImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("Path")
+		case "from":
+			out.Values[i] = ec._Path_from(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "to":
+			out.Values[i] = ec._Path_to(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "reachable":
+			out.Values[i] = ec._Path_reachable(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hops":
+			out.Values[i] = ec._Path_hops(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "maxHops":
+			out.Values[i] = ec._Path_maxHops(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "path":
+			out.Values[i] = ec._Path_path(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "convergences":
+			out.Values[i] = ec._Path_convergences(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "convergenceTotal":
+			out.Values[i] = ec._Path_convergenceTotal(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "convergenceNote":
+			out.Values[i] = ec._Path_convergenceNote(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var pathHopImplementors = []string{"PathHop"}
+
+func (ec *executionContext) _PathHop(ctx context.Context, sel ast.SelectionSet, obj *PathHop) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pathHopImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PathHop")
+		case "entity":
+			out.Values[i] = ec._PathHop_entity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "viaRelation":
+			out.Values[i] = ec._PathHop_viaRelation(ctx, field, obj)
+		case "direction":
+			out.Values[i] = ec._PathHop_direction(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var producerSeenImplementors = []string{"ProducerSeen"}
 
 func (ec *executionContext) _ProducerSeen(ctx context.Context, sel ast.SelectionSet, obj *ProducerSeen) graphql.Marshaler {
@@ -13370,6 +14604,25 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_impact(ctx, field)
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "path":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_path(ctx, field)
 				return res
 			}
 
@@ -14123,6 +15376,54 @@ func (ec *executionContext) _TypeCount(ctx context.Context, sel ast.SelectionSet
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var valueChangeImplementors = []string{"ValueChange"}
+
+func (ec *executionContext) _ValueChange(ctx context.Context, sel ast.SelectionSet, obj *ValueChange) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, valueChangeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ValueChange")
+		case "key":
+			out.Values[i] = ec._ValueChange_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "before":
+			out.Values[i] = ec._ValueChange_before(ctx, field, obj)
+		case "beforeKnown":
+			out.Values[i] = ec._ValueChange_beforeKnown(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "after":
+			out.Values[i] = ec._ValueChange_after(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -15070,6 +16371,26 @@ func (ec *executionContext) marshalNPageInfo2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoi
 	return ec._PageInfo(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNPathHop2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐPathHop(ctx context.Context, sel ast.SelectionSet, v PathHop) graphql.Marshaler {
+	return ec._PathHop(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNPathHop2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐPathHopᚄ(ctx context.Context, sel ast.SelectionSet, v []PathHop) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNPathHop2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐPathHop(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) marshalNProducerSeen2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐProducerSeen(ctx context.Context, sel ast.SelectionSet, v ProducerSeen) graphql.Marshaler {
 	return ec._ProducerSeen(ctx, sel, &v)
 }
@@ -15280,6 +16601,26 @@ func (ec *executionContext) marshalNTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋto
 	return ret
 }
 
+func (ec *executionContext) marshalNValueChange2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChange(ctx context.Context, sel ast.SelectionSet, v ValueChange) graphql.Marshaler {
+	return ec._ValueChange(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNValueChange2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChangeᚄ(ctx context.Context, sel ast.SelectionSet, v []ValueChange) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNValueChange2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChange(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) unmarshalNValueType2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueType(ctx context.Context, v any) (ValueType, error) {
 	var res ValueType
 	err := res.UnmarshalGQL(v)
@@ -15438,6 +16779,13 @@ func (ec *executionContext) marshalOAnnotation2ᚖgithubᚗcomᚋtoiseᚑdevᚋt
 	return ec._Annotation(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalOAttribute2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttribute(ctx context.Context, sel ast.SelectionSet, v *Attribute) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._Attribute(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalOAttributeMatch2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttributeMatchᚄ(ctx context.Context, v any) ([]AttributeMatch, error) {
 	if v == nil {
 		return nil, nil
@@ -15551,6 +16899,13 @@ func (ec *executionContext) unmarshalOEntityFilter2ᚖgithubᚗcomᚋtoiseᚑdev
 	return &res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) marshalOGraphDiffAround2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐGraphDiffAround(ctx context.Context, sel ast.SelectionSet, v *GraphDiffAround) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._GraphDiffAround(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalOID2ᚖstring(ctx context.Context, v any) (*string, error) {
 	if v == nil {
 		return nil, nil
@@ -15592,6 +16947,13 @@ func (ec *executionContext) marshalOInt2ᚖint(ctx context.Context, sel ast.Sele
 	_ = ctx
 	res := graphql.MarshalInt(*v)
 	return res
+}
+
+func (ec *executionContext) marshalOPath2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐPath(ctx context.Context, sel ast.SelectionSet, v *Path) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._Path(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalORelation2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐRelation(ctx context.Context, sel ast.SelectionSet, v *Relation) graphql.Marshaler {
