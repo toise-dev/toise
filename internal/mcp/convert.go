@@ -116,6 +116,9 @@ type Change struct {
 	Disappearance string    `json:"disappearance,omitempty" jsonschema:"delete_source in plain language, including what it does NOT mean"`
 	Entity        *Entity   `json:"entity,omitempty"`
 	Relation      *Relation `json:"relation,omitempty"`
+	// ChangedValues carries the before and after value of each changed
+	// attribute on an entity update or state change.
+	ChangedValues []ValueChange `json:"changed_values,omitempty" jsonschema:"for entity.attribute_updated and entity.state_changed: each changed key with the value Toise held just before the change and the value after it. before is null when the key did not exist then, but only if before_known is true; before_known is false when the earlier state is no longer in the log"`
 }
 
 // disappearanceGloss renders a delete_source as a sentence a reader cannot
