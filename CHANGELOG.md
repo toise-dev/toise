@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client can tell a decision from missing data and say why instead of
   printing the raw identity. MCP already returned it in `describe_type`.
 
+- **`graphScope.retention` in GraphQL.** The scope block gave the horizon
+  retention had already pruned to (`oldestAnswerable`) but not the bound the
+  operator configured, so a client could not tell a tenant kept for thirty
+  days from one kept without limit. `retention` is that bound as a Go
+  duration such as `"720h"`, resolved per tenant exactly as pruning does
+  (including after a config reload), and null when no bound is set.
+
 ### Fixed
 
 - **`recentChanges` and `recent_changes` name both ends of a relation whose

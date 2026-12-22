@@ -474,7 +474,13 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		res := &resolvers.Resolver{
 			Tenant:     st.Tenant,
 			TenantName: settings.Load().names[st.Tenant],
-			Graph:      st.Graph, Store: st.Store, Engine: st.Engine,
+			Retention: func() time.Duration {
+				if d, ok := settings.Load().retention[st.Tenant]; ok {
+					return d
+				}
+				return storeCfg.RetentionMaxAge
+			},
+			Graph: st.Graph, Store: st.Store, Engine: st.Engine,
 			Annotations: st.Annotations, Audit: auditor,
 			IdentityThreshold: cfg.IdentityThreshold,
 		}

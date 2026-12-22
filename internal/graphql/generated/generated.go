@@ -236,6 +236,7 @@ type ComplexityRoot struct {
 		NewestEvent      func(childComplexity int) int
 		OldestAnswerable func(childComplexity int) int
 		Relations        func(childComplexity int) int
+		Retention        func(childComplexity int) int
 		Tenant           func(childComplexity int) int
 		TenantName       func(childComplexity int) int
 	}
@@ -1198,6 +1199,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GraphScope.Relations(childComplexity), true
+	case "GraphScope.retention":
+		if e.ComplexityRoot.GraphScope.Retention == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphScope.Retention(childComplexity), true
 	case "GraphScope.tenant":
 		if e.ComplexityRoot.GraphScope.Tenant == nil {
 			break
@@ -2465,6 +2472,8 @@ type GraphScope {
   newestEvent: String
   "The retention horizon. History and asOf reads reach no further back, and a window starting before it cannot be answered in full."
   oldestAnswerable: String
+  "The retention bound configured for this tenant, as a Go duration like \"720h\"; null when none is configured, meaning history is kept without limit. Unlike oldestAnswerable it is the setting, not what has already been pruned."
+  retention: String
 
   """
   The past instant this scope describes, or null when it describes the present.
@@ -3340,6 +3349,8 @@ func (ec *executionContext) childFields_GraphScope(ctx context.Context, field gr
 		return ec.fieldContext_GraphScope_newestEvent(ctx, field)
 	case "oldestAnswerable":
 		return ec.fieldContext_GraphScope_oldestAnswerable(ctx, field)
+	case "retention":
+		return ec.fieldContext_GraphScope_retention(ctx, field)
 	case "asOf":
 		return ec.fieldContext_GraphScope_asOf(ctx, field)
 	}
@@ -7542,6 +7553,29 @@ func (ec *executionContext) _GraphScope_oldestAnswerable(ctx context.Context, fi
 	)
 }
 func (ec *executionContext) fieldContext_GraphScope_oldestAnswerable(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphScope", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _GraphScope_retention(ctx context.Context, field graphql.CollectedField, obj *GraphScope) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphScope_retention(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Retention, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_GraphScope_retention(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("GraphScope", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
@@ -12434,6 +12468,8 @@ func (ec *executionContext) _GraphScope(ctx context.Context, sel ast.SelectionSe
 			out.Values[i] = ec._GraphScope_newestEvent(ctx, field, obj)
 		case "oldestAnswerable":
 			out.Values[i] = ec._GraphScope_oldestAnswerable(ctx, field, obj)
+		case "retention":
+			out.Values[i] = ec._GraphScope_retention(ctx, field, obj)
 		case "asOf":
 			out.Values[i] = ec._GraphScope_asOf(ctx, field, obj)
 		default:
