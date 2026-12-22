@@ -15,6 +15,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   days from one kept without limit. `retention` is that bound as a Go
   duration such as `"720h"`, resolved per tenant exactly as pruning does
   (including after a config reload), and null when no bound is set.
+- **`Entity.telemetryKeys` in GraphQL.** The keys that locate an entity's
+  metrics and logs (`host.id`, `service.instance.id`, ...) were only
+  available from the MCP `telemetry_keys` tool. The field returns the same
+  keys and the same guidance, computed by the same code now shared in
+  `internal/telemetrykeys`, with `metricLabel` giving the underscore
+  spelling Prometheus-family backends use (`host_name`, not `host.name`).
+  Unlike the MCP tool it reads the live graph: an `asOf` query does not
+  replay the past for this field.
+- **`Entity.hostClaim` in GraphQL.** A host whose identity is claimed twice
+  (several agents on one `host.id`, several `host.id` values under one name,
+  or a `host.id` that replaced another) now carries the same block MCP
+  `get_entity` returns as `host_claim`, from one shared implementation. Its
+  `coverage` says when the log could not name every agent. Toise reports the
+  conflict and merges nothing. Null on every other entity and on a host
+  without conflict. On an `asOf` query it answers from today's view, which
+  the field's description states.
+- **The clone check survives a restart and reaches every replica.** The
+  conflicts `shared_host_id` and `shared_instance_id` (the gauge
+  `toise_identity_conflicts`, the `host_claim` block of `get_entity`) were
+  held only by the node that received the exports. They are now also
+  rebuilt from the event log, on the 30 minutes before its newest event:
+  an agent's own host is the host its own `service.instance` runs on,
+  and the agent is heard by the heartbeats of that instance, which name
+  their producer (ADR 0037). The log is read at start-up whether or not a
+  snapshot exists, since snapshots carry no producer. Live ingestion
+  still wins on the node that has something to say. An agent
+  whose own instance has no `runs_on` edge to a host is counted as
+  `indeterminate_producers`, never as a conflict; an agent that never
+  describes its own instance is not seen by this check.
+  `producer_claims_truncated` says when more producers spoke than the
+  rebuild tracks, and `host_claim` carries a `coverage` sentence when the
+  log does not cover the whole
+  window or holds events with no producer (retention, events written
+  before 0.33.0).
 
 ### Fixed
 
@@ -29,6 +63,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mass-delete entities of producers that have not re-exported yet. A
   deadline still in the future is now extended by at most the smaller of the
   interval and 5 minutes per restart, enough for a producer to re-export.
+
+- **Reading the event log no longer reloads the graph snapshot per event.**
+  The projection snapshot is one multi-megabyte value next to the events. Once
+  it sat in a table of its own, typically after a clean stop, every event
+  lookup read and decompressed all of it: about 2.5 ms per event instead of
+  2 microseconds, measured on 12,000 entities. `asOf` reads, entity history
+  and change reads could take minutes or time out. Lookups are now bounded to
+  the event range. No change to the stored format.
 
 ## [0.33.1] - 2026-12-22
 

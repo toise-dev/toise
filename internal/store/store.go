@@ -13,7 +13,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/toise-dev/toise/internal/model"
-	toisev1 "github.com/toise-dev/toise/proto/toise/v1"
 )
 
 // Key prefixes. Primary records hold the serialized event; the others are
@@ -433,20 +432,6 @@ func classTag(ev model.Event, ct model.ChangeType) byte {
 		b |= 0x80
 	}
 	return b
-}
-
-// getBySeq fetches and decodes the primary record for seq.
-func (s *Store) getBySeq(seq uint64) (model.Event, error) {
-	v, closer, err := s.db.Get(primaryKey(seq))
-	if err != nil {
-		return model.Event{}, fmt.Errorf("reading seq %d: %w", seq, err)
-	}
-	defer func() { _ = closer.Close() }()
-	var pe toisev1.Event
-	if err := proto.Unmarshal(v, &pe); err != nil {
-		return model.Event{}, fmt.Errorf("decoding seq %d: %w", seq, err)
-	}
-	return model.EventFromProto(&pe), nil
 }
 
 // --- key helpers ---
