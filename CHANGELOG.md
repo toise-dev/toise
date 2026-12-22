@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-22
+
 ### Added
 
 - **`Entity.displayNameAbsentReason` in GraphQL.** Some types deliberately
@@ -39,6 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   truncation then describe the neighborhood only, and the answer echoes the
   resolved entity, the depth and the neighborhood size. An `around` that is not
   in the live graph is an error.
+- **`path` in GraphQL.** The shortest route between two entities, the same
+  walk as the MCP `find_path` tool: relations in either direction, an
+  observed network endpoint reached but not crossed, a strong `same_as` alias
+  crossed as a hop and a weak one not. When the target is out of reach within
+  `maxHops` (1 to 10), `reachable` is false and `convergences` lists the
+  terminal entities both ends reach: an answer, not an error. `from` and `to`
+  take a fingerprint, an inline identity or an id; `relationType` and `asOf`
+  are optional.
 
 ### Fixed
 
