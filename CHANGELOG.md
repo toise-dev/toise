@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The clone check survives a restart and reaches every replica.** The
+  conflicts `shared_host_id` and `shared_instance_id` (the gauge
+  `toise_identity_conflicts`, the `host_claim` block of `get_entity`) were
+  held only by the node that received the exports. They are now also
+  rebuilt from the event log, on the 30 minutes before its newest event:
+  an agent's own host is the host its own `service.instance` runs on,
+  and the agent is heard by the heartbeats of that instance, which name
+  their producer (ADR 0037). The log is read at start-up whether or not a
+  snapshot exists, since snapshots carry no producer. Live ingestion
+  still wins on the node that has something to say. An agent with no own
+  instance or no `runs_on` edge to a host is counted as
+  `indeterminate_producers`, never as a conflict, and `host_claim`
+  carries a `coverage` sentence when the log does not cover the whole
+  window or holds events with no producer (retention, events written
+  before 0.33.0).
+
 - **`Entity.displayNameAbsentReason` in GraphQL.** Some types deliberately
   have no readable name (an opaque id is their only identity). The field
   carries that declared reason, and is null for every other type, so a

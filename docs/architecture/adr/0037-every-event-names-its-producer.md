@@ -77,4 +77,11 @@ and a join on every read. Rejected for that reason.
   events written meanwhile keep it on disk for the next upgrade.
 - Nothing is backfilled.
 - Derived checks that need the producer (the clone check) can now be rebuilt
-  from the log on every replica; that is a separate change.
+  from the log on every replica. The clone check reads the heartbeats of each
+  agent's own `service.instance` (identity equal to the producer) within 30
+  minutes of the newest event, and that instance's `runs_on` edge from the
+  graph state to find its own host: the log does not record which machine an
+  event came from, an unchanged edge writes no event, and a host described by
+  a hypervisor or a probe must not count. The window is read from the log tail
+  at start-up, with or without a snapshot; an agent whose own host cannot be
+  read is indeterminate, never a conflict.

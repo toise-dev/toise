@@ -133,6 +133,7 @@ tool get_entity
     tenant string
     tenant_name string
   host_claim object
+    coverage string
     former_host_ids []string
     host_ids []string
     message string

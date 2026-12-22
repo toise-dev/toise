@@ -484,7 +484,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		}), nil
 	})
 	mcpRouter := newTenantRouter(reg, logger, func(st *registry.Stack) (http.Handler, error) {
-		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(receiver.ConflictsFor(st.Tenant)).SetHostClaims(receiver.HostClaimsFor(st.Tenant)).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).SetDelegation(authn.DelegatedContext).HTTPHandler(), nil
+		return mcp.New(st.Graph, st.Store).SetTenant(st.Tenant).SetTenantName(settings.Load().names[st.Tenant]).SetCadence(st.Engine).SetObserver(queryMetrics).SetAnnotations(st.Annotations).SetProducerConflicts(mergedProducerConflicts{receiver.ConflictsFor(st.Tenant), st.Graph}).SetHostClaims(mergedHostClaims{receiver.HostClaimsFor(st.Tenant), st.Graph}).SetContestedNames(st.Engine).SetAuditor(auditor).SetIdentityThreshold(cfg.IdentityThreshold).SetDelegation(authn.DelegatedContext).HTTPHandler(), nil
 	})
 	if cfg.DeriveOnlyTenancy() || cfg.OIDCEnabled() {
 		// Route to the effective tenant: a derive-only scoped token's own tenant,
@@ -573,8 +573,8 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 		}),
 		// Identities claimed twice, as the receiver sees them now.
 		metrics.NewIdentityConflicts(func() map[string]map[string]int {
-			// Agent-based reasons only where this node received the exports;
-			// name-based ones from the log, the same on every replica.
+			// Name-based reasons come from the log. Producer-based reasons prefer
+			// live ingestion and fall back to the claims rebuilt from the log.
 			out := receiver.IdentityConflictCounts()
 			for _, st := range reg.Stacks() {
 				c := st.Graph.HostNameClaims()
@@ -583,6 +583,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 				}
 				out[st.Tenant]["shared_host_name"] = len(c.Shared)
 				out[st.Tenant]["replaced_host_id"] = len(c.Replaced)
+				mergeProducerClaimCounts(out, st.Tenant, st.Graph.ProducerHostClaims())
 			}
 			return out
 		}))
