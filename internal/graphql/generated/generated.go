@@ -285,10 +285,12 @@ type ComplexityRoot struct {
 	}
 
 	ProducerSeen struct {
-		AgeSeconds func(childComplexity int) int
-		LastSeen   func(childComplexity int) int
-		Producer   func(childComplexity int) int
-		Scope      func(childComplexity int) int
+		AgeSeconds        func(childComplexity int) int
+		EntityFingerprint func(childComplexity int) int
+		LastSeen          func(childComplexity int) int
+		Producer          func(childComplexity int) int
+		Scope             func(childComplexity int) int
+		Version           func(childComplexity int) int
 	}
 
 	Query struct {
@@ -1367,6 +1369,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ProducerSeen.AgeSeconds(childComplexity), true
+	case "ProducerSeen.entityFingerprint":
+		if e.ComplexityRoot.ProducerSeen.EntityFingerprint == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.EntityFingerprint(childComplexity), true
 	case "ProducerSeen.lastSeen":
 		if e.ComplexityRoot.ProducerSeen.LastSeen == nil {
 			break
@@ -1385,6 +1393,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ProducerSeen.Scope(childComplexity), true
+	case "ProducerSeen.version":
+		if e.ComplexityRoot.ProducerSeen.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.Version(childComplexity), true
 
 	case "Query.canonical":
 		if e.ComplexityRoot.Query.Canonical == nil {
@@ -2891,6 +2905,11 @@ type ProducerSeen {
 
   "Whole seconds between lastSeen and the time of the answer, never negative."
   ageSeconds: Int!
+
+  "The agent's service.version, read from its own service.instance entity (service.instance.id equal to ` + "`" + `producer` + "`" + `); null when that entity is absent or carries no version."
+  version: String
+  "identityFingerprint of that service.instance entity, to pass to entity queries; null when the graph holds none."
+  entityFingerprint: String
 }
 
 "Entities grouped by the value of one attribute. See ` + "`" + `groupSummary` + "`" + `."
@@ -3436,6 +3455,10 @@ func (ec *executionContext) childFields_ProducerSeen(ctx context.Context, field 
 		return ec.fieldContext_ProducerSeen_lastSeen(ctx, field)
 	case "ageSeconds":
 		return ec.fieldContext_ProducerSeen_ageSeconds(ctx, field)
+	case "version":
+		return ec.fieldContext_ProducerSeen_version(ctx, field)
+	case "entityFingerprint":
+		return ec.fieldContext_ProducerSeen_entityFingerprint(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ProducerSeen", field.Name)
 }
@@ -8273,6 +8296,52 @@ func (ec *executionContext) fieldContext_ProducerSeen_ageSeconds(_ context.Conte
 	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
+func (ec *executionContext) _ProducerSeen_version(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_version(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ProducerSeen_entityFingerprint(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_entityFingerprint(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.EntityFingerprint, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_entityFingerprint(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _Query_graphScope(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -12850,6 +12919,10 @@ func (ec *executionContext) _ProducerSeen(ctx context.Context, sel ast.Selection
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "version":
+			out.Values[i] = ec._ProducerSeen_version(ctx, field, obj)
+		case "entityFingerprint":
+			out.Values[i] = ec._ProducerSeen_entityFingerprint(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
