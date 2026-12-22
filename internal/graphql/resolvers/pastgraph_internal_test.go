@@ -3,6 +3,7 @@ package resolvers
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,8 +27,8 @@ func TestPastGraphCacheBound(t *testing.T) {
 	}
 
 	missing := cachedAt.Add(time.Hour).Format(time.RFC3339)
-	if _, err := (&Resolver{}).graphAt(ctx, &missing); err == nil {
-		t.Fatal("graphAt returned no error for a new instant with a full cache")
+	if _, err := (&Resolver{}).graphAt(ctx, &missing); err == nil || !strings.Contains(err.Error(), "distinct asOf instants") {
+		t.Fatalf("graphAt with a full cache: got %v, want the bound error", err)
 	}
 
 	cached := cachedAt.Format(time.RFC3339)
