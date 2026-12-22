@@ -108,7 +108,7 @@ func withTimeout[I, O any](clients *clientRequests, timeout func() time.Duration
 	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in I) (*mcpsdk.CallToolResult, O, error) {
 		ctx, cancel := context.WithTimeout(clients.attach(ctx, req), timeout())
 		defer cancel()
-		ctx, release := projection.WithPastLease(ctx)
+		ctx, release := projection.WithPastLease(ctx, 1)
 		defer release()
 		return fn(ctx, req, in)
 	}

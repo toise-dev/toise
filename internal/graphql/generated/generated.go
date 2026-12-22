@@ -2953,9 +2953,10 @@ type Query {
 
   **` + "`" + `asOf` + "`" + ` is a full REPLAY of the event log from the origin into a fresh graph,
   not a filter.** Its cost tracks the size of this tenant's log, not how far back
-  you asked: two minutes costs the same as twenty-four hours. One
-  request per eight CPUs (at least one) may read the past at a time, across every
-  tenant and every surface, and it keeps its turn until it ends; the others wait.
+  you asked: two minutes costs the same as twenty-four hours. The past
+  graphs held at once are bounded, across every tenant and every surface, to four
+  or half the CPUs if that is more; a request keeps its graphs until it ends, and
+  the others wait.
   A request that gets no turn, or cannot finish in time, returns an error naming
   the instant: ask for fewer instants, or retry. Never one per displayed row — a
   before/after display of thirty lines is thirty replays. A live read is in memory and ` + "`" + `entityHistory` + "`" + ` is a
@@ -3003,9 +3004,10 @@ type Query {
 
   **` + "`" + `asOf` + "`" + ` is a full REPLAY of the event log from the origin into a fresh graph,
   not a filter.** Its cost tracks the size of this tenant's log, not how far back
-  you asked: two minutes costs the same as twenty-four hours. One
-  request per eight CPUs (at least one) may read the past at a time, across every
-  tenant and every surface, and it keeps its turn until it ends; the others wait.
+  you asked: two minutes costs the same as twenty-four hours. The past
+  graphs held at once are bounded, across every tenant and every surface, to four
+  or half the CPUs if that is more; a request keeps its graphs until it ends, and
+  the others wait.
   A request that gets no turn, or cannot finish in time, returns an error naming
   the instant: ask for fewer instants, or retry. Never one per displayed row — a
   before/after display of thirty lines is thirty replays. A live read is in memory and ` + "`" + `entityHistory` + "`" + ` is a
@@ -3040,9 +3042,10 @@ type Query {
 
   **` + "`" + `asOf` + "`" + ` is a full REPLAY of the event log from the origin into a fresh graph,
   not a filter.** Its cost tracks the size of this tenant's log, not how far back
-  you asked: two minutes costs the same as twenty-four hours. One
-  request per eight CPUs (at least one) may read the past at a time, across every
-  tenant and every surface, and it keeps its turn until it ends; the others wait.
+  you asked: two minutes costs the same as twenty-four hours. The past
+  graphs held at once are bounded, across every tenant and every surface, to four
+  or half the CPUs if that is more; a request keeps its graphs until it ends, and
+  the others wait.
   A request that gets no turn, or cannot finish in time, returns an error naming
   the instant: ask for fewer instants, or retry. Never one per displayed row — a
   before/after display of thirty lines is thirty replays. A live read is in memory and ` + "`" + `entityHistory` + "`" + ` is a

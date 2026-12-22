@@ -29,32 +29,32 @@ func (leaseRangeReader) PruneHorizon() time.Time {
 	return time.Time{}
 }
 
-func leaseHoldSlot(t *testing.T) func() {
+func leaseHoldGraph(t *testing.T) func() {
 	t.Helper()
-	ctx, release := WithPastLease(context.Background())
+	ctx, release := WithPastLease(context.Background(), 1)
 	t.Cleanup(release)
 	if _, err := At(ctx, leaseRangeReader{}, time.Unix(1, 0)); err != nil {
-		t.Fatalf("At while taking a lease slot: %v", err)
+		t.Fatalf("At while taking a lease share: %v", err)
 	}
 	return release
 }
 
-func leaseHoldAllSlots(t *testing.T) []func() {
+func leaseHoldAllGraphs(t *testing.T) []func() {
 	t.Helper()
-	releases := make([]func(), 0, maxPastReaders())
-	for range maxPastReaders() {
-		releases = append(releases, leaseHoldSlot(t))
+	releases := make([]func(), 0, maxPastGraphs())
+	for range maxPastGraphs() {
+		releases = append(releases, leaseHoldGraph(t))
 	}
 	return releases
 }
 
-func TestPastLeaseHoldsItsSlotAfterTheFold(t *testing.T) {
-	releases := leaseHoldAllSlots(t)
+func TestPastLeaseHoldsItsShareAfterTheFold(t *testing.T) {
+	releases := leaseHoldAllGraphs(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := At(ctx, leaseRangeReader{}, time.Unix(1, 0)); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("At with every slot held returned %v, want context.DeadlineExceeded", err)
+		t.Fatalf("At with every graph share held returned %v, want context.DeadlineExceeded", err)
 	}
 
 	releases[0]()
@@ -64,13 +64,13 @@ func TestPastLeaseHoldsItsSlotAfterTheFold(t *testing.T) {
 }
 
 func TestPastLeaseIsSharedWithinARequest(t *testing.T) {
-	ctx, release := WithPastLease(context.Background())
+	ctx, release := WithPastLease(context.Background(), MaxPastGraphsPerRequest)
 	t.Cleanup(release)
-	for range maxPastReaders() - 1 {
-		leaseHoldSlot(t)
+	for range maxPastGraphs() - MaxPastGraphsPerRequest {
+		leaseHoldGraph(t)
 	}
 
-	for i := range 4 {
+	for i := range MaxPastGraphsPerRequest {
 		if _, err := At(ctx, leaseRangeReader{}, time.Unix(int64(i+1), 0)); err != nil {
 			t.Fatalf("At call %d under a shared lease: %v", i+1, err)
 		}
@@ -78,7 +78,7 @@ func TestPastLeaseIsSharedWithinARequest(t *testing.T) {
 }
 
 func TestAtWithoutLeaseReleasesAfterTheFold(t *testing.T) {
-	for i := range maxPastReaders() + 3 {
+	for i := range maxPastGraphs() + 3 {
 		if _, err := At(context.Background(), leaseRangeReader{}, time.Unix(int64(i+1), 0)); err != nil {
 			t.Fatalf("At call %d without a lease: %v", i+1, err)
 		}
@@ -86,7 +86,7 @@ func TestAtWithoutLeaseReleasesAfterTheFold(t *testing.T) {
 }
 
 func TestPastLeaseReleaseIsIdempotent(t *testing.T) {
-	ctx, release := WithPastLease(context.Background())
+	ctx, release := WithPastLease(context.Background(), 1)
 	t.Cleanup(release)
 	if _, err := At(ctx, leaseRangeReader{}, time.Unix(1, 0)); err != nil {
 		t.Fatalf("At before release: %v", err)
@@ -94,9 +94,9 @@ func TestPastLeaseReleaseIsIdempotent(t *testing.T) {
 	release()
 	release()
 
-	leaseHoldAllSlots(t)
+	leaseHoldAllGraphs(t)
 
-	extraCtx, extraRelease := WithPastLease(context.Background())
+	extraCtx, extraRelease := WithPastLease(context.Background(), 1)
 	t.Cleanup(extraRelease)
 	waitCtx, cancel := context.WithTimeout(extraCtx, 50*time.Millisecond)
 	defer cancel()
@@ -106,7 +106,7 @@ func TestPastLeaseReleaseIsIdempotent(t *testing.T) {
 }
 
 func TestAtAfterReleaseFails(t *testing.T) {
-	ctx, release := WithPastLease(context.Background())
+	ctx, release := WithPastLease(context.Background(), 1)
 	t.Cleanup(release)
 	if _, err := At(ctx, leaseRangeReader{}, time.Unix(1, 0)); err != nil {
 		t.Fatalf("At before release: %v", err)
@@ -119,9 +119,52 @@ func TestAtAfterReleaseFails(t *testing.T) {
 }
 
 func TestLiveRequestNeverWaits(t *testing.T) {
-	leaseHoldAllSlots(t)
+	leaseHoldAllGraphs(t)
 
-	_, release := WithPastLease(context.Background())
+	_, release := WithPastLease(context.Background(), 1)
 	t.Cleanup(release)
 	release()
+}
+
+func TestPastLeaseWeighsItsGraphs(t *testing.T) {
+	for range maxPastGraphs() - 3 {
+		leaseHoldGraph(t)
+	}
+
+	weightedCtx, weightedRelease := WithPastLease(context.Background(), MaxPastGraphsPerRequest)
+	t.Cleanup(weightedRelease)
+	waitCtx, cancel := context.WithTimeout(weightedCtx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := At(waitCtx, leaseRangeReader{}, time.Unix(1, 0)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("At with a four-graph lease and three graphs available returned %v, want context.DeadlineExceeded", err)
+	}
+
+	freshCtx, freshRelease := WithPastLease(context.Background(), 1)
+	t.Cleanup(freshRelease)
+	if _, err := At(freshCtx, leaseRangeReader{}, time.Unix(2, 0)); err != nil {
+		t.Fatalf("At with a fresh one-graph lease: %v", err)
+	}
+}
+
+func TestSingleInstantRequestsRunTogether(t *testing.T) {
+	leases := make([]context.Context, 0, MaxPastGraphsPerRequest)
+	for range MaxPastGraphsPerRequest {
+		ctx, release := WithPastLease(context.Background(), 1)
+		t.Cleanup(release)
+		leases = append(leases, ctx)
+	}
+
+	for i, ctx := range leases {
+		if _, err := At(ctx, leaseRangeReader{}, time.Unix(int64(i+1), 0)); err != nil {
+			t.Fatalf("At for single-instant request %d: %v", i+1, err)
+		}
+	}
+}
+
+func TestPastLeaseClampsItsShare(t *testing.T) {
+	ctx, release := WithPastLease(context.Background(), 100)
+	t.Cleanup(release)
+	if _, err := At(ctx, leaseRangeReader{}, time.Unix(1, 0)); err != nil {
+		t.Fatalf("At with an excessive requested share on an idle process: %v", err)
+	}
 }

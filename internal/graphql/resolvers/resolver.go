@@ -110,7 +110,7 @@ func (r *Resolver) now() time.Time {
 }
 
 // maxPastGraphsPerOperation bounds retained replays so aliases cannot make operation memory grow without limit.
-const maxPastGraphsPerOperation = 4
+const maxPastGraphsPerOperation = projection.MaxPastGraphsPerRequest
 
 // graphAt resolves which graph a query reads: the live projection when asOf is
 // nil/empty, otherwise the projection folded from the event log up to asOf via
