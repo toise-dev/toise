@@ -384,21 +384,21 @@ func TestLoadColdSkipsRuntimeValidation(t *testing.T) {
 // TestTenantNamesMap is #361: a tenant id must be the one identifier every
 // backend accepts, and the Victoria family takes nothing but an integer — so
 // ids are 1, 3, 5. That is the right key and a poor label, and every surface
-// said "tenant 3" where a human says "imagroupe".
+// said "tenant 3" where a human says "globex".
 //
 // The parsing is strict on purpose. A label that does not appear reads as "this
 // tenant has no name", so a typo would be indistinguishable from a deliberate
 // omission — the same confusion between an absence and a decision that this
 // project keeps removing elsewhere.
 func TestTenantNamesMap(t *testing.T) {
-	ok := Config{TenantNames: []string{"1", "3:imagroupe", "5:LNA Sante"}}
-	ok.TenantNames = []string{"3:imagroupe", "5:LNA Sante"}
+	ok := Config{TenantNames: []string{"1", "3:globex", "5:Initech Sante"}}
+	ok.TenantNames = []string{"3:globex", "5:Initech Sante"}
 	m, err := ok.TenantNamesMap()
 	if err != nil {
 		t.Fatalf("valid pairs rejected: %v", err)
 	}
-	if m["3"] != "imagroupe" || m["5"] != "LNA Sante" {
-		t.Errorf("parsed %v, want 3=imagroupe and 5=LNA Sante", m)
+	if m["3"] != "globex" || m["5"] != "Initech Sante" {
+		t.Errorf("parsed %v, want 3=globex and 5=Initech Sante", m)
 	}
 	if _, named := m["1"]; named {
 		t.Error("an unlisted tenant was given a name")
@@ -408,10 +408,10 @@ func TestTenantNamesMap(t *testing.T) {
 		name  string
 		pairs []string
 	}{
-		{"no separator", []string{"3 imagroupe"}},
+		{"no separator", []string{"3 globex"}},
 		{"empty name", []string{"3:"}},
 		{"same tenant twice", []string{"3:one", "3:two"}},
-		{"non-canonical id", []string{"../3:imagroupe"}},
+		{"non-canonical id", []string{"../3:globex"}},
 		{"name too long", []string{"3:" + strings.Repeat("x", 65)}},
 	} {
 		if _, err := (Config{TenantNames: bad.pairs}).TenantNamesMap(); err == nil {
@@ -421,7 +421,7 @@ func TestTenantNamesMap(t *testing.T) {
 
 	// Nothing resolves a name back to an id: there is no reverse lookup to call,
 	// which is what keeps a label from becoming a second identity.
-	if m2, _ := (Config{TenantNames: []string{"3:imagroupe"}}).TenantNamesMap(); m2["imagroupe"] != "" {
+	if m2, _ := (Config{TenantNames: []string{"3:globex"}}).TenantNamesMap(); m2["globex"] != "" {
 		t.Error("a name resolved as if it were a tenant id")
 	}
 }

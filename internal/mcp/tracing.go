@@ -16,12 +16,14 @@ import (
 // TestKnownToolsMatchRegistered verifies this.
 var knownTools = map[string]bool{
 	"find_entities":   true,
+	"search_entities": true,
 	"get_entity":      true,
 	"get_neighbors":   true,
 	"find_path":       true,
 	"impact_of":       true,
 	"recent_changes":  true,
 	"graph_diff":      true,
+	"change_counts":   true,
 	"entity_history":  true,
 	"describe_schema": true,
 	"describe_type":   true,

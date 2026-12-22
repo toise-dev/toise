@@ -80,7 +80,7 @@ type Config struct {
 	ResurrectionGrace Duration `yaml:"resurrection_grace"`
 	RetentionMaxAge   Duration `yaml:"retention_max_age"`
 	// TenantRetentionMaxAge overrides the retention bound per tenant, as
-	// "tenant:duration" pairs (e.g. "imagroupe:2160h"). An unlisted tenant keeps
+	// "tenant:duration" pairs (e.g. "globex:2160h"). An unlisted tenant keeps
 	// RetentionMaxAge; a listed tenant is pruned to its own bound even when the
 	// global one is 0/unlimited. Retention is what a multi-tenant offer prices,
 	// so it must be expressible per tenant (#350). Storage becomes a per-tenant
@@ -90,7 +90,7 @@ type Config struct {
 	// id must be the one identifier that works across every backend, and the
 	// Victoria family accepts nothing but an integer account id — so tenants are
 	// named 1, 3, 5. That is the right id and a poor label: every surface, and
-	// every LLM consumer, says "tenant 3" where a human says "imagroupe".
+	// every LLM consumer, says "tenant 3" where a human says "globex".
 	//
 	// Purely presentational, and deliberately one-way. The id stays the routing
 	// key, the on-disk directory, the allowlist entry and the audit field. A name
@@ -200,6 +200,21 @@ type Config struct {
 	// TenantTokens stay full (both surfaces) for their tenant.
 	TenantReadTokens   []string `yaml:"tenant_read_tokens"`
 	TenantIngestTokens []string `yaml:"tenant_ingest_tokens"`
+	// DelegatingTokens are bearer tokens (plain, not "tenant:token") allowed to
+	// name the person a request acts for via the Toise-On-Behalf-Of header, so a
+	// portal relay can attribute annotations to its user. A delegating token
+	// grants no access by itself: when a list that authenticates it is
+	// configured (auth_tokens, read_tokens, ingest_tokens, tenant_tokens,
+	// tenant_read_tokens, tenant_ingest_tokens, or OIDC), each must also be
+	// held by one such list and Validate rejects one that no list holds. When
+	// no list authenticates, delegating_tokens alone is valid behind a trusted
+	// proxy: a call with the delegating bearer and Toise-On-Behalf-Of is
+	// attributed to that person and may write even when
+	// allow_unauthenticated_writes is false; without the header it stays an
+	// anonymous call; nothing else is granted. Secret:
+	// TOISE_DELEGATING_TOKENS (env), never a flag. Not reloadable — a restart
+	// applies it.
+	DelegatingTokens []string `yaml:"delegating_tokens"`
 	// TenantTrustMode selects how a request's tenant is decided (ADR 0028, tier-2,
 	// off by default):
 	//   "trust-header" (default) — the tenant comes from the X-Scope-OrgID header /
@@ -383,14 +398,47 @@ func (c Config) Validate() error {
 	if _, err := c.TenantNamesMap(); err != nil {
 		return err
 	}
-	if _, err := c.TenantTokensMap(); err != nil {
+	tenantTokens, err := c.TenantTokensMap()
+	if err != nil {
 		return err
 	}
-	if _, err := c.TenantReadTokensMap(); err != nil {
+	tenantReadTokens, err := c.TenantReadTokensMap()
+	if err != nil {
 		return err
 	}
-	if _, err := c.TenantIngestTokensMap(); err != nil {
+	tenantIngestTokens, err := c.TenantIngestTokensMap()
+	if err != nil {
 		return err
+	}
+	if len(c.DelegatingTokens) > 0 {
+		anyAuth := len(c.AuthTokens) > 0 || len(c.ReadTokens) > 0 || len(c.IngestTokens) > 0 ||
+			len(c.TenantTokens) > 0 || len(c.TenantReadTokens) > 0 || len(c.TenantIngestTokens) > 0 ||
+			c.OIDCEnabled()
+		if anyAuth {
+			known := make(map[string]struct{})
+			add := func(tokens ...string) {
+				for _, t := range tokens {
+					known[t] = struct{}{}
+				}
+			}
+			add(c.AuthTokens...)
+			add(c.ReadTokens...)
+			add(c.IngestTokens...)
+			for _, tokens := range tenantTokens {
+				add(tokens...)
+			}
+			for _, tokens := range tenantReadTokens {
+				add(tokens...)
+			}
+			for _, tokens := range tenantIngestTokens {
+				add(tokens...)
+			}
+			for i, tok := range c.DelegatingTokens {
+				if _, ok := known[tok]; !ok {
+					return fmt.Errorf("delegating_tokens entry %d is not listed in any token list: with a token list configured, a delegating token must also be held by one that authenticates it (auth_tokens, read_tokens, tenant_tokens or another list); with none configured it stands alone", i+1)
+				}
+			}
+		}
 	}
 	if c.MaxTenants < 0 {
 		return fmt.Errorf("max_tenants must be >= 0 (0 = unbounded), got %d", c.MaxTenants)
@@ -599,6 +647,9 @@ func (c *Config) applyEnv(getenv func(string) string) error {
 	}
 	if v := getenv("TOISE_TENANT_INGEST_TOKENS"); v != "" {
 		c.TenantIngestTokens = splitOrigins(v)
+	}
+	if v := getenv("TOISE_DELEGATING_TOKENS"); v != "" {
+		c.DelegatingTokens = splitOrigins(v)
 	}
 	if v := getenv("TOISE_ACCEPT_UNKNOWN_TYPES"); v != "" {
 		b, err := strconv.ParseBool(v)
