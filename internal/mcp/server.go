@@ -10,6 +10,7 @@ import (
 	"github.com/toise-dev/toise/internal/annotations"
 	"github.com/toise-dev/toise/internal/audit"
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/projection"
 	"github.com/toise-dev/toise/internal/store"
 	"github.com/toise-dev/toise/internal/version"
 )
@@ -103,10 +104,12 @@ type EventReader interface {
 const toolTimeout = 30 * time.Second
 
 // withTimeout wraps a tool handler with the per-call deadline.
-func withTimeout[I, O any](timeout func() time.Duration, fn func(context.Context, *mcpsdk.CallToolRequest, I) (*mcpsdk.CallToolResult, O, error)) func(context.Context, *mcpsdk.CallToolRequest, I) (*mcpsdk.CallToolResult, O, error) {
+func withTimeout[I, O any](clients *clientRequests, timeout func() time.Duration, fn func(context.Context, *mcpsdk.CallToolRequest, I) (*mcpsdk.CallToolResult, O, error)) func(context.Context, *mcpsdk.CallToolRequest, I) (*mcpsdk.CallToolResult, O, error) {
 	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in I) (*mcpsdk.CallToolResult, O, error) {
-		ctx, cancel := context.WithTimeout(ctx, timeout())
+		ctx, cancel := context.WithTimeout(clients.attach(ctx, req), timeout())
 		defer cancel()
+		ctx, release := projection.WithPastLease(ctx)
+		defer release()
 		return fn(ctx, req, in)
 	}
 }
@@ -123,7 +126,7 @@ type Observer interface {
 // is set, records the call's name, outcome and wall-clock duration. s.obs is
 // read at call time, so SetObserver after New takes effect.
 func observe[I, O any](s *Server, tool string, fn func(context.Context, *mcpsdk.CallToolRequest, I) (*mcpsdk.CallToolResult, O, error)) func(context.Context, *mcpsdk.CallToolRequest, I) (*mcpsdk.CallToolResult, O, error) {
-	timed := withTimeout(s.budget, fn)
+	timed := withTimeout(&s.clients, s.budget, fn)
 	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in I) (*mcpsdk.CallToolResult, O, error) {
 		start := time.Now()
 		res, out, err := timed(ctx, req, in)
@@ -151,6 +154,7 @@ type Server struct {
 	store      EventReader
 	now        func() time.Time
 	timeout    time.Duration // per-tool-call budget
+	clients    clientRequests
 	srv        *mcpsdk.Server
 	obs        Observer
 	ann        *annotations.Store // per-tenant annotation sidecar; nil disables annotate_entity
@@ -303,6 +307,7 @@ func (s *Server) HTTPHandler() http.Handler {
 		// behind a proxy nobody configured for it: at a customer, behind their
 		// own reverse proxy, no one will come and set proxy_buffering off.
 		w.Header().Set("X-Accel-Buffering", "no")
+		defer s.clients.track(r)()
 		inner.ServeHTTP(w, r)
 	})
 }

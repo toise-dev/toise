@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/toise-dev/toise/internal/projection"
-
 	"github.com/toise-dev/toise/internal/graphql/generated"
 )
 
@@ -43,7 +41,7 @@ func (r *queryResolver) GraphScope(ctx context.Context, asOf *string) (*generate
 		if perr != nil {
 			return nil, fmt.Errorf("invalid asOf %q: use an RFC 3339 instant like 2026-09-20T08:00:00Z", *asOf)
 		}
-		g, ferr := projection.At(ctx, r.Store, t)
+		g, ferr := r.graphAt(ctx, asOf)
 		if ferr != nil {
 			return nil, ferr
 		}

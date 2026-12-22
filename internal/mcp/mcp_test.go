@@ -1135,7 +1135,7 @@ func TestToolCallTimeout(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := withTimeout(s.budget, s.recentChanges)(context.Background(), nil, RecentChangesInput{Window: "1h"})
+		_, _, err := withTimeout(&s.clients, s.budget, s.recentChanges)(context.Background(), nil, RecentChangesInput{Window: "1h"})
 		done <- err
 	}()
 	select {

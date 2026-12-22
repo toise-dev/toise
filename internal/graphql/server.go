@@ -19,6 +19,7 @@ import (
 
 	"github.com/toise-dev/toise/internal/graphql/generated"
 	"github.com/toise-dev/toise/internal/graphql/resolvers"
+	"github.com/toise-dev/toise/internal/projection"
 )
 
 // Config tunes the GraphQL server guardrails (patch 5).
@@ -143,7 +144,18 @@ func NewHandler(r *resolvers.Resolver, cfg Config) http.Handler {
 		if oc := gql.GetOperationContext(ctx); oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
 			return next(ctx)
 		}
-		return next(resolvers.WithPastGraphs(ctx))
+		// The operation ends slightly before the HTTP timeout below, so a refused
+		// past read answers with its own error instead of the generic body. It
+		// also bounds a query sent over a WebSocket, which bypasses that timeout
+		// and must not keep a past-read slot forever.
+		ctx, cancel := context.WithTimeout(ctx, cfg.Timeout-min(cfg.Timeout/10, 500*time.Millisecond))
+		ctx, release := projection.WithPastLease(resolvers.WithPastGraphs(ctx))
+		respond := next(ctx)
+		return func(ctx context.Context) *gql.Response {
+			defer cancel()
+			defer release()
+			return respond(ctx)
+		}
 	})
 
 	// The per-request timeout uses http.TimeoutHandler, whose ResponseWriter
