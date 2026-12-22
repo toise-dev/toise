@@ -23,7 +23,14 @@ import (
 // divergence starts.
 const noLivenessPromise = "no producer declared a refresh interval for this entity, so Toise has no liveness promise to hold it to: its presence here means it was observed at least once and never explicitly deleted, and it will NOT expire on its own however long its producers stay silent. Read it as \"something asserted this and nothing has contradicted it\", not as \"a producer vouched for this recently\". The timestamps carry no resolution bound either, so no ordering or causal conclusion may be drawn from how close two of them are. Toise does not invent a default interval: that would be a promise no producer made."
 
-func (r *entityResolver) Resolution(_ context.Context, obj *generated.Entity) (*generated.Resolution, error) {
+func (r *entityResolver) Resolution(ctx context.Context, obj *generated.Entity) (*generated.Resolution, error) {
+	_, _, past, err := r.pastAssertions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if past {
+		return nil, nil
+	}
 	if r.Engine == nil {
 		return nil, nil
 	}

@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **GraphQL `asOf` reads name who asserted a thing then, not today.**
+  `assertedBy`, `collectedBy` and `provenance` on `Entity`, and
+  `assertedBy` and `collectedBy` on `Relation`, answered from the live
+  table under `asOf`: a false attribution. They now read the producers
+  whose latest event falls within the 15 minutes before the instant, from
+  the event log, as the MCP tools already did (ADR 0037). `Entity.resolution`
+  is null under `asOf`, since a declared interval cannot be rebuilt for the
+  past. On a past read `Relation.collectedBy` lists the scopes recorded on
+  the edge's own events, not those of its source entity.
+
 - **`recentChanges` and `recent_changes` name both ends of a relation whose
   endpoint the graph has forgotten.** Relation endpoints were resolved
   against the live graph only, so an entity created and deleted, then

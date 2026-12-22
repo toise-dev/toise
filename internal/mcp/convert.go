@@ -534,14 +534,7 @@ type pastAsserter interface {
 // pastProvenance is the sentence an as-of read carries when the graph CAN name
 // past producers: it says how the lists were read and what they cannot promise.
 func pastProvenance(unattributed int) string {
-	s := "this answer reads a PAST instant: asserted_by and collected_by name the producers whose latest event about this entity falls within the " +
-		fmt.Sprintf("%d", int(projection.PastAssertionWindow.Minutes())) +
-		" minutes before that instant, read from the event log. A producer that stopped asserting it without a deletion is still named until its last event is older than that; one that reports less often than every 15 minutes may be missing. Cadence stays withheld."
-	if unattributed > 0 {
-		s += " " + fmt.Sprintf("%d %s", unattributed, plural("speaker", "speakers", unattributed)) +
-			" in that window wrote events that carry no producer (written before Toise recorded it, or sent with no identity), so the list may be incomplete."
-	}
-	return s
+	return projection.PastProvenance("asserted_by and collected_by", unattributed)
 }
 
 // pastEdgeProvenance is pastProvenance for the EDGE that reached a neighbor.

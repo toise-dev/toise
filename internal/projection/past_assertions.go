@@ -1,6 +1,7 @@
 package projection
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -137,4 +138,20 @@ func (g *Graph) PastRelationAssertingProducers(id model.RelationID, at time.Time
 		return PastAssertion{}, false
 	}
 	return collect(g.past.relations[id], at), true
+}
+
+// PastProvenance keeps the MCP and GraphQL wordings identical.
+func PastProvenance(names string, unattributed int) string {
+	s := "this answer reads a PAST instant: " + names + " name the producers whose latest event about this entity falls within the " +
+		fmt.Sprintf("%d", int(PastAssertionWindow.Minutes())) +
+		" minutes before that instant, read from the event log. A producer that stopped asserting it without a deletion is still named until its last event is older than that; one that reports less often than every 15 minutes may be missing. Cadence stays withheld."
+	if unattributed > 0 {
+		noun := "speaker"
+		if unattributed != 1 {
+			noun = "speakers"
+		}
+		s += " " + fmt.Sprintf("%d %s", unattributed, noun) +
+			" in that window wrote events that carry no producer (written before Toise recorded it, or sent with no identity), so the list may be incomplete."
+	}
+	return s
 }

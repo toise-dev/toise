@@ -3,11 +3,13 @@
 package graphql
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	gql "github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/extension"
 	"github.com/99designs/gqlgen/graphql/handler/lru"
@@ -137,6 +139,12 @@ func NewHandler(r *resolvers.Resolver, cfg Config) http.Handler {
 	}
 	srv.Use(extension.FixedComplexityLimit(cfg.ComplexityLimit))
 	srv.Use(tracing{})
+	srv.AroundOperations(func(ctx context.Context, next gql.OperationHandler) gql.ResponseHandler {
+		if oc := gql.GetOperationContext(ctx); oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
+			return next(ctx)
+		}
+		return next(resolvers.WithPastGraphs(ctx))
+	})
 
 	// The per-request timeout uses http.TimeoutHandler, whose ResponseWriter
 	// does not implement http.Hijacker. A WebSocket subscription needs to hijack

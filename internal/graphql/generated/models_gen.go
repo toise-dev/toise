@@ -356,24 +356,26 @@ type Entity struct {
 	// Several names mean they agree it EXISTS, not that they agree on its attributes:
 	// the last writer sets those. A suspect value therefore has someone to go and ask.
 	//
-	// **An `asOf` query answers this from the LIVE table, not from the instant you
-	// asked for.** Who asserts a thing is live state and the fold does not rebuild
-	// it, so on a past-instant read this field states who asserts the entity TODAY —
-	// a false attribution, not an approximation. The MCP surface withholds it on an
-	// `asOf` read; this surface does not yet (toise#528). Do not conclude anything
-	// about who asserted an entity at a past instant from a GraphQL `asOf` query.
+	// Under `asOf`, this names the producers whose latest event about the entity falls
+	// within the 15 minutes before the requested instant, read from the event log. A
+	// producer that stopped asserting the entity without a deletion remains named
+	// until its latest event is more than 15 minutes before that instant. A producer
+	// that reports less often than every 15 minutes may be missing.
 	AssertedBy []string `json:"assertedBy"`
 	// A sentence naming what an empty `assertedBy` actually means, or null when
-	// there is nothing to say.
+	// there is nothing to say on an ordinary read.
 	//
 	// An empty `assertedBy` covers two situations: nothing asserts the entity, and
 	// it survives on a zero deadline; or something asserts it and sent no producer
-	// identity — a live claim nobody can be asked about, and one no named producer
-	// can ever release. This field is non-null only in the second case, and says
-	// so. The MCP surface carries the same distinction in its provenance field.
+	// identity — a claim nobody can be asked about, and one no named producer can
+	// ever release. On an ordinary read this field is non-null only in the second
+	// case, and says so.
 	//
-	// **Live state, like `assertedBy`: an `asOf` query answers it from today's
-	// table, not from the instant asked for.**
+	// Under `asOf`, this describes how the past producers and scopes were read from
+	// the event log and counts the speakers in that window whose events carry no
+	// producer identity. If the past graph cannot track producers, it says that
+	// `assertedBy` and `collectedBy` are withheld; an empty list then does not mean
+	// that nobody asserted the entity.
 	Provenance *string `json:"provenance,omitempty"`
 	// The collection methods asserting this entity right now — how it was gathered.
 	//
@@ -386,11 +388,18 @@ type Entity struct {
 	// Empty when no asserting producer recorded a scope, which reads as not recorded
 	// rather than as a collector with no name.
 	//
-	// **Live state, like `assertedBy`: an `asOf` query answers it from today's table
-	// and not from the instant asked for (toise#528).**
+	// Under `asOf`, this lists the scopes recorded by the producers whose latest event
+	// about the entity falls within the 15 minutes before the requested instant, read
+	// from the event log. A producer that stopped without a deletion remains represented
+	// until its latest event is more than 15 minutes before that instant; one that
+	// reports less often than every 15 minutes may be missing.
 	CollectedBy []string `json:"collectedBy"`
 	// How finely any timestamp about this entity may be read, or null when no live
 	// producer declares a cadence. Ask for it before comparing event times.
+	//
+	// Under `asOf` it is always null: the declared interval belongs to the producers
+	// referencing the entity now and cannot be rebuilt for a past instant. The MCP
+	// surface withholds it for the same reason.
 	Resolution *Resolution `json:"resolution,omitempty"`
 }
 
@@ -626,32 +635,30 @@ type Relation struct {
 	// The producers asserting this EDGE right now. An edge survives while any of them
 	// asserts it, so one producer's silence never retracts another's edge.
 	//
-	// **Live state: an `asOf` query answers this from today's table, not from the
-	// instant asked for (toise#528).** The edge itself is the past state; who asserts
-	// it is not. Draw no conclusion about a past instant's provenance from here.
+	// Under `asOf`, this names the producers whose latest event about the edge falls
+	// within the 15 minutes before the requested instant, read from the event log. A
+	// producer that stopped asserting the edge without a removal remains named until
+	// its latest event is more than 15 minutes before that instant. A producer that
+	// reports less often than every 15 minutes may be missing.
 	AssertedBy []string `json:"assertedBy"`
 	// The collection methods (instrumentation scopes) recorded on this edge's SOURCE
-	// entity, which an embedded relation INHERITS — **not** the method that observed
-	// the link. An edge observed by a different method than its source entity carries
-	// its source's method anyway, so this field cannot tell you which method observed
-	// the link; and a methods inventory built from entities cannot show a collector
-	// that produces only relations, since such a collector has no entity to carry its
-	// name.
+	// entity on an ordinary read, which an embedded relation INHERITS — **not** the
+	// method that observed the link.
 	//
 	// **Two edges of one type are not the same claim either.** An adjacency protocol
 	// *states* a link; a forwarding table or an address cache lets one be *inferred*.
-	// Both arrive as `connected_to`, and this field cannot draw that distinction for
-	// you — it names how the source entity was gathered, not how the link was seen.
+	// On an ordinary read this field cannot draw that distinction for you: it names
+	// how the source entity was gathered, not how the link was seen.
 	//
-	// One producer running several methods contributes **all** of them, the liveness
-	// reference being keyed on the speaker — the producer AND the method — so read
-	// this as a set of methods, several of which may belong to one agent.
+	// Under `asOf`, this instead lists the scopes recorded on this edge's own events
+	// whose latest event per producer falls within the 15 minutes before the requested
+	// instant, read from the event log; these are not the scopes of the source entity.
+	// A producer that stopped without a removal remains represented until its latest
+	// event is more than 15 minutes before that instant, and one that reports less
+	// often than every 15 minutes may be missing.
 	//
-	// Empty when the source entity's producers recorded no scope, which reads as not
-	// recorded rather than as no collector.
-	//
-	// **Live state: an `asOf` query answers it from today's table, not from the
-	// instant asked for.**
+	// Empty when no recorded scope applies, which reads as not recorded rather than
+	// as no collector.
 	CollectedBy []string `json:"collectedBy"`
 }
 

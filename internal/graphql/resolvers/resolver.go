@@ -112,7 +112,25 @@ func (r *Resolver) graphAt(ctx context.Context, asOf *string) (Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	return projection.At(ctx, r.Store, t)
+
+	cache := pastGraphCache(ctx)
+	if cache == nil {
+		return projection.At(ctx, r.Store, t)
+	}
+	// The lock spans the fold so sibling fields resolving the same instant in
+	// parallel share one replay instead of each paying for their own.
+	key := pastGraphCacheKey(t)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if g := cache.m[key]; g != nil {
+		return g, nil
+	}
+	g, err := projection.At(ctx, r.Store, t)
+	if err != nil {
+		return nil, err
+	}
+	cache.m[key] = g
+	return g, nil
 }
 
 // Query returns the query resolver.
