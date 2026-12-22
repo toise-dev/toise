@@ -194,6 +194,45 @@ type Entity {
   producer declares a cadence. Ask for it before comparing event times.
   """
   resolution: Resolution @goField(forceResolver: true)
+
+  """
+  Present only on a host whose identity is claimed twice, null on every other
+  entity and on a host with no conflict. Toise reports the conflict and merges
+  nothing: the host stays one entity, so its attributes and edges may belong to
+  any of the machines involved.
+
+  Agents are known from live ingestion and, on a node that did not receive the
+  exports or has restarted, from the last 30 minutes of the event log: null
+  means no conflict seen, and an agent the log cannot name stays unseen. The
+  reasons: several agents report this
+  `host.id` within the last 30 minutes (machines cloned with one identity,
+  held here as one host); several `host.id` values report this host's name
+  within the last 30 minutes (one machine identified twice, or two machines
+  sharing a name); or this host replaced earlier `host.id` values under its
+  name within the last 30 days (hardware replaced, a migration, a reinstall).
+
+  **Live state: an `asOf` query answers it from today's view, not from the
+  instant asked for**, and is null when the host is no longer in the live graph.
+  The MCP surface withholds the block on an `asOf` read; this one does not.
+  """
+  hostClaim: HostClaim @goField(forceResolver: true)
+}
+
+"""
+What is claimed twice about a host's identity, and what it means. Each list is
+empty when that reason does not apply; `message` names the case in one sentence.
+"""
+type HostClaim {
+  "One sentence naming what is claimed twice and what it means for this host's attributes and edges."
+  message: String!
+  "The agents (`service.instance.id`) reporting this host.id; filled when several do."
+  producers: [String!]!
+  "The `host.id` values of live hosts sharing this host's name; filled when several do."
+  hostIds: [String!]!
+  "The `host.id` values this host replaced under its name in the last 30 days of the event log (deleted after appearing before it); filled only on the replacing host."
+  formerHostIds: [String!]!
+  "Set when the log does not fully cover the last 30 minutes, or holds events with no producer: an agent absent from `producers` then proves nothing. Null when the coverage is complete."
+  coverage: String
 }
 
 """

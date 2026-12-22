@@ -141,49 +141,6 @@ func (g producerClaimGraph) ProducerHostClaims() projection.ProducerHostClaims {
 	return g.producerClaims
 }
 
-func TestProducerCoverageNote(t *testing.T) {
-	tests := []struct {
-		name   string
-		claims projection.ProducerHostClaims
-		want   string
-	}{
-		{
-			name:   "complete attributed log",
-			claims: projection.ProducerHostClaims{Complete: true},
-			want:   "",
-		},
-		{
-			name:   "incomplete log",
-			claims: projection.ProducerHostClaims{Complete: false},
-			want:   "the log does not cover the full 30-minute window: an absent producer proves nothing.",
-		},
-		{
-			name: "events without producer",
-			claims: projection.ProducerHostClaims{
-				Complete:     true,
-				Unattributed: 3,
-			},
-			want: "3 service instances wrote events with no producer: an absent producer proves nothing.",
-		},
-		{
-			name: "truncated log",
-			claims: projection.ProducerHostClaims{
-				Complete:  true,
-				Truncated: true,
-			},
-			want: "more producers spoke than are tracked: an absent producer proves nothing.",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := producerCoverageNote(tt.claims); got != tt.want {
-				t.Fatalf("producerCoverageNote() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestGetEntityAddsProducerCoverageToHostClaim(t *testing.T) {
 	base, st := newFixture()
 	claims := projection.ProducerHostClaims{
@@ -207,7 +164,7 @@ func TestGetEntityAddsProducerCoverageToHostClaim(t *testing.T) {
 	if out.Coverage == "" {
 		t.Fatal("hostClaimFor() returned an empty coverage note")
 	}
-	if want := producerCoverageNote(claims); out.Coverage != want {
+	if want := "2 service instances wrote events with no producer: an absent producer proves nothing."; out.Coverage != want {
 		t.Fatalf("Coverage = %q, want %q", out.Coverage, want)
 	}
 }

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`Entity.hostClaim` in GraphQL.** A host whose identity is claimed twice
+  (several agents on one `host.id`, several `host.id` values under one name,
+  or a `host.id` that replaced another) now carries the same block MCP
+  `get_entity` returns as `host_claim`, from one shared implementation. Its
+  `coverage` says when the log could not name every agent. Toise reports the
+  conflict and merges nothing. Null on every other entity and on a host
+  without conflict. On an `asOf` query it answers from today's view, which
+  the field's description states.
 - **The clone check survives a restart and reaches every replica.** The
   conflicts `shared_host_id` and `shared_instance_id` (the gauge
   `toise_identity_conflicts`, the `host_claim` block of `get_entity`) were
