@@ -6,10 +6,31 @@ import (
 	"time"
 
 	"github.com/toise-dev/toise/internal/graphql/generated"
+	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/netdiff"
 )
 
-func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityType, relationType *string, limit *int) (*generated.GraphDiff, error) {
+func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityType, relationType *string, limit *int, around *string, depth *int) (*generated.GraphDiff, error) {
+	aroundStr := graphDiffString(around)
+	depthEff, err := netdiff.AroundDepth(aroundStr, depth)
+	if err != nil {
+		return nil, err
+	}
+	var aroundEnt model.Entity
+	var set map[model.EntityID]struct{}
+	if aroundStr != "" {
+		ent, resolveErr := netdiff.ResolveAround(r.Graph, aroundStr)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		aroundEnt = ent
+		nb, nbErr := netdiff.Neighborhood(r.Graph, ent.ID, depthEff)
+		if nbErr != nil {
+			return nil, nbErr
+		}
+		set = nb
+	}
+
 	start, end, err := r.changeWindow(nil, &from, to)
 	if err != nil {
 		return nil, err
@@ -23,14 +44,25 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 		return nil, fmt.Errorf("limit: %d is outside 1..%d; totals always count everything, so ask for at most %d per list", n, MaxPageSize, MaxPageSize)
 	}
 
-	evs, err := netdiff.Collect(ctx, r.Store, start, end)
+	ents, err := netdiff.Collect(ctx, r.Store, start, end)
 	if err != nil {
 		return nil, err
 	}
-	res := netdiff.Fold(evs, netdiff.Filter{
+	if aroundStr != "" {
+		ext, extErr := netdiff.ExtendByWindow(set, ents)
+		if extErr != nil {
+			return nil, extErr
+		}
+		set = ext
+	}
+	res := netdiff.Fold(ents, netdiff.Filter{
 		EntityType:   graphDiffString(entityType),
 		RelationType: graphDiffString(relationType),
+		Entities:     set,
 	}, n)
+	if fillErr := netdiff.FillValues(ctx, r.Store, &res); fillErr != nil {
+		return nil, fillErr
+	}
 
 	out := &generated.GraphDiff{
 		From:      start.UTC().Format(time.RFC3339Nano),
@@ -59,6 +91,13 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 	if w := netdiff.HorizonWarning(r.Store.PruneHorizon(), start, end.Add(-time.Nanosecond)); w != "" {
 		out.Covered = &w
 	}
+	if aroundStr != "" {
+		out.Around = &generated.GraphDiffAround{
+			Entity:           entityToGQL(aroundEnt, false),
+			Depth:            depthEff,
+			NeighborhoodSize: len(set),
+		}
+	}
 
 	for _, e := range res.EntitiesCreated {
 		out.EntitiesCreated = append(out.EntitiesCreated, *entityToGQL(e, false))
@@ -74,16 +113,17 @@ func (r *queryResolver) GraphDiff(ctx context.Context, from string, to, entityTy
 			keys = []string{}
 		}
 		out.EntitiesChanged = append(out.EntitiesChanged, generated.ChangedEntity{
-			Entity:       entityToGQL(c.Entity, false),
-			ChangedKeys:  keys,
-			StateChanged: c.StateChanged,
+			Entity:        entityToGQL(c.Entity, false),
+			ChangedKeys:   keys,
+			ChangedValues: valueChangesToGQL(c.Values),
+			StateChanged:  c.StateChanged,
 		})
 	}
 	for i := range res.EntitiesTransient {
 		d := &res.EntitiesTransient[i]
 		out.EntitiesTransient = append(out.EntitiesTransient, deletedEntityToGQL(d))
 	}
-	fp := windowFingerprints(evs, graphFingerprints(r.Graph))
+	fp := windowFingerprints(netdiff.Events(ents), graphFingerprints(r.Graph))
 	for _, rel := range res.RelationsAdded {
 		out.RelationsAdded = append(out.RelationsAdded, *relationToGQL(rel, fp))
 	}
