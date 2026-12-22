@@ -3,19 +3,18 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/toise-dev/toise/internal/canonical"
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/pathfind"
 	"github.com/toise-dev/toise/internal/traverse"
 )
 
 // maxPathDepth caps find_path traversal: longer paths exist but stop being
 // explainable, and BFS cost grows with the frontier. Unreachable within the cap
 // is a first-class answer, not an error.
-const maxPathDepth = 10
+const maxPathDepth = pathfind.MaxDepth
 
 type edge = traverse.Edge
 
@@ -54,104 +53,6 @@ type FindPathOutput struct {
 	ConvergenceNote  string   `json:"convergence_note,omitempty" jsonschema:"what the convergences mean and what they do not mean, in words"`
 }
 
-// maxConvergences caps how many shared terminals are listed; the total is
-// reported separately so a long list is never silently cut.
-const maxConvergences = 10
-
-// cameFrom records the edge a BFS arrived by, for path reconstruction.
-type cameFrom struct {
-	prev model.EntityID
-	via  edge
-}
-
-// pathWalk is the result of one bounded BFS.
-type pathWalk struct {
-	parents   map[model.EntityID]cameFrom
-	terminals map[model.EntityID]struct{}
-	found     bool
-}
-
-// walkPaths explores g from start, breadth-first, up to depth hops, stopping
-// early if goal is reached.
-//
-// A terminal entity (ADR 0032: an observed endpoint is a destination, not a
-// waypoint) may be reached, and may be the start, but may only be LEFT by an
-// edge it is itself the source of. Walking back down a dependency that arrived
-// at it is refused: that shape can only ever mean two dependents dial the same
-// destination, and rendering it as a hop reports a convergence as a route
-// (#442). The test is the edge direction, not the type, so the address join
-// ADR 0032 section 3 still owes us (#443) will traverse the day it exists.
-// Every refusal is recorded, so the caller can be given the convergence
-// instead of a bare "not reachable".
-func (s *Server) walkPaths(g Graph, start, goal model.EntityID, relType string, depth int) pathWalk {
-	w := pathWalk{
-		parents:   map[model.EntityID]cameFrom{start: {}},
-		terminals: map[model.EntityID]struct{}{},
-		found:     start == goal,
-	}
-	frontier := []model.EntityID{start}
-	for d := 0; d < depth && len(frontier) > 0 && !w.found; d++ {
-		var next []model.EntityID
-		for _, cur := range frontier {
-			terminal := false
-			// arrivedBy is the relation type this BFS reached cur through, empty at
-			// the start. Some types may be crossed only by CHANGING relation type,
-			// which is what separates a real crossing from a convergence wearing the
-			// same shape — see model.CrossingNeedsADifferentRelation.
-			arrivedBy := ""
-			if cur != start {
-				if ent, ok, _ := g.GetEntity(cur); ok {
-					if model.IsTerminalEntityType(ent.Type) {
-						terminal = true
-					}
-					if model.CrossingNeedsADifferentRelation(ent.Type) {
-						arrivedBy = w.parents[cur].via.Rel.Type
-					}
-				}
-			}
-			edges := edgesOf(g, cur, relType)
-			for i := range edges {
-				e := &edges[i]
-				if terminal && e.Direction != "outgoing" {
-					w.terminals[cur] = struct{}{}
-					continue
-				}
-				// Leaving by the type we arrived by is a convergence, not a path: one
-				// MAC heard on two interfaces of a host does not link them, and
-				// traffic does not cross from one bond member to another. Recorded as
-				// a terminal so the caller is given the convergence rather than a bare
-				// "not reachable", exactly as for an endpoint.
-				if arrivedBy != "" && e.Rel.Type == arrivedBy {
-					w.terminals[cur] = struct{}{}
-					continue
-				}
-				// Alias-aware (ADR 0020 Lot B): a same_as belief connects a path only
-				// at/above the confidence threshold — a weak alias must not create a
-				// spurious route. A strong one does, and shows as a same_as hop.
-				if e.Rel.Type == model.RelSameAs {
-					if c, ok := canonical.Confidence(e.Rel); !ok || c < s.idThr {
-						continue
-					}
-				}
-				if _, seen := w.parents[e.Other]; seen {
-					continue
-				}
-				w.parents[e.Other] = cameFrom{prev: cur, via: *e}
-				if e.Other == goal {
-					w.found = true
-					break
-				}
-				next = append(next, e.Other)
-			}
-			if w.found {
-				break
-			}
-		}
-		frontier = next
-	}
-	return w
-}
-
 func (s *Server) findPath(ctx context.Context, _ *mcpsdk.CallToolRequest, in FindPathInput) (*mcpsdk.CallToolResult, FindPathOutput, error) {
 	if in.FromID == "" || in.ToID == "" {
 		return nil, FindPathOutput{}, fmt.Errorf("both from_id and to_id are required")
@@ -180,96 +81,33 @@ func (s *Server) findPath(ctx context.Context, _ *mcpsdk.CallToolRequest, in Fin
 	}
 
 	out := FindPathOutput{MaxDepth: depth}
-	w := s.walkPaths(g, from, to, in.RelationType, depth)
-	parents, found := w.parents, w.found
-	if !found && len(w.terminals) > 0 {
-		// The two ends may still share a destination. Say which one, rather than
-		// leaving the caller with a bare denial: the shared endpoint IS the finding,
-		// and it is what a false path was built out of before (#442).
-		back := s.walkPaths(g, to, from, in.RelationType, depth)
-		shared := make([]model.EntityID, 0, len(w.terminals))
-		for id := range w.terminals {
-			if _, ok := back.terminals[id]; ok {
-				shared = append(shared, id)
-			}
+	res := pathfind.Find(g, from, to, in.RelationType, depth, s.idThr)
+	if res.HasConvergence {
+		out.Convergences = make([]Entity, 0, len(res.Convergences))
+		for _, e := range res.Convergences {
+			out.Convergences = append(out.Convergences, entityOut(e, false))
 		}
-		if len(shared) > 0 {
-			out.Convergences, out.ConvergenceTotal = convergenceEntities(g, shared)
-			anyAddress := false
-			for i := range out.Convergences {
-				if out.Convergences[i].Type == model.TypeNetworkAddress {
-					anyAddress = true
-					break
-				}
-			}
-			out.ConvergenceNote = convergenceNote(out.ConvergenceTotal, anyAddress)
-		}
+		out.ConvergenceTotal = res.ConvergenceTotal
+		out.ConvergenceNote = pathfind.ConvergenceNote(res.ConvergenceTotal, res.AnyAddress, pathfind.MCPHopCap, pathfind.MCPFollowUp)
 	}
-	if !found {
+	if !res.Reachable {
 		out.Graph = s.graphMeta(g, in.AsOf)
 		return nil, out, nil // reachable: false is the answer, not an error
 	}
-
-	var hops []PathHop
-	for cur := to; ; {
-		p := parents[cur]
-		ent, _, _ := g.GetEntity(cur)
-		hop := PathHop{Entity: entityOut(ent, false)}
-		if cur != from {
-			hop.ViaRelation = p.via.Rel.Type
-			hop.Direction = p.via.Direction
-		}
-		hops = append(hops, hop)
-		if cur == from {
-			break
-		}
-		cur = p.prev
-	}
-	for i, j := 0, len(hops)-1; i < j; i, j = i+1, j-1 {
-		hops[i], hops[j] = hops[j], hops[i]
+	hops := make([]PathHop, 0, len(res.Hops))
+	for i := range res.Hops {
+		h := &res.Hops[i]
+		hops = append(hops, PathHop{
+			Entity:      entityOut(h.Entity, false),
+			ViaRelation: h.ViaRelation,
+			Direction:   h.Direction,
+		})
 	}
 	out.Reachable = true
 	out.Path = hops
 	out.Hops = len(hops) - 1
 	out.Graph = s.graphMeta(g, in.AsOf)
 	return nil, out, nil
-}
-
-// convergenceEntities renders the shared terminals, deterministically ordered
-// and capped, with the true total.
-func convergenceEntities(g Graph, ids []model.EntityID) (listed []Entity, total int) {
-	listed = make([]Entity, 0, len(ids))
-	for _, id := range ids {
-		ent, ok, deleted := g.GetEntity(id)
-		if !ok || deleted {
-			continue
-		}
-		listed = append(listed, entityOut(ent, false))
-	}
-	sort.Slice(listed, func(i, j int) bool { return listed[i].IdentityFingerprint < listed[j].IdentityFingerprint })
-	total = len(listed)
-	if total > maxConvergences {
-		listed = listed[:maxConvergences]
-	}
-	return listed, total
-}
-
-// convergenceNote states what a convergence means and what it does not, in a
-// sentence: a flag nobody reads is a flag ignored.
-func convergenceNote(n int, anyAddress bool) string {
-	subject := "this destination"
-	if n > 1 {
-		subject = "these destinations"
-	}
-	note := fmt.Sprintf("no path within max_depth, but both ends depend on %d shared terminal %s. "+
-		"They were reached from both sides and NOT crossed: dialing %s is not evidence that the two ends "+
-		"communicate with each other, and treating it as a hop is how a convergence gets reported as a route. "+
-		"Call get_neighbors on one to see who else dials it.",
-		n, plural("entity", "entities", n), subject)
-	if anyAddress {
-		note += " A shared network.address means both ends reach the same address, typically the same gateway address they route via: each emits towards it, which is not evidence that they communicate with each other, and nothing here observed a path between them."
-	}
-	return note
 }
 
 func plural(one, many string, n int) string {

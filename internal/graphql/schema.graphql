@@ -724,6 +724,23 @@ type Query {
   impact(id: ID!, maxDepth: Int = 10, limit: Int = 50, asOf: String): Impact
 
   """
+  The shortest path between two entities, traversing relations in either
+  direction: the same walk the MCP find_path tool performs. A dependency on
+  an observed network endpoint is reached but not crossed, since two
+  dependents dialing the same destination is not a route; a weak same_as
+  alias is not crossed either, while a strong one is and appears as a
+  same_as hop. When to is unreachable within maxHops, reachable=false is an
+  answer, not an error, and convergences lists the terminal entities both
+  ends reach — read convergenceNote before concluding anything from it.
+  from and to accept the identity fingerprint, an inline identity
+  (type:key=value) or a logical id; returns null when either is unknown or
+  deleted. maxHops must be 1 to 10 (outside that range is an error).
+  relationType restricts traversal to a single relation type. asOf replays
+  the log (costly; same caveat as `entity`).
+  """
+  path(from: ID!, to: ID!, maxHops: Int = 10, relationType: String, asOf: String): Path
+
+  """
   List entities (current state) in ascending id order (ULIDs are time-sortable,
   so this is oldest-first), with Relay pagination. Use `first` (default 50,
   **maximum 200**) and `after` (an `endCursor` from a previous page). Provide
@@ -935,6 +952,38 @@ type Subscription {
   entityChanged(filter: ChangeFilter): ChangeEvent!
   "Stream relation change events as they are classified."
   relationChanged(filter: ChangeFilter): ChangeEvent!
+}
+
+"""The shortest route between two entities, or the near miss when there is none."""
+type Path {
+  "The entity the search started from."
+  from: Entity!
+  "The entity the search was trying to reach."
+  to: Entity!
+  "True when a route within maxHops was found."
+  reachable: Boolean!
+  "Number of edges on the path; 0 when from and to are the same entity, and 0 when unreachable."
+  hops: Int!
+  "The cap that was applied to the search."
+  maxHops: Int!
+  "Entities along the path, start first; empty when unreachable."
+  path: [PathHop!]!
+  "Terminal entities both ends reach when no path was found; empty when reachable."
+  convergences: [Entity!]!
+  "How many convergences were found, when convergences lists fewer."
+  convergenceTotal: Int!
+  "Caveats about the convergences; null unless convergences were found."
+  convergenceNote: String
+}
+
+"""One entity on a path."""
+type PathHop {
+  "The entity at this position on the path."
+  entity: Entity!
+  "The relation type that led to this entity; null on the start entity."
+  viaRelation: String
+  "outgoing when the edge points from the previous hop to this one, incoming otherwise; null on the start entity."
+  direction: String
 }
 
 "Result of a text search over the live entity graph."
