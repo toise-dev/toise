@@ -144,9 +144,13 @@ func NewHandler(r *resolvers.Resolver, cfg Config) http.Handler {
 		if oc := gql.GetOperationContext(ctx); oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
 			return next(ctx)
 		}
+		// A query sent over a WebSocket bypasses the HTTP timeout below, and must
+		// not keep a past-read slot forever.
+		ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 		ctx, release := projection.WithPastLease(resolvers.WithPastGraphs(ctx))
 		respond := next(ctx)
 		return func(ctx context.Context) *gql.Response {
+			defer cancel()
 			defer release()
 			return respond(ctx)
 		}

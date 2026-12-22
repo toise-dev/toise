@@ -97,7 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   within their own time budget. The same load now adds 280 MB; under heavy
   concurrent use some requests time out instead. `graphScope(asOf:)` now
   counts toward the four distinct instants an operation may read, and shares
-  the rebuilt graph with the other fields of the query.
+  the rebuilt graph with the other fields of the query. A GraphQL query sent
+  over a WebSocket is now under the same request timeout as one sent over
+  HTTP; subscriptions are not.
 
 ## [0.33.1] - 2026-12-22
 
