@@ -30,6 +30,9 @@ type EventReader interface {
 	// Resolve fetches the ones a caller keeps (#351).
 	ScanTimeIndex(ctx context.Context, start, end time.Time, newestFirst bool, fn func(store.TimeIndexEntry) error) error
 	Resolve(seq uint64) (model.Event, bool, error)
+	// EntityBefore returns the entity as recorded just before seq, backing the
+	// before values on changed attributes.
+	EntityBefore(ctx context.Context, id model.EntityID, seq uint64) (model.Entity, bool, error)
 	// PruneHorizon is the latest retention cutoff ever applied (zero = never
 	// pruned): the oldest instant an as-of read can answer completely.
 	PruneHorizon() time.Time
@@ -495,6 +498,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 		want[m.Key] = m.Value
 	}
 	var page []model.Event
+	var pageSeqs []uint64
 	total := 0
 	hasNext := false
 	byChangeType := make(map[model.ChangeType]int)
@@ -597,6 +601,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 				ev = rev
 			}
 			page = append(page, ev)
+			pageSeqs = append(pageSeqs, e.Seq)
 			return nil
 		}
 		// Past the page bound nothing is resolved anymore: the entry only
@@ -609,6 +614,9 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 	}
 	conn := buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst, windowFingerprints(page, graphFingerprints(r.Graph)))
 	conn.ByChangeType = sortChangeTypeCounts(byChangeType)
+	if fillErr := fillChangedValues(ctx, r.Store, page, pageSeqs, conn.Edges); fillErr != nil {
+		return nil, fillErr
+	}
 	return conn, nil
 }
 

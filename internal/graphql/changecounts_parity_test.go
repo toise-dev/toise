@@ -157,7 +157,7 @@ func TestChangeCountsGraphQLMCPParity(t *testing.T) {
 	g := projection.New()
 
 	// GraphQL side.
-	res := &resolvers.Resolver{Graph: g, Store: st, Now: func() time.Time { return t0.Add(2 * time.Hour) }}
+	res := &resolvers.Resolver{Graph: g, Store: st, Now: func() time.Time { return start.Add(2 * time.Hour) }}
 	handler := graphql.NewHandler(res, graphql.Config{})
 	c := client.New(handler)
 	gqlResp, gerr := postCounts(t, c, base.Format(time.RFC3339), to.Format(time.RFC3339), "15m", client.Var("groupByScope", true))
