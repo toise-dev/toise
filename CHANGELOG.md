@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A restart no longer pushes back a liveness deadline that had not
+  lapsed.** On restore, every stored deadline was raised to
+  `now + interval`, including deadlines still in the future, and again at
+  every restart: with a long declared interval (24 h is common for
+  link-layer neighbor tables), a restart inside each interval kept an
+  entity that no producer asserts anymore alive indefinitely, and replicas
+  restarted at different times held different graphs. A restored deadline
+  still in the future is now kept as is; only one that lapsed during the
+  downtime is raised, to one interval after the restart, once, so a long
+  outage still does not mass-delete entities of producers that have not
+  re-exported yet.
+
 ## [0.33.1] - 2026-12-22
 
 ### Added
