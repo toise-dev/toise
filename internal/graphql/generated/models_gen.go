@@ -692,6 +692,10 @@ type ProducerSeen struct {
 	LastSeen string `json:"lastSeen"`
 	// Whole seconds between lastSeen and the time of the answer, never negative.
 	AgeSeconds int `json:"ageSeconds"`
+	// The agent's service.version, read from its own service.instance entity (service.instance.id equal to `producer`); null when that entity is absent or carries no version.
+	Version *string `json:"version,omitempty"`
+	// identityFingerprint of that service.instance entity, to pass to entity queries; null when the graph holds none.
+	EntityFingerprint *string `json:"entityFingerprint,omitempty"`
 }
 
 type Query struct {

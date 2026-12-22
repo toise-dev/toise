@@ -1288,6 +1288,11 @@ type ProducerSeen {
 
   "Whole seconds between lastSeen and the time of the answer, never negative."
   ageSeconds: Int!
+
+  "The agent's service.version, read from its own service.instance entity (service.instance.id equal to `producer`); null when that entity is absent or carries no version."
+  version: String
+  "identityFingerprint of that service.instance entity, to pass to entity queries; null when the graph holds none."
+  entityFingerprint: String
 }
 
 "Entities grouped by the value of one attribute. See `groupSummary`."

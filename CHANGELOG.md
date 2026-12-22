@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`producers` in GraphQL names each agent's version and entity.** A row
+  gave a producer's identifier and when it last spoke, but not which agent
+  build it ran or where to find its entity. `version` is the `service.version`
+  of the producer's own `service.instance` entity (the one whose
+  `service.instance.id` equals `producer`), and `entityFingerprint` is that
+  entity's handle. Both are null when the graph holds no such entity, and
+  `version` alone is null when the entity carries none. Nothing is read at
+  ingestion: the link is resolved at query time.
 - **`graphScope.retention` in GraphQL.** The scope block gave the horizon
   retention had already pruned to (`oldestAnswerable`) but not the bound the
   operator configured, so a client could not tell a tenant kept for thirty
