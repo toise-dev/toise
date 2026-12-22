@@ -100,6 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the rebuilt graph with the other fields of the query. A GraphQL query sent
   over a WebSocket is now under the same request timeout as one sent over
   HTTP; subscriptions are not.
+  A past read that gets no turn or cannot finish in time returns an error
+  naming the instant and what to do, instead of the generic timeout. A
+  request abandoned by its client frees its slot at once, over GraphQL and
+  MCP.
 
 ## [0.33.1] - 2026-12-22
 

@@ -24,5 +24,7 @@ func (s *Server) graphAt(ctx context.Context, asOf string) (Graph, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx, stop := untilClientGone(ctx)
+	defer stop()
 	return projection.At(ctx, s.store, t)
 }

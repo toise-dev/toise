@@ -60,6 +60,11 @@ func WithPastLease(ctx context.Context) (leased context.Context, release func())
 	return context.WithValue(ctx, pastLeaseContextKey{}, lease), release
 }
 
+func pastReadRefused(t time.Time, cause error) error {
+	return fmt.Errorf("the graph as of %s was not read: other past-instant reads kept this one waiting until its time limit; retry in a few seconds, or ask for fewer instants per request: %w",
+		t.UTC().Format(time.RFC3339), cause)
+}
+
 // At folds the event log into a fresh graph as it was at t (inclusive,
 // event-time): every event whose event_time is at or before t, applied in
 // event-time order. It STREAMS off the time index and applies each event as it
@@ -90,7 +95,7 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 			case asOfSem <- struct{}{}:
 				lease.held = true
 			case <-ctx.Done():
-				return nil, fmt.Errorf("waiting for another past-instant read to finish: %w", ctx.Err())
+				return nil, pastReadRefused(t, ctx.Err())
 			}
 		}
 	} else {
@@ -98,7 +103,7 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 		case asOfSem <- struct{}{}:
 			defer func() { <-asOfSem }()
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waiting for another past-instant read to finish: %w", ctx.Err())
+			return nil, pastReadRefused(t, ctx.Err())
 		}
 	}
 
@@ -108,6 +113,10 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 		g.Apply(ev)
 		return nil
 	}); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("the graph as of %s could not be rebuilt within this request's time limit, nothing was read: ask for fewer instants per request, or retry: %w",
+				t.UTC().Format(time.RFC3339), ctx.Err())
+		}
 		return nil, fmt.Errorf("folding events up to %s: %w", t.UTC().Format(time.RFC3339), err)
 	}
 	return g, nil
