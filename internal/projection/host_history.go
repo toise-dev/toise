@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/toise-dev/toise/internal/model"
@@ -29,11 +30,13 @@ type hostHistory struct {
 	byID      map[string]*hostRecord // host.id -> record
 	newest    time.Time              // latest recorded time observed, the window's anchor
 	lastPrune time.Time              // newest at the time of the last pruning pass
+	cache     atomic.Pointer[HostNameClaims]
+	computes  atomic.Int64
 }
 
 // newHostHistory returns an empty host history.
-func newHostHistory() hostHistory {
-	return hostHistory{byID: map[string]*hostRecord{}}
+func newHostHistory() *hostHistory {
+	return &hostHistory{byID: map[string]*hostRecord{}}
 }
 
 // observe records one entity event into the history, anchored at the event's
@@ -43,6 +46,7 @@ func (h *hostHistory) observe(ct model.ChangeType, e model.Entity, recorded time
 	if e.Type != model.TypeHost {
 		return
 	}
+	h.cache.Store(nil)
 	id := ""
 	for _, kv := range e.Identity {
 		if kv.Key == "host.id" && kv.Value.Str() != "" {
@@ -216,6 +220,18 @@ func (h *hostHistory) claims() HostNameClaims {
 	return c
 }
 
+// claimsCached returns the cached claims, computing them on the first call.
+// Concurrent readers may compute duplicate equal results; storing either is safe.
+func (h *hostHistory) claimsCached() HostNameClaims {
+	if c := h.cache.Load(); c != nil {
+		return *c
+	}
+	c := h.claims()
+	h.computes.Add(1)
+	h.cache.Store(&c)
+	return c
+}
+
 // deletedHost pairs a host deleted within the window with its id.
 type deletedHost struct {
 	id    string
@@ -223,11 +239,12 @@ type deletedHost struct {
 	first time.Time
 }
 
-// HostNameClaims returns the claims under the read lock.
+// HostNameClaims returns the claims under the read lock. The returned maps and
+// slices are shared and must not be modified.
 func (g *Graph) HostNameClaims() HostNameClaims {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return g.hosts.claims()
+	return g.hosts.claimsCached()
 }
 
 // hostHistoryBlob is the JSON form of the history used by snapshots.
@@ -286,5 +303,6 @@ func (g *Graph) RestoreHostHistory(blob []byte) error {
 		g.hosts.newest = b.Newest
 	}
 	g.hosts.makeRoom()
+	g.hosts.cache.Store(nil)
 	return nil
 }

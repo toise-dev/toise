@@ -1,9 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"time"
 
@@ -63,13 +63,19 @@ func (s *Store) ScanByTimeRange(ctx context.Context, start, end time.Time, fn fu
 	}
 	defer func() { _ = iter.Close() }()
 
+	primary, err := s.newPrimaryReader()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = primary.Close() }()
+
 	n := 0
 	for iter.First(); iter.Valid(); iter.Next() {
 		if err := checkEvery(ctx, n); err != nil {
 			return err
 		}
 		n++
-		ev, ok, err := s.resolveSeq(seqFromKeySuffix(iter.Key()))
+		ev, ok, err := primary.resolve(seqFromKeySuffix(iter.Key()))
 		if err != nil {
 			return err
 		}
@@ -190,6 +196,12 @@ func (s *Store) readBySeqIndex(ctx context.Context, prefix []byte) ([]model.Even
 	}
 	defer func() { _ = iter.Close() }()
 
+	primary, err := s.newPrimaryReader()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = primary.Close() }()
+
 	var out []model.Event
 	n := 0
 	for iter.First(); iter.Valid(); iter.Next() {
@@ -197,7 +209,7 @@ func (s *Store) readBySeqIndex(ctx context.Context, prefix []byte) ([]model.Even
 			return nil, err
 		}
 		n++
-		ev, ok, err := s.resolveSeq(seqFromKeySuffix(iter.Key()))
+		ev, ok, err := primary.resolve(seqFromKeySuffix(iter.Key()))
 		if err != nil {
 			return nil, err
 		}
@@ -211,23 +223,61 @@ func (s *Store) readBySeqIndex(ctx context.Context, prefix []byte) ([]model.Even
 	return out, nil
 }
 
+// primaryReader keeps primary lookups inside evt/. Get cannot be bounded, so
+// a table containing only meta/snapshot above the event tables makes every Get
+// read and decompress its whole multi-megabyte snapshot block; an iterator
+// with an UpperBound inside evt/ skips that table.
+type primaryReader struct {
+	iter *pebble.Iterator
+}
+
+func (s *Store) newPrimaryReader() (*primaryReader, error) {
+	prefix := []byte(primaryPrefix)
+	iter, err := s.db.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: prefixUpperBound(prefix)})
+	if err != nil {
+		return nil, fmt.Errorf("opening primary iterator: %w", err)
+	}
+	return &primaryReader{iter: iter}, nil
+}
+
+func (r *primaryReader) resolve(seq uint64) (model.Event, bool, error) {
+	key := primaryKey(seq)
+	if !r.iter.SeekGE(key) {
+		if err := r.iter.Error(); err != nil {
+			return model.Event{}, false, fmt.Errorf("reading seq %d: %w", seq, err)
+		}
+		return model.Event{}, false, nil
+	}
+	if !bytes.Equal(r.iter.Key(), key) {
+		return model.Event{}, false, nil
+	}
+	var pe toisev1.Event
+	if err := proto.Unmarshal(r.iter.Value(), &pe); err != nil {
+		return model.Event{}, false, fmt.Errorf("decoding seq %d: %w", seq, err)
+	}
+	return model.EventFromProto(&pe), true, nil
+}
+
+func (r *primaryReader) Close() error {
+	return r.iter.Close()
+}
+
 // resolveSeq fetches the event behind an index entry; ok=false means the entry
 // is dangling and must be skipped, not failed. The index iterator is pinned to
-// a point-in-time view, but getBySeq reads live, so a maintenance batch
+// a point-in-time view, but a primaryReader opened after the index iterator
+// may still see fewer records than the index, so a maintenance batch
 // (CoalesceHeartbeats/PruneOlderThan) committing in between leaves visible
 // index keys whose primary record is gone. Maintenance is the ONLY deleter of
 // primary records and always removes primary+index keys in one atomic batch, so
 // a missing primary deterministically means coalesced or pruned history — never
 // a live event.
 func (s *Store) resolveSeq(seq uint64) (model.Event, bool, error) {
-	ev, err := s.getBySeq(seq)
-	if errors.Is(err, pebble.ErrNotFound) {
-		return model.Event{}, false, nil
-	}
+	primary, err := s.newPrimaryReader()
 	if err != nil {
 		return model.Event{}, false, err
 	}
-	return ev, true, nil
+	defer func() { _ = primary.Close() }()
+	return primary.resolve(seq)
 }
 
 // checkEvery surfaces context cancellation once per batch of iterations: often
@@ -262,6 +312,12 @@ func (s *Store) EntityBefore(ctx context.Context, id model.EntityID, seq uint64)
 	}
 	defer func() { _ = iter.Close() }()
 
+	primary, err := s.newPrimaryReader()
+	if err != nil {
+		return model.Entity{}, false, err
+	}
+	defer func() { _ = primary.Close() }()
+
 	n := 0
 	for valid := iter.Last(); valid; valid = iter.Prev() {
 		if cerr := checkEvery(ctx, n); cerr != nil {
@@ -271,7 +327,7 @@ func (s *Store) EntityBefore(ctx context.Context, id model.EntityID, seq uint64)
 			return model.Entity{}, false, nil
 		}
 		n++
-		ev, ok, rerr := s.resolveSeq(seqFromKeySuffix(iter.Key()))
+		ev, ok, rerr := primary.resolve(seqFromKeySuffix(iter.Key()))
 		if rerr != nil {
 			return model.Entity{}, false, rerr
 		}

@@ -409,6 +409,25 @@ type Entity struct {
 	// An empty list of keys is an answer — an address or a route has no telemetry
 	// of its own — not a "not found yet".
 	TelemetryKeys *TelemetryKeys `json:"telemetryKeys,omitempty"`
+	// Present only on a host whose identity is claimed twice, null on every other
+	// entity and on a host with no conflict. Toise reports the conflict and merges
+	// nothing: the host stays one entity, so its attributes and edges may belong to
+	// any of the machines involved.
+	//
+	// Agents are known from live ingestion and, on a node that did not receive the
+	// exports or has restarted, from the last 30 minutes of the event log: null
+	// means no conflict seen, and an agent the log cannot name stays unseen. The
+	// reasons: several agents report this
+	// `host.id` within the last 30 minutes (machines cloned with one identity,
+	// held here as one host); several `host.id` values report this host's name
+	// within the last 30 minutes (one machine identified twice, or two machines
+	// sharing a name); or this host replaced earlier `host.id` values under its
+	// name within the last 30 days (hardware replaced, a migration, a reinstall).
+	//
+	// **Live state: an `asOf` query answers it from today's view, not from the
+	// instant asked for**, and is null when the host is no longer in the live graph.
+	// The MCP surface withholds the block on an `asOf` read; this one does not.
+	HostClaim *HostClaim `json:"hostClaim,omitempty"`
 }
 
 // A paginated list of entities.
@@ -567,6 +586,21 @@ type GroupSummary struct {
 	Groups []EntityGroup `json:"groups"`
 	// Relations from one group to a different one, most numerous first.
 	Links []GroupLink `json:"links"`
+}
+
+// What is claimed twice about a host's identity, and what it means. Each list is
+// empty when that reason does not apply; `message` names the case in one sentence.
+type HostClaim struct {
+	// One sentence naming what is claimed twice and what it means for this host's attributes and edges.
+	Message string `json:"message"`
+	// The agents (`service.instance.id`) reporting this host.id; filled when several do.
+	Producers []string `json:"producers"`
+	// The `host.id` values of live hosts sharing this host's name; filled when several do.
+	HostIds []string `json:"hostIds"`
+	// The `host.id` values this host replaced under its name in the last 30 days of the event log (deleted after appearing before it); filled only on the replacing host.
+	FormerHostIds []string `json:"formerHostIds"`
+	// Set when the log does not fully cover the last 30 minutes, or holds events with no producer: an agent absent from `producers` then proves nothing. Null when the coverage is complete.
+	Coverage *string `json:"coverage,omitempty"`
 }
 
 // The blast radius of one entity's failure, nearest first.
