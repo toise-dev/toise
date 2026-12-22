@@ -8,7 +8,10 @@ import (
 	"github.com/toise-dev/toise/internal/model"
 )
 
-func (r *entityResolver) HostClaim(_ context.Context, obj *generated.Entity) (*generated.HostClaim, error) {
+func (r *entityResolver) HostClaim(ctx context.Context, obj *generated.Entity) (*generated.HostClaim, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ent, found, deleted := r.Graph.GetEntity(model.EntityID(obj.ID))
 	if !found || deleted {
 		return nil, nil

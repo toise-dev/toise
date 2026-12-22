@@ -46,7 +46,7 @@ type Graph struct {
 	dead map[model.EntityID]model.Entity
 
 	// hosts is the host history the log describes, for host name claims.
-	hosts hostHistory
+	hosts *hostHistory
 	// past is enabled only on a graph folded for an as-of read.
 	past pastAssertions
 
