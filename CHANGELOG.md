@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`Entity.telemetryKeys` in GraphQL.** The keys that locate an entity's
+  metrics and logs (`host.id`, `service.instance.id`, ...) were only
+  available from the MCP `telemetry_keys` tool. The field returns the same
+  keys and the same guidance, computed by the same code now shared in
+  `internal/telemetrykeys`, with `metricLabel` giving the underscore
+  spelling Prometheus-family backends use (`host_name`, not `host.name`).
+  Unlike the MCP tool it reads the live graph: an `asOf` query does not
+  replay the past for this field.
 - **`Entity.hostClaim` in GraphQL.** A host whose identity is claimed twice
   (several agents on one `host.id`, several `host.id` values under one name,
   or a `host.id` that replaced another) now carries the same block MCP
