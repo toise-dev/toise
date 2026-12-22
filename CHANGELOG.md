@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deadline still in the future is now extended by at most the smaller of the
   interval and 5 minutes per restart, enough for a producer to re-export.
 
+- **Reading the event log no longer reloads the graph snapshot per event.**
+  The projection snapshot is one multi-megabyte value next to the events. Once
+  it sat in a table of its own, typically after a clean stop, every event
+  lookup read and decompressed all of it: about 2.5 ms per event instead of
+  2 microseconds, measured on 12,000 entities. `asOf` reads, entity history
+  and change reads could take minutes or time out. Lookups are now bounded to
+  the event range. No change to the stored format.
+
 ## [0.33.1] - 2026-12-22
 
 ### Added
