@@ -71,6 +71,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mass-delete entities of producers that have not re-exported yet. A
   deadline still in the future is now extended by at most the smaller of the
   interval and 5 minutes per restart, enough for a producer to re-export.
+- **GraphQL `asOf` reads name who asserted a thing then, not today.**
+  `assertedBy`, `collectedBy` and `provenance` on `Entity`, and
+  `assertedBy` and `collectedBy` on `Relation`, answered from the live
+  table under `asOf`: a false attribution. They now read the producers
+  whose latest event falls within the 15 minutes before the instant, from
+  the event log, as the MCP tools already did (ADR 0037). `Entity.resolution`
+  is null under `asOf`, since a declared interval cannot be rebuilt for the
+  past. On a past read `Relation.collectedBy` lists the scopes recorded on
+  the edge's own events, not those of its source entity.
 
 - **Reading the event log no longer reloads the graph snapshot per event.**
   The projection snapshot is one multi-megabyte value next to the events. Once

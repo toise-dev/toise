@@ -11,6 +11,7 @@ import (
 	"github.com/toise-dev/toise/internal/auth"
 	"github.com/toise-dev/toise/internal/graphql/generated"
 	"github.com/toise-dev/toise/internal/model"
+	"github.com/toise-dev/toise/internal/projection"
 	"github.com/toise-dev/toise/internal/tenant"
 )
 
@@ -115,7 +116,25 @@ func annotationToGQL(a annotations.Annotation) *generated.Annotation {
 // Both return an empty list rather than an error when the engine is absent: a
 // read surface wired without the engine is a configuration, not a failure, and
 // an empty list reads as "not recorded" where an error would read as broken.
-func (r *entityResolver) AssertedBy(_ context.Context, obj *generated.Entity) ([]string, error) {
+func (r *entityResolver) AssertedBy(ctx context.Context, obj *generated.Entity) ([]string, error) {
+	asOf, g, past, err := r.pastAssertions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if past {
+		if obj == nil {
+			return []string{}, nil
+		}
+		assertion, tracked, err := pastEntityAssertion(g, asOf, model.EntityID(obj.ID))
+		if err != nil {
+			return nil, err
+		}
+		if !tracked {
+			return []string{}, nil
+		}
+		return pastList(assertion.Producers), nil
+	}
+
 	if r.Engine == nil || obj == nil {
 		return []string{}, nil
 	}
@@ -126,7 +145,25 @@ func (r *entityResolver) AssertedBy(_ context.Context, obj *generated.Entity) ([
 	return out, nil
 }
 
-func (r *entityResolver) CollectedBy(_ context.Context, obj *generated.Entity) ([]string, error) {
+func (r *entityResolver) CollectedBy(ctx context.Context, obj *generated.Entity) ([]string, error) {
+	asOf, g, past, err := r.pastAssertions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if past {
+		if obj == nil {
+			return []string{}, nil
+		}
+		assertion, tracked, err := pastEntityAssertion(g, asOf, model.EntityID(obj.ID))
+		if err != nil {
+			return nil, err
+		}
+		if !tracked {
+			return []string{}, nil
+		}
+		return pastList(assertion.Scopes), nil
+	}
+
 	if r.Engine == nil || obj == nil {
 		return []string{}, nil
 	}
@@ -137,12 +174,28 @@ func (r *entityResolver) CollectedBy(_ context.Context, obj *generated.Entity) (
 	return out, nil
 }
 
-// Provenance carries the same distinction the MCP surface puts in its own
-// provenance field: an empty assertedBy that is NOT unclaimed, because
-// anonymous references exist. Null when there is nothing to say, including
-// when the engine is absent — a read surface wired without the engine is a
-// configuration, not a failure.
-func (r *entityResolver) Provenance(_ context.Context, obj *generated.Entity) (*string, error) {
+func (r *entityResolver) Provenance(ctx context.Context, obj *generated.Entity) (*string, error) {
+	asOf, g, past, err := r.pastAssertions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if past {
+		if obj == nil {
+			return nil, nil
+		}
+		assertion, tracked, err := pastEntityAssertion(g, asOf, model.EntityID(obj.ID))
+		if err != nil {
+			return nil, err
+		}
+		var s string
+		if tracked {
+			s = projection.PastProvenance("assertedBy and collectedBy", assertion.Unattributed)
+		} else {
+			s = pastProvenanceWithheld
+		}
+		return &s, nil
+	}
+
 	if r.Engine == nil || obj == nil {
 		return nil, nil
 	}
