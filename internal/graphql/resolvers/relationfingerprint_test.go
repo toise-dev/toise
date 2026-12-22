@@ -128,7 +128,7 @@ func TestGraphDiffNamesEndpointGoneInWindow(t *testing.T) {
 			r := newTestResolver(f)
 			r.Graph = tc.graph
 			to := testTo
-			d, err := r.GraphDiff(testCtx, testFrom, &to, nil, nil, nil)
+			d, err := r.GraphDiff(testCtx, testFrom, &to, nil, nil, nil, nil, nil)
 			if err != nil {
 				t.Fatalf("GraphDiff: %v", err)
 			}
