@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client can tell a decision from missing data and say why instead of
   printing the raw identity. MCP already returned it in `describe_type`.
 
+- **`Entity.telemetryKeys` in GraphQL.** The keys that locate an entity's
+  metrics and logs (`host.id`, `service.instance.id`, ...) were only
+  available from the MCP `telemetry_keys` tool. The field returns the same
+  keys and the same guidance, computed by the same code now shared in
+  `internal/telemetrykeys`, with `metricLabel` giving the underscore
+  spelling Prometheus-family backends use (`host_name`, not `host.name`).
+  Unlike the MCP tool it reads the live graph: an `asOf` query does not
+  replay the past for this field.
+
 ### Fixed
 
 - **`recentChanges` and `recent_changes` name both ends of a relation whose
