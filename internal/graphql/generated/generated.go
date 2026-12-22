@@ -164,12 +164,14 @@ type ComplexityRoot struct {
 		Deleted                 func(childComplexity int) int
 		DisplayName             func(childComplexity int) int
 		DisplayNameAbsentReason func(childComplexity int) int
+		HostClaim               func(childComplexity int) int
 		ID                      func(childComplexity int) int
 		Identity                func(childComplexity int) int
 		IdentityFingerprint     func(childComplexity int) int
 		Provenance              func(childComplexity int) int
 		Resolution              func(childComplexity int) int
 		SchemaURL               func(childComplexity int) int
+		TelemetryKeys           func(childComplexity int) int
 		Type                    func(childComplexity int) int
 	}
 
@@ -245,6 +247,7 @@ type ComplexityRoot struct {
 		NewestEvent      func(childComplexity int) int
 		OldestAnswerable func(childComplexity int) int
 		Relations        func(childComplexity int) int
+		Retention        func(childComplexity int) int
 		Tenant           func(childComplexity int) int
 		TenantName       func(childComplexity int) int
 	}
@@ -262,6 +265,14 @@ type ComplexityRoot struct {
 		Links          func(childComplexity int) int
 		TotalEntities  func(childComplexity int) int
 		TotalRelations func(childComplexity int) int
+	}
+
+	HostClaim struct {
+		Coverage      func(childComplexity int) int
+		FormerHostIds func(childComplexity int) int
+		HostIds       func(childComplexity int) int
+		Message       func(childComplexity int) int
+		Producers     func(childComplexity int) int
 	}
 
 	Impact struct {
@@ -312,10 +323,12 @@ type ComplexityRoot struct {
 	}
 
 	ProducerSeen struct {
-		AgeSeconds func(childComplexity int) int
-		LastSeen   func(childComplexity int) int
-		Producer   func(childComplexity int) int
-		Scope      func(childComplexity int) int
+		AgeSeconds        func(childComplexity int) int
+		EntityFingerprint func(childComplexity int) int
+		LastSeen          func(childComplexity int) int
+		Producer          func(childComplexity int) int
+		Scope             func(childComplexity int) int
+		Version           func(childComplexity int) int
 	}
 
 	Query struct {
@@ -381,6 +394,19 @@ type ComplexityRoot struct {
 		RelationChanged func(childComplexity int, filter *ChangeFilter) int
 	}
 
+	TelemetryKey struct {
+		Key         func(childComplexity int) int
+		MetricLabel func(childComplexity int) int
+		Note        func(childComplexity int) int
+		Source      func(childComplexity int) int
+		Value       func(childComplexity int) int
+	}
+
+	TelemetryKeys struct {
+		Guidance func(childComplexity int) int
+		Keys     func(childComplexity int) int
+	}
+
 	TypeCount struct {
 		Count func(childComplexity int) int
 		Type  func(childComplexity int) int
@@ -400,6 +426,8 @@ type EntityResolver interface {
 	Provenance(ctx context.Context, obj *Entity) (*string, error)
 	CollectedBy(ctx context.Context, obj *Entity) ([]string, error)
 	Resolution(ctx context.Context, obj *Entity) (*Resolution, error)
+	TelemetryKeys(ctx context.Context, obj *Entity) (*TelemetryKeys, error)
+	HostClaim(ctx context.Context, obj *Entity) (*HostClaim, error)
 }
 type MutationResolver interface {
 	AnnotateEntity(ctx context.Context, id string, annotations []AnnotationInput) (*Annotation, error)
@@ -938,6 +966,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Entity.DisplayNameAbsentReason(childComplexity), true
+	case "Entity.hostClaim":
+		if e.ComplexityRoot.Entity.HostClaim == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Entity.HostClaim(childComplexity), true
 	case "Entity.id":
 		if e.ComplexityRoot.Entity.ID == nil {
 			break
@@ -974,6 +1008,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Entity.SchemaURL(childComplexity), true
+	case "Entity.telemetryKeys":
+		if e.ComplexityRoot.Entity.TelemetryKeys == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Entity.TelemetryKeys(childComplexity), true
 	case "Entity.type":
 		if e.ComplexityRoot.Entity.Type == nil {
 			break
@@ -1271,6 +1311,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GraphScope.Relations(childComplexity), true
+	case "GraphScope.retention":
+		if e.ComplexityRoot.GraphScope.Retention == nil {
+			break
+		}
+
+		return e.ComplexityRoot.GraphScope.Retention(childComplexity), true
 	case "GraphScope.tenant":
 		if e.ComplexityRoot.GraphScope.Tenant == nil {
 			break
@@ -1339,6 +1385,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GroupSummary.TotalRelations(childComplexity), true
+
+	case "HostClaim.coverage":
+		if e.ComplexityRoot.HostClaim.Coverage == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.Coverage(childComplexity), true
+	case "HostClaim.formerHostIds":
+		if e.ComplexityRoot.HostClaim.FormerHostIds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.FormerHostIds(childComplexity), true
+	case "HostClaim.hostIds":
+		if e.ComplexityRoot.HostClaim.HostIds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.HostIds(childComplexity), true
+	case "HostClaim.message":
+		if e.ComplexityRoot.HostClaim.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.Message(childComplexity), true
+	case "HostClaim.producers":
+		if e.ComplexityRoot.HostClaim.Producers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.Producers(childComplexity), true
 
 	case "Impact.aliases":
 		if e.ComplexityRoot.Impact.Aliases == nil {
@@ -1514,6 +1591,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ProducerSeen.AgeSeconds(childComplexity), true
+	case "ProducerSeen.entityFingerprint":
+		if e.ComplexityRoot.ProducerSeen.EntityFingerprint == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.EntityFingerprint(childComplexity), true
 	case "ProducerSeen.lastSeen":
 		if e.ComplexityRoot.ProducerSeen.LastSeen == nil {
 			break
@@ -1532,6 +1615,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ProducerSeen.Scope(childComplexity), true
+	case "ProducerSeen.version":
+		if e.ComplexityRoot.ProducerSeen.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProducerSeen.Version(childComplexity), true
 
 	case "Query.canonical":
 		if e.ComplexityRoot.Query.Canonical == nil {
@@ -1850,6 +1939,50 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Subscription.RelationChanged(childComplexity, args["filter"].(*ChangeFilter)), true
+
+	case "TelemetryKey.key":
+		if e.ComplexityRoot.TelemetryKey.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKey.Key(childComplexity), true
+	case "TelemetryKey.metricLabel":
+		if e.ComplexityRoot.TelemetryKey.MetricLabel == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKey.MetricLabel(childComplexity), true
+	case "TelemetryKey.note":
+		if e.ComplexityRoot.TelemetryKey.Note == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKey.Note(childComplexity), true
+	case "TelemetryKey.source":
+		if e.ComplexityRoot.TelemetryKey.Source == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKey.Source(childComplexity), true
+	case "TelemetryKey.value":
+		if e.ComplexityRoot.TelemetryKey.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKey.Value(childComplexity), true
+
+	case "TelemetryKeys.guidance":
+		if e.ComplexityRoot.TelemetryKeys.Guidance == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKeys.Guidance(childComplexity), true
+	case "TelemetryKeys.keys":
+		if e.ComplexityRoot.TelemetryKeys.Keys == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TelemetryKeys.Keys(childComplexity), true
 
 	case "TypeCount.count":
 		if e.ComplexityRoot.TypeCount.Count == nil {
@@ -2199,6 +2332,122 @@ type Entity {
   surface withholds it for the same reason.
   """
   resolution: Resolution @goField(forceResolver: true)
+  """
+  Keys for finding this entity's metrics and logs.
+
+  Null only when the entity is no longer resolvable. **Live state, like
+  ` + "`" + `collectedBy` + "`" + `: an ` + "`" + `asOf` + "`" + ` query answers it from today's graph and not from the
+  instant asked for.** The MCP ` + "`" + `telemetry_keys` + "`" + ` tool accepts ` + "`" + `as_of` + "`" + `, where this
+  field does not.
+
+  An empty list of keys is an answer — an address or a route has no telemetry
+  of its own — not a "not found yet".
+  """
+  telemetryKeys: TelemetryKeys @goField(forceResolver: true)
+
+  """
+  Present only on a host whose identity is claimed twice, null on every other
+  entity and on a host with no conflict. Toise reports the conflict and merges
+  nothing: the host stays one entity, so its attributes and edges may belong to
+  any of the machines involved.
+
+  Agents are known from live ingestion and, on a node that did not receive the
+  exports or has restarted, from the last 30 minutes of the event log: null
+  means no conflict seen, and an agent the log cannot name stays unseen. The
+  reasons: several agents report this
+  ` + "`" + `host.id` + "`" + ` within the last 30 minutes (machines cloned with one identity,
+  held here as one host); several ` + "`" + `host.id` + "`" + ` values report this host's name
+  within the last 30 minutes (one machine identified twice, or two machines
+  sharing a name); or this host replaced earlier ` + "`" + `host.id` + "`" + ` values under its
+  name within the last 30 days (hardware replaced, a migration, a reinstall).
+
+  **Live state: an ` + "`" + `asOf` + "`" + ` query answers it from today's view, not from the
+  instant asked for**, and is null when the host is no longer in the live graph.
+  The MCP surface withholds the block on an ` + "`" + `asOf` + "`" + ` read; this one does not.
+  """
+  hostClaim: HostClaim @goField(forceResolver: true)
+}
+
+"""
+One attribute usable to find the entity's metrics and logs. Values must match
+exactly: a join that almost matches silently returns nothing.
+"""
+type TelemetryKey {
+  """
+  The OTel resource attribute name, e.g. host.id. Log pipelines usually keep
+  this dotted form. The value must match exactly.
+  """
+  key: String!
+
+  """
+  The attribute value. It must match the backend value exactly.
+  """
+  value: String!
+
+  """
+  The key as Prometheus-style backends usually spell it: dots are flattened to
+  underscores, so host.name becomes host_name. Log pipelines usually keep the
+  dotted form in ` + "`" + `key` + "`" + `. Values must match exactly.
+  """
+  metricLabel: String!
+
+  """
+  Where the key comes from: identity, attribute, or a related entity reached
+  via a relation.
+  """
+  source: String!
+
+  """
+  Caveat for using this key correctly.
+  """
+  note: String
+}
+
+"""
+The telemetry join keys derived for an entity and guidance for applying them,
+as exposed by the MCP ` + "`" + `telemetry_keys` + "`" + ` tool. These keys join the Toise entity
+to its metrics and logs. Values must match exactly: a join that almost matches
+silently returns nothing.
+
+Whether a join holds depends on how the telemetry reached the backend. It is
+guaranteed on the OTLP rail, where these keys travel as resource attributes or
+per-datapoint attributes. On a Prometheus-family backend it holds only where the
+collector was configured to flatten resource attributes into labels, which is a
+deployment choice and not a property of the wire, and those backends spell the
+key with underscores (` + "`" + `host_name` + "`" + `, not ` + "`" + `host.name` + "`" + `). On a producer's own scrape
+endpoint there is no resource at all, so resource-borne keys are simply absent.
+Log pipelines keep the dotted form.
+"""
+type TelemetryKeys {
+  """
+  The usable join keys. An empty list is a definite answer that this entity and
+  the entity that owns it have no telemetry join key, not a lookup still in
+  progress.
+  """
+  keys: [TelemetryKey!]!
+
+  """
+  How to apply the keys against metric and log backends. Values must match
+  exactly.
+  """
+  guidance: String!
+}
+
+"""
+What is claimed twice about a host's identity, and what it means. Each list is
+empty when that reason does not apply; ` + "`" + `message` + "`" + ` names the case in one sentence.
+"""
+type HostClaim {
+  "One sentence naming what is claimed twice and what it means for this host's attributes and edges."
+  message: String!
+  "The agents (` + "`" + `service.instance.id` + "`" + `) reporting this host.id; filled when several do."
+  producers: [String!]!
+  "The ` + "`" + `host.id` + "`" + ` values of live hosts sharing this host's name; filled when several do."
+  hostIds: [String!]!
+  "The ` + "`" + `host.id` + "`" + ` values this host replaced under its name in the last 30 days of the event log (deleted after appearing before it); filled only on the replacing host."
+  formerHostIds: [String!]!
+  "Set when the log does not fully cover the last 30 minutes, or holds events with no producer: an agent absent from ` + "`" + `producers` + "`" + ` then proves nothing. Null when the coverage is complete."
+  coverage: String
 }
 
 """
@@ -2662,6 +2911,8 @@ type GraphScope {
   newestEvent: String
   "The retention horizon. History and asOf reads reach no further back, and a window starting before it cannot be answered in full."
   oldestAnswerable: String
+  "The retention bound configured for this tenant, as a Go duration like \"720h\"; null when none is configured, meaning history is kept without limit. Unlike oldestAnswerable it is the setting, not what has already been pruned."
+  retention: String
 
   """
   The past instant this scope describes, or null when it describes the present.
@@ -3173,6 +3424,11 @@ type ProducerSeen {
 
   "Whole seconds between lastSeen and the time of the answer, never negative."
   ageSeconds: Int!
+
+  "The agent's service.version, read from its own service.instance entity (service.instance.id equal to ` + "`" + `producer` + "`" + `); null when that entity is absent or carries no version."
+  version: String
+  "identityFingerprint of that service.instance entity, to pass to entity queries; null when the graph holds none."
+  entityFingerprint: String
 }
 
 "Entities grouped by the value of one attribute. See ` + "`" + `groupSummary` + "`" + `."
@@ -3490,6 +3746,10 @@ func (ec *executionContext) childFields_Entity(ctx context.Context, field graphq
 		return ec.fieldContext_Entity_collectedBy(ctx, field)
 	case "resolution":
 		return ec.fieldContext_Entity_resolution(ctx, field)
+	case "telemetryKeys":
+		return ec.fieldContext_Entity_telemetryKeys(ctx, field)
+	case "hostClaim":
+		return ec.fieldContext_Entity_hostClaim(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type Entity", field.Name)
 }
@@ -3640,6 +3900,8 @@ func (ec *executionContext) childFields_GraphScope(ctx context.Context, field gr
 		return ec.fieldContext_GraphScope_newestEvent(ctx, field)
 	case "oldestAnswerable":
 		return ec.fieldContext_GraphScope_oldestAnswerable(ctx, field)
+	case "retention":
+		return ec.fieldContext_GraphScope_retention(ctx, field)
 	case "asOf":
 		return ec.fieldContext_GraphScope_asOf(ctx, field)
 	}
@@ -3674,6 +3936,22 @@ func (ec *executionContext) childFields_GroupSummary(ctx context.Context, field 
 		return ec.fieldContext_GroupSummary_links(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type GroupSummary", field.Name)
+}
+
+func (ec *executionContext) childFields_HostClaim(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "message":
+		return ec.fieldContext_HostClaim_message(ctx, field)
+	case "producers":
+		return ec.fieldContext_HostClaim_producers(ctx, field)
+	case "hostIds":
+		return ec.fieldContext_HostClaim_hostIds(ctx, field)
+	case "formerHostIds":
+		return ec.fieldContext_HostClaim_formerHostIds(ctx, field)
+	case "coverage":
+		return ec.fieldContext_HostClaim_coverage(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type HostClaim", field.Name)
 }
 
 func (ec *executionContext) childFields_Impact(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -3772,6 +4050,10 @@ func (ec *executionContext) childFields_ProducerSeen(ctx context.Context, field 
 		return ec.fieldContext_ProducerSeen_lastSeen(ctx, field)
 	case "ageSeconds":
 		return ec.fieldContext_ProducerSeen_ageSeconds(ctx, field)
+	case "version":
+		return ec.fieldContext_ProducerSeen_version(ctx, field)
+	case "entityFingerprint":
+		return ec.fieldContext_ProducerSeen_entityFingerprint(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ProducerSeen", field.Name)
 }
@@ -3856,6 +4138,32 @@ func (ec *executionContext) childFields_ScopeChangeCounts(ctx context.Context, f
 		return ec.fieldContext_ScopeChangeCounts_totals(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ScopeChangeCounts", field.Name)
+}
+
+func (ec *executionContext) childFields_TelemetryKey(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "key":
+		return ec.fieldContext_TelemetryKey_key(ctx, field)
+	case "value":
+		return ec.fieldContext_TelemetryKey_value(ctx, field)
+	case "metricLabel":
+		return ec.fieldContext_TelemetryKey_metricLabel(ctx, field)
+	case "source":
+		return ec.fieldContext_TelemetryKey_source(ctx, field)
+	case "note":
+		return ec.fieldContext_TelemetryKey_note(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type TelemetryKey", field.Name)
+}
+
+func (ec *executionContext) childFields_TelemetryKeys(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "keys":
+		return ec.fieldContext_TelemetryKeys_keys(ctx, field)
+	case "guidance":
+		return ec.fieldContext_TelemetryKeys_guidance(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type TelemetryKeys", field.Name)
 }
 
 func (ec *executionContext) childFields_TypeCount(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -6874,6 +7182,70 @@ func (ec *executionContext) fieldContext_Entity_resolution(_ context.Context, fi
 	return fc, nil
 }
 
+func (ec *executionContext) _Entity_telemetryKeys(ctx context.Context, field graphql.CollectedField, obj *Entity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Entity_telemetryKeys(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Entity().TelemetryKeys(ctx, obj)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *TelemetryKeys) graphql.Marshaler {
+			return ec.marshalOTelemetryKeys2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTelemetryKeys(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Entity_telemetryKeys(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Entity",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TelemetryKeys(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Entity_hostClaim(ctx context.Context, field graphql.CollectedField, obj *Entity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Entity_hostClaim(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Entity().HostClaim(ctx, obj)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *HostClaim) graphql.Marshaler {
+			return ec.marshalOHostClaim2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐHostClaim(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Entity_hostClaim(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Entity",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_HostClaim(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _EntityConnection_edges(ctx context.Context, field graphql.CollectedField, obj *EntityConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -8131,6 +8503,29 @@ func (ec *executionContext) fieldContext_GraphScope_oldestAnswerable(_ context.C
 	return graphql.NewScalarFieldContext("GraphScope", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _GraphScope_retention(ctx context.Context, field graphql.CollectedField, obj *GraphScope) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_GraphScope_retention(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Retention, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_GraphScope_retention(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("GraphScope", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
 func (ec *executionContext) _GraphScope_asOf(ctx context.Context, field graphql.CollectedField, obj *GraphScope) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -8386,6 +8781,121 @@ func (ec *executionContext) fieldContext_GroupSummary_links(_ context.Context, f
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _HostClaim_message(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_message(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_producers(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_producers(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Producers, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_producers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_hostIds(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_hostIds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HostIds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_hostIds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_formerHostIds(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_formerHostIds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FormerHostIds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_formerHostIds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_coverage(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_coverage(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Coverage, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_coverage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _Impact_root(ctx context.Context, field graphql.CollectedField, obj *Impact) (ret graphql.Marshaler) {
@@ -9178,6 +9688,52 @@ func (ec *executionContext) _ProducerSeen_ageSeconds(ctx context.Context, field 
 }
 func (ec *executionContext) fieldContext_ProducerSeen_ageSeconds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type Int does not have child fields"))
+}
+
+func (ec *executionContext) _ProducerSeen_version(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_version(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ProducerSeen_entityFingerprint(ctx context.Context, field graphql.CollectedField, obj *ProducerSeen) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProducerSeen_entityFingerprint(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.EntityFingerprint, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProducerSeen_entityFingerprint(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProducerSeen", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _Query_graphScope(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
@@ -10520,6 +11076,176 @@ func (ec *executionContext) fieldContext_Subscription_relationChanged(ctx contex
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _TelemetryKey_key(ctx context.Context, field graphql.CollectedField, obj *TelemetryKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKey_key(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKey_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TelemetryKey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TelemetryKey_value(ctx context.Context, field graphql.CollectedField, obj *TelemetryKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKey_value(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKey_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TelemetryKey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TelemetryKey_metricLabel(ctx context.Context, field graphql.CollectedField, obj *TelemetryKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKey_metricLabel(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.MetricLabel, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKey_metricLabel(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TelemetryKey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TelemetryKey_source(ctx context.Context, field graphql.CollectedField, obj *TelemetryKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKey_source(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Source, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKey_source(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TelemetryKey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TelemetryKey_note(ctx context.Context, field graphql.CollectedField, obj *TelemetryKey) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKey_note(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Note, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKey_note(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TelemetryKey", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _TelemetryKeys_keys(ctx context.Context, field graphql.CollectedField, obj *TelemetryKeys) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKeys_keys(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Keys, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []TelemetryKey) graphql.Marshaler {
+			return ec.marshalNTelemetryKey2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTelemetryKeyᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKeys_keys(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TelemetryKeys",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_TelemetryKey(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TelemetryKeys_guidance(ctx context.Context, field graphql.CollectedField, obj *TelemetryKeys) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_TelemetryKeys_guidance(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Guidance, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_TelemetryKeys_guidance(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("TelemetryKeys", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _TypeCount_type(ctx context.Context, field graphql.CollectedField, obj *TypeCount) (ret graphql.Marshaler) {
@@ -13028,6 +13754,72 @@ func (ec *executionContext) _Entity(ctx context.Context, sel ast.SelectionSet, o
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "telemetryKeys":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Entity_telemetryKeys(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "hostClaim":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Entity_hostClaim(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -13556,6 +14348,8 @@ func (ec *executionContext) _GraphScope(ctx context.Context, sel ast.SelectionSe
 			out.Values[i] = ec._GraphScope_newestEvent(ctx, field, obj)
 		case "oldestAnswerable":
 			out.Values[i] = ec._GraphScope_oldestAnswerable(ctx, field, obj)
+		case "retention":
+			out.Values[i] = ec._GraphScope_retention(ctx, field, obj)
 		case "asOf":
 			out.Values[i] = ec._GraphScope_asOf(ctx, field, obj)
 		default:
@@ -13671,6 +14465,62 @@ func (ec *executionContext) _GroupSummary(ctx context.Context, sel ast.Selection
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var hostClaimImplementors = []string{"HostClaim"}
+
+func (ec *executionContext) _HostClaim(ctx context.Context, sel ast.SelectionSet, obj *HostClaim) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, hostClaimImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("HostClaim")
+		case "message":
+			out.Values[i] = ec._HostClaim_message(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "producers":
+			out.Values[i] = ec._HostClaim_producers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hostIds":
+			out.Values[i] = ec._HostClaim_hostIds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "formerHostIds":
+			out.Values[i] = ec._HostClaim_formerHostIds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "coverage":
+			out.Values[i] = ec._HostClaim_coverage(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -14091,6 +14941,10 @@ func (ec *executionContext) _ProducerSeen(ctx context.Context, sel ast.Selection
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "version":
+			out.Values[i] = ec._ProducerSeen_version(ctx, field, obj)
+		case "entityFingerprint":
+			out.Values[i] = ec._ProducerSeen_entityFingerprint(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -14855,6 +15709,106 @@ func (ec *executionContext) _Subscription(ctx context.Context, sel ast.Selection
 	default:
 		panic("unknown field " + strconv.Quote(fields[0].Name))
 	}
+}
+
+var telemetryKeyImplementors = []string{"TelemetryKey"}
+
+func (ec *executionContext) _TelemetryKey(ctx context.Context, sel ast.SelectionSet, obj *TelemetryKey) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, telemetryKeyImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TelemetryKey")
+		case "key":
+			out.Values[i] = ec._TelemetryKey_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "value":
+			out.Values[i] = ec._TelemetryKey_value(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "metricLabel":
+			out.Values[i] = ec._TelemetryKey_metricLabel(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "source":
+			out.Values[i] = ec._TelemetryKey_source(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "note":
+			out.Values[i] = ec._TelemetryKey_note(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var telemetryKeysImplementors = []string{"TelemetryKeys"}
+
+func (ec *executionContext) _TelemetryKeys(ctx context.Context, sel ast.SelectionSet, obj *TelemetryKeys) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, telemetryKeysImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TelemetryKeys")
+		case "keys":
+			out.Values[i] = ec._TelemetryKeys_keys(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "guidance":
+			out.Values[i] = ec._TelemetryKeys_guidance(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
 }
 
 var typeCountImplementors = []string{"TypeCount"}
@@ -16063,6 +17017,26 @@ func (ec *executionContext) marshalNString2ᚕstringᚄ(ctx context.Context, sel
 	return ret
 }
 
+func (ec *executionContext) marshalNTelemetryKey2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTelemetryKey(ctx context.Context, sel ast.SelectionSet, v TelemetryKey) graphql.Marshaler {
+	return ec._TelemetryKey(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNTelemetryKey2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTelemetryKeyᚄ(ctx context.Context, sel ast.SelectionSet, v []TelemetryKey) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNTelemetryKey2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTelemetryKey(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) marshalNTypeCount2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTypeCount(ctx context.Context, sel ast.SelectionSet, v TypeCount) graphql.Marshaler {
 	return ec._TypeCount(ctx, sel, &v)
 }
@@ -16388,6 +17362,13 @@ func (ec *executionContext) marshalOGraphDiffAround2ᚖgithubᚗcomᚋtoiseᚑde
 	return ec._GraphDiffAround(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalOHostClaim2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐHostClaim(ctx context.Context, sel ast.SelectionSet, v *HostClaim) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._HostClaim(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalOID2ᚖstring(ctx context.Context, v any) (*string, error) {
 	if v == nil {
 		return nil, nil
@@ -16512,6 +17493,13 @@ func (ec *executionContext) marshalOString2ᚖstring(ctx context.Context, sel as
 	_ = ctx
 	res := graphql.MarshalString(*v)
 	return res
+}
+
+func (ec *executionContext) marshalOTelemetryKeys2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐTelemetryKeys(ctx context.Context, sel ast.SelectionSet, v *TelemetryKeys) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._TelemetryKeys(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalO__EnumValue2ᚕgithubᚗcomᚋ99designsᚋgqlgenᚋgraphqlᚋintrospectionᚐEnumValueᚄ(ctx context.Context, sel ast.SelectionSet, v []introspection.EnumValue) graphql.Marshaler {
