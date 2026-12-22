@@ -99,6 +99,9 @@ func (r *Resolver) now() time.Time {
 	return time.Now()
 }
 
+// maxPastGraphsPerOperation bounds retained replays so aliases cannot make operation memory grow without limit.
+const maxPastGraphsPerOperation = 4
+
 // graphAt resolves which graph a query reads: the live projection when asOf is
 // nil/empty, otherwise the projection folded from the event log up to asOf via
 // the shared as-of service (projection.At) — the same streaming, horizon-checked,
@@ -124,6 +127,9 @@ func (r *Resolver) graphAt(ctx context.Context, asOf *string) (Graph, error) {
 	defer cache.mu.Unlock()
 	if g := cache.m[key]; g != nil {
 		return g, nil
+	}
+	if len(cache.m) >= maxPastGraphsPerOperation {
+		return nil, fmt.Errorf("an operation may read at most %d distinct asOf instants; split the query", maxPastGraphsPerOperation)
 	}
 	g, err := projection.At(ctx, r.Store, t)
 	if err != nil {

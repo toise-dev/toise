@@ -25,8 +25,8 @@ func parityHost(id string) model.Entity {
 func TestChangeCountsGraphQLMCPParity(t *testing.T) {
 	ctx := context.Background()
 
-	t0 := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	base := t0
+	start := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
+	base := start
 	to := base.Add(1 * time.Hour)
 
 	st, err := store.Open(t.TempDir(), store.DefaultConfig())
