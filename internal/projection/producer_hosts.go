@@ -11,6 +11,8 @@ import (
 
 const ProducerWindow = 30 * time.Minute
 
+const producerClockMargin = 5 * time.Minute
+
 const producerSpeechCap = 10000
 
 type ProducerHostClaims struct {
@@ -34,11 +36,12 @@ type producerSpeech struct {
 	last         map[string]time.Time
 	unattributed map[string]time.Time
 	// deletedAt prevents tail replay from resurrecting an already applied delete.
-	deletedAt map[string]time.Time
-	newest    time.Time
-	hasNewest bool
-	complete  bool
-	truncated bool
+	deletedAt   map[string]time.Time
+	newest      time.Time
+	hasNewest   bool
+	complete    bool
+	truncatedAt time.Time
+	capacity    int
 }
 
 func newProducerSpeech() producerSpeech {
@@ -47,6 +50,7 @@ func newProducerSpeech() producerSpeech {
 		unattributed: make(map[string]time.Time),
 		deletedAt:    make(map[string]time.Time),
 		complete:     true,
+		capacity:     producerSpeechCap,
 	}
 }
 
@@ -57,12 +61,37 @@ func (s *producerSpeech) observeNewest(at time.Time) {
 	}
 }
 
+func (s *producerSpeech) prune() {
+	if !s.hasNewest {
+		return
+	}
+
+	cutoff := s.newest.Add(-ProducerWindow)
+	for producer, last := range s.last {
+		if last.Before(cutoff) {
+			delete(s.last, producer)
+		}
+	}
+	for id, observed := range s.unattributed {
+		if observed.Before(cutoff) {
+			delete(s.unattributed, id)
+		}
+	}
+	for producer, deleted := range s.deletedAt {
+		if deleted.Before(cutoff) {
+			delete(s.deletedAt, producer)
+		}
+	}
+}
+
 func (s *producerSpeech) observeEntity(ee *model.EntityEvent) {
 	if ee == nil {
 		return
 	}
+
+	at := ee.RecordedAt
 	if ee.Producer != "" {
-		s.observeNewest(ee.EventTime)
+		s.observeNewest(at)
 	}
 	if ee.Entity.Type != model.TypeServiceInstance {
 		return
@@ -74,12 +103,15 @@ func (s *producerSpeech) observeEntity(ee *model.EntityEvent) {
 			return
 		}
 		previous, known := s.unattributed[id]
-		if !known && len(s.unattributed) >= producerSpeechCap {
-			s.truncated = true
-			return
+		if !known && len(s.unattributed) >= s.capacity {
+			s.prune()
+			if len(s.unattributed) >= s.capacity {
+				s.truncatedAt = s.newest
+				return
+			}
 		}
-		if !known || ee.EventTime.After(previous) {
-			s.unattributed[id] = ee.EventTime
+		if !known || at.After(previous) {
+			s.unattributed[id] = at
 		}
 		return
 	}
@@ -89,30 +121,41 @@ func (s *producerSpeech) observeEntity(ee *model.EntityEvent) {
 
 	producer := ee.Producer
 	if ee.ChangeType == model.EntityDeleted {
-		if previous, ok := s.deletedAt[producer]; ok && ee.EventTime.Before(previous) {
+		previous, known := s.deletedAt[producer]
+		if known && at.Before(previous) {
 			return
 		}
-		s.deletedAt[producer] = ee.EventTime
-		if last, ok := s.last[producer]; ok && !last.After(ee.EventTime) {
+		if !known {
+			s.prune()
+			if len(s.deletedAt) >= s.capacity {
+				s.truncatedAt = s.newest
+				return
+			}
+		}
+		s.deletedAt[producer] = at
+		if last, ok := s.last[producer]; ok && !last.After(at) {
 			delete(s.last, producer)
 		}
 		return
 	}
 
-	if deleted, ok := s.deletedAt[producer]; ok && !ee.EventTime.After(deleted) {
+	if deleted, ok := s.deletedAt[producer]; ok && !at.After(deleted) {
 		return
 	}
 	if last, ok := s.last[producer]; ok {
-		if ee.EventTime.After(last) {
-			s.last[producer] = ee.EventTime
+		if at.After(last) {
+			s.last[producer] = at
 		}
 		return
 	}
-	if len(s.last) >= producerSpeechCap {
-		s.truncated = true
-		return
+	if len(s.last) >= s.capacity {
+		s.prune()
+		if len(s.last) >= s.capacity {
+			s.truncatedAt = s.newest
+			return
+		}
 	}
-	s.last[producer] = ee.EventTime
+	s.last[producer] = at
 }
 
 func (s *producerSpeech) observeRelation(re *model.RelationEvent) {
@@ -120,21 +163,33 @@ func (s *producerSpeech) observeRelation(re *model.RelationEvent) {
 		return
 	}
 	if re.Producer != "" {
-		s.observeNewest(re.EventTime)
+		s.observeNewest(re.RecordedAt)
 	}
+}
+
+func (g *Graph) producerClockLocked() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
 }
 
 func (g *Graph) ProducerHostClaims() ProducerHostClaims {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
+	truncated := g.speech.hasNewest &&
+		!g.speech.truncatedAt.Before(g.speech.newest.Add(-ProducerWindow))
 	claims := ProducerHostClaims{
 		SharedHost:     make(map[string][]string),
 		SharedInstance: make(map[string][]string),
 		Indeterminate:  make([]string, 0),
 		Newest:         g.speech.newest,
 		Complete:       g.speech.complete,
-		Truncated:      g.speech.truncated,
+		Truncated:      truncated,
+	}
+	if g.speech.hasNewest && g.speech.newest.After(g.producerClockLocked().Add(producerClockMargin)) {
+		claims.Complete = false
 	}
 	if !g.speech.hasNewest {
 		// No event names a producer, so no window can be anchored: every
@@ -255,10 +310,17 @@ func (g *Graph) WarmProducerWindow(ctx context.Context, r ProducerWindowReader) 
 		return nil
 	}
 
-	start := newest.Add(-2 * ProducerWindow)
 	horizon := r.PruneHorizon()
 
 	g.mu.Lock()
+	clock := g.producerClockLocked()
+	ref := newest
+	clockAhead := ref.After(clock.Add(producerClockMargin))
+	if clockAhead {
+		ref = clock
+	}
+	start := ref.Add(-2 * ProducerWindow)
+
 	if g.speech.last == nil {
 		g.speech.last = make(map[string]time.Time)
 	}
@@ -271,7 +333,7 @@ func (g *Graph) WarmProducerWindow(ctx context.Context, r ProducerWindowReader) 
 	g.speech.complete = false
 	g.mu.Unlock()
 
-	err = r.ScanByTimeRange(ctx, start, newest.Add(time.Nanosecond), func(event model.Event) error {
+	err = r.ScanByTimeRange(ctx, start, ref.Add(time.Nanosecond), func(event model.Event) error {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		switch {
@@ -285,8 +347,13 @@ func (g *Graph) WarmProducerWindow(ctx context.Context, r ProducerWindowReader) 
 	if err != nil {
 		return fmt.Errorf("scan producer window: %w", err)
 	}
+
 	g.mu.Lock()
-	g.speech.complete = horizon.IsZero() || !horizon.After(start)
+	if clockAhead {
+		g.speech.complete = false
+	} else {
+		g.speech.complete = horizon.IsZero() || !horizon.After(start)
+	}
 	g.mu.Unlock()
 	return nil
 }

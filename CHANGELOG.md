@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshot exists, since snapshots carry no producer. Live ingestion
   still wins on the node that has something to say. An agent with no own
   instance or no `runs_on` edge to a host is counted as
-  `indeterminate_producers`, never as a conflict, and `host_claim`
+  `indeterminate_producers`, never as a conflict, `producer_claims_truncated` says when more producers
+  spoke than the rebuild tracks, and `host_claim`
   carries a `coverage` sentence when the log does not cover the whole
   window or holds events with no producer (retention, events written
   before 0.33.0).

@@ -58,4 +58,8 @@ func mergeProducerClaimCounts(counts map[string]map[string]int, tenant string, c
 		tenantCounts["shared_instance_id"] = len(c.SharedInstance)
 	}
 	tenantCounts["indeterminate_producers"] = len(c.Indeterminate)
+	tenantCounts["producer_claims_truncated"] = 0
+	if c.Truncated {
+		tenantCounts["producer_claims_truncated"] = 1
+	}
 }

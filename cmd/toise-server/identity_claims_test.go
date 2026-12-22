@@ -110,17 +110,17 @@ func TestMergeProducerClaimCounts(t *testing.T) {
 		"live": {
 			"shared_host_id":          1,
 			"shared_instance_id":      1,
-			"indeterminate_producers": 2,
+			"indeterminate_producers": 2, "producer_claims_truncated": 0,
 		},
 		"log": {
 			"shared_host_id":          3,
 			"shared_instance_id":      1,
-			"indeterminate_producers": 2,
+			"indeterminate_producers": 2, "producer_claims_truncated": 0,
 		},
 		"missing": {
 			"shared_host_id":          3,
 			"shared_instance_id":      1,
-			"indeterminate_producers": 2,
+			"indeterminate_producers": 2, "producer_claims_truncated": 0,
 		},
 	}
 	if !reflect.DeepEqual(counts, want) {
@@ -221,4 +221,16 @@ func identityClaimsTestRunsOn(relationID, fromEntityID, toEntityID, producer str
 		},
 		Producer: producer,
 	}}
+}
+
+func TestMergeProducerClaimCountsShowsTruncation(t *testing.T) {
+	counts := map[string]map[string]int{}
+	mergeProducerClaimCounts(counts, "t", projection.ProducerHostClaims{Truncated: true})
+	if got := counts["t"]["producer_claims_truncated"]; got != 1 {
+		t.Fatalf("producer_claims_truncated = %d, want 1", got)
+	}
+	mergeProducerClaimCounts(counts, "t", projection.ProducerHostClaims{})
+	if got := counts["t"]["producer_claims_truncated"]; got != 0 {
+		t.Fatalf("producer_claims_truncated = %d, want 0", got)
+	}
 }

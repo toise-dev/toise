@@ -12,7 +12,7 @@ import "github.com/prometheus/client_golang/prometheus"
 func NewIdentityConflicts(counts func() map[string]map[string]int) prometheus.Collector {
 	desc := prometheus.NewDesc(
 		"toise_identity_conflicts",
-		"Identities claimed twice. The shared_host_id and shared_instance_id reasons come from live ingestion when it has claims, and otherwise from the log: the heartbeat of the agent's own service instance and its runs_on edge to its host. indeterminate_producers counts heard producers whose own host is unreadable, meaning neither a conflict nor proof of no conflict. The log does not necessarily cover the full 30-minute window because of retention or pre-v0.33.0 events without a producer.",
+		"Identities claimed twice. The shared_host_id and shared_instance_id reasons come from live ingestion when it has claims, and otherwise from the log: the heartbeat of the agent's own service instance and its runs_on edge to its host. producer_claims_truncated is 1 while more producers spoke than the rebuild tracks, so a missing claim proves nothing. indeterminate_producers counts heard producers whose own host is unreadable, meaning neither a conflict nor proof of no conflict. The log does not necessarily cover the full 30-minute window because of retention or pre-v0.33.0 events without a producer.",
 		[]string{"tenant", "reason"}, nil,
 	)
 	return &identityConflicts{desc: desc, counts: counts}
