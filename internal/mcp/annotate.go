@@ -39,7 +39,14 @@ func annotationOut(a annotations.Annotation) AnnotationOut {
 // overlay, NOT producer truth: they live in the per-tenant sidecar, never the
 // event log. It is the one write the read surface exposes, so it requires a
 // write-capable (full or tenant-scoped) token — a read-only token is refused.
-func (s *Server) annotateEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, in AnnotateEntityInput) (*mcpsdk.CallToolResult, AnnotateEntityOutput, error) {
+func (s *Server) annotateEntity(ctx context.Context, req *mcpsdk.CallToolRequest, in AnnotateEntityInput) (*mcpsdk.CallToolResult, AnnotateEntityOutput, error) {
+	if req != nil && req.Extra != nil && s.delegate != nil {
+		var err error
+		ctx, err = s.delegate(ctx, req.Extra.Header)
+		if err != nil {
+			return nil, AnnotateEntityOutput{}, fmt.Errorf("delegation refused: %w", err)
+		}
+	}
 	if s.ann == nil {
 		return nil, AnnotateEntityOutput{}, fmt.Errorf("annotations are not enabled on this server")
 	}
@@ -60,13 +67,14 @@ func (s *Server) annotateEntity(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 	if !ok {
 		return nil, AnnotateEntityOutput{}, fmt.Errorf("no entity for handle %q; annotate a known entity (use find_entities)", in.EntityID)
 	}
-	a, err := s.ann.SetAt(e.IdentityHash(), string(entID), in.Annotations, auth.Principal(ctx), s.now())
+	a, err := s.ann.SetAt(e.IdentityHash(), string(entID), in.Annotations, auth.Author(ctx), s.now())
 	if err != nil {
 		return nil, AnnotateEntityOutput{}, err
 	}
 	s.audit.Record(audit.Event{
 		Time: s.now(), Tenant: tenant.FromContext(ctx), Surface: "mcp",
 		Action: "annotate_entity", Target: in.EntityID, Actor: auth.Principal(ctx),
+		OnBehalfOf: auth.OnBehalfOf(ctx),
 	})
 	return nil, AnnotateEntityOutput{Annotation: annotationOut(a)}, nil
 }

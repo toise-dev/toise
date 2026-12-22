@@ -160,6 +160,7 @@ type Server struct {
 	conflicts  ProducerConflicts  // shared-identity lookup; nil omits the producer_conflict block
 	contested  ContestedNames     // alternating display-name lookup; nil omits the contested_name block
 	hostClaims HostClaims         // host identity claims; nil omits the host_claim block
+	delegate   func(context.Context, http.Header) (context.Context, error)
 }
 
 // defaultIdentityThreshold is the same_as confidence at or above which an alias
@@ -190,6 +191,17 @@ func (s *Server) SetTenant(id string) *Server {
 // never a substitute: nothing resolves a name back to a tenant.
 func (s *Server) SetTenantName(name string) *Server {
 	s.tenantName = name
+	return s
+}
+
+// SetDelegation installs an optional per-request delegation hook.
+//
+// Over Streamable HTTP, tool handlers run on the session context built at
+// initialize time, so the delegated person named on each tools/call request
+// must be re-derived from that request's headers (req.Extra.Header). Passing
+// nil disables delegation.
+func (s *Server) SetDelegation(fn func(context.Context, http.Header) (context.Context, error)) *Server {
+	s.delegate = fn
 	return s
 }
 
@@ -316,6 +328,11 @@ func (s *Server) register(srv *mcpsdk.Server) {
 	}, observe(s, "find_entities", s.findEntities))
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        "search_entities",
+		Description: searchEntitiesDescription,
+	}, observe(s, "search_entities", s.searchEntities))
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "get_entity",
 		Description: "Fetch a single entity by its logical id, with all of its identifying " +
 			"and descriptive attributes. Use the id returned by find_entities, get_neighbors, " +
@@ -385,6 +402,28 @@ func (s *Server) register(srv *mcpsdk.Server) {
 			"Use this instead of paging recent_changes when you want 'what is different now " +
 			"compared to then?'.",
 	}, observe(s, "graph_diff", s.graphDiff))
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name: "change_counts",
+		Description: "Count change events per time step over a window: entities created, deleted, " +
+			"changed and recreated, relations added, removed and changed, bucketed into equal " +
+			"steps. This is the SHAPE of change over time - how many, per step, per scope - not " +
+			"the items: use recent_changes to list individual events and graph_diff for the net " +
+			"difference between two instants. Use it to draw a changes histogram, or to spot a " +
+			"producer churning: entities_recreated counts entity.created events whose identity " +
+			"was deleted earlier in the same window (a subset of entities_created), so a high " +
+			"value for one scope means that collector deletes and re-creates the same things. " +
+			"Read delete_sources before saying why things vanished: it attributes deletions to " +
+			"the producer, liveness_expiry (missed heartbeat), cascade or other - it never " +
+			"means a human deleted anything. Buckets are keyed by event_time, the producer's " +
+			"observation instant (the same windowing as graph_diff and recent_changes), not " +
+			"when the fact became true and not ingestion time; heartbeats are excluded. When " +
+			"covered reports that retention cut the window, a small count is NOT evidence that " +
+			"little happened. Bounds: step >= 1m, 1..1000 buckets, to > from. Filters: scope " +
+			"(exact instrumentation-scope match), entity_type (entity events only), " +
+			"relation_type (relation events only), group_by_scope (per-scope totals, at most " +
+			"50 scopes).",
+	}, observe(s, "change_counts", s.changeCounts))
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "change_digest",

@@ -112,6 +112,14 @@ type Entity {
   invites the other's use (ADR 0035).
   """
   displayName: String!
+  """
+  Why this entity type deliberately has no readable display name, when the
+  convention declares that absence; null for every other type, even when
+  displayName is empty because data is missing rather than by decision. Show
+  it instead of the raw identity. It is explanatory text, never a key for
+  grouping, joining or matching; use `identityFingerprint` for that.
+  """
+  displayNameAbsentReason: String
   "Entity type, e.g. `host`, `process`, `network.interface`."
   type: String!
   "Identifying attributes — their values together identify the entity."
@@ -738,6 +746,21 @@ type Query {
   entities(filter: EntityFilter, first: Int = 50, after: String, asOf: String): EntityConnection!
 
   """
+  Case-insensitive text search (exact, prefix or substring match; no typo
+  tolerance) over the live entity graph, for human text: a hostname
+  fragment, an IP, a service name, a pasted identity fingerprint. One linear
+  pass over the tenant's live entities, in memory. Live graph only, and
+  deliberately no asOf: a past-instant search would replay the whole event
+  log on every keystroke, which is a different class of cost entirely. text
+  is 2 to 128 characters, first is 1 to 50 (default 20); results are ranked
+  exact before prefix before substring; matchedOn names the field that
+  matched; types are exact public type names; total counts all matches
+  before the limit. Descriptive attributes are not searched — use
+  `findEntities` for exact attribute filters.
+  """
+  searchEntities(text: String!, types: [String!], first: Int = 20): EntitySearch!
+
+  """
   List relations (current state) with Relay pagination. `first` defaults to 50
   and is capped at 200; asking for more is an error rather than a smaller page.
   Provide `asOf` (RFC 3339) to list the graph as it was at that instant.
@@ -814,6 +837,30 @@ type Query {
   graphDiff(from: String!, to: String, entityType: String, relationType: String, limit: Int = 50): GraphDiff!
 
   """
+  Event counts per fixed `step` bucket over the window from `from` up to but not including
+  `to` (RFC 3339 instants; `to` defaults to now). Each event lands in the
+  bucket containing its event time — the instant the producer observed the
+  change, the same instants `graphDiff` and `recentChanges` window on — not
+  when the fact became true and not when it was ingested; heartbeats are
+  excluded. `entitiesRecreated` counts `entity.created` events whose
+  identity had an `entity.deleted` earlier in the window (a producer
+  deleting and re-creating the same thing); it is a subset of
+  `entitiesCreated`, not extra events. `entityType` keeps only entity
+  events of that type and `relationType` only relation events of that
+  type; neither filters the other kind. `scope` is an exact
+  instrumentation-scope match. `groupByScope` additionally breaks the
+  totals down per scope (at most 50 scopes; `scopesTruncated` says the
+  list was cut). `step` must be at least 1m and the window must fit in
+  1000 buckets; asking for more is an error. `deleteSources` always has
+  four rows (producer, liveness_expiry, cascade, other) and never means a
+  human deleted anything. `covered` is set when retention cut the window;
+  in that case a small count is not evidence that little happened.
+  Counting is a single pass over the window events, so a very wide window
+  is slow.
+  """
+  changeCounts(from: String!, to: String, step: String!, scope: String, entityType: String, relationType: String, groupByScope: Boolean = false): ChangeCounts!
+
+  """
   One row per producer (its service.instance.id) and collection scope that
   has spoken to this tenant, with when Toise last heard it. The time is
   Toise's clock, not the producer's. A producer that sends only changes plus
@@ -878,6 +925,26 @@ type Subscription {
   entityChanged(filter: ChangeFilter): ChangeEvent!
   "Stream relation change events as they are classified."
   relationChanged(filter: ChangeFilter): ChangeEvent!
+}
+
+"Result of a text search over the live entity graph."
+type EntitySearch {
+  "Matching entities, best rank first, cut short by the first argument."
+  hits: [EntitySearchHit!]!
+  "Total number of matches, before the limit was applied."
+  total: Int!
+  "True when hits was cut short by the first argument; there is no paging — narrow the text or pass types."
+  truncated: Boolean!
+}
+
+"One entity matched by a text search."
+type EntitySearchHit {
+  "The matched entity."
+  entity: Entity!
+  "The field that matched: display_name, an identity key's public name, or identity_fingerprint."
+  matchedOn: String!
+  "0 exact match, 1 prefix, 2 substring."
+  rank: Int!
 }
 
 """The blast radius of one entity's failure, nearest first."""
@@ -945,6 +1012,50 @@ type GraphDiffTotals {
   relationsRemoved: Int!
   relationsChanged: Int!
   relationsTransient: Int!
+}
+
+type ChangeCounts {
+  from: String!
+  to: String!
+  step: String!
+  covered: String
+  buckets: [ChangeCountBucket!]!
+  totals: ChangeCountTotals!
+  deleteSources: [DeleteSourceCount!]!
+  scopes: [ScopeChangeCounts!]!
+  scopesTruncated: Boolean!
+}
+
+type ChangeCountBucket {
+  start: String!
+  end: String!
+  entitiesCreated: Int!
+  entitiesDeleted: Int!
+  entitiesChanged: Int!
+  entitiesRecreated: Int!
+  relationsAdded: Int!
+  relationsRemoved: Int!
+  relationsChanged: Int!
+}
+
+type ChangeCountTotals {
+  entitiesCreated: Int!
+  entitiesDeleted: Int!
+  entitiesChanged: Int!
+  entitiesRecreated: Int!
+  relationsAdded: Int!
+  relationsRemoved: Int!
+  relationsChanged: Int!
+}
+
+type ScopeChangeCounts {
+  scope: String!
+  totals: ChangeCountTotals!
+}
+
+type DeleteSourceCount {
+  source: String!
+  count: Int!
 }
 
 "An entity that is gone at `to`; who removed it is recorded but never implies a human acted."

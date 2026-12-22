@@ -7,14 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **`change_digest` is pinned in the MCP tool contract.** It was registered
-  but missing from `testdata/tool_contract.golden`, so its shape could change
-  unnoticed. A test now fails when a registered tool is not pinned.
-
 ### Added
 
+- **`Entity.displayNameAbsentReason` in GraphQL.** Some types deliberately
+  have no readable name (an opaque id is their only identity). The field
+  carries that declared reason, and is null for every other type, so a
+  client can tell a decision from missing data and say why instead of
+  printing the raw identity. MCP already returned it in `describe_type`.
 - **A changed attribute now shows the value it had before.** Each entity
   attribute or state change returned by `recent_changes` / `recentChanges`
   carries `changed_values` / `changedValues`, and each entry of
@@ -27,6 +26,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing about whether the key existed. `after` is null when the key was
   removed. Cost: one index read per returned change, bounded by the page
   limit.
+
+### Fixed
+
+- **`recentChanges` and `recent_changes` name both ends of a relation whose
+  endpoint the graph has forgotten.** Relation endpoints were resolved
+  against the live graph only, so an entity created and deleted, then
+  dropped from memory, left `fromFingerprint` or `toFingerprint` empty even
+  when its own event was in the same answer. They now resolve first from the
+  entity events of the returned page, as `graphDiff` already did from its
+  window, and fall back to the graph.
+
+## [0.33.0] - 2026-12-21
+
+### Added
+
+- **Change counts per time step, in GraphQL (`changeCounts`) and MCP
+  (`change_counts`).** One pass over the window returns, per bucket of
+  `step` (at least 1m, at most 1000 buckets), the entities created,
+  deleted, changed and recreated and the relations added, removed and
+  changed, with window totals, the deletions split by `delete_source`, and
+  optionally the same totals per instrumentation scope. `entitiesRecreated`
+  counts creations whose identity was deleted earlier in the window: a
+  producer deleting and re-creating the same thing. Events are bucketed by
+  event time, the producer's observation instant, like `graphDiff`; `covered`
+  says when retention cut the window. A changes histogram or a per-producer
+  churn alert no longer has to page `recentChanges` and re-read every event.
+- **Text search over the live graph.** GraphQL `searchEntities` and MCP
+  `search_entities` expose the same function: a bounded, ranked,
+  case-insensitive match of free text against the display names, identity
+  values and identity fingerprint prefixes of the tenant's live entities.
+  - Live graph only, and deliberately no as-of variant: a past-instant
+    search would replay the whole event log per keystroke; this is one
+    linear in-memory pass over the live entities.
+  - Text is 2 to 128 characters, first/limit is 1 to 50 (default 20);
+    results are ranked exact before prefix before substring, and
+    matchedOn/matched_on names the field that matched.
+  - Descriptive attributes are not searched: `find_entities` remains the
+    tool for exact attribute filters and type enumeration, and
+    `describe_schema` for type names.
+- **An annotation can name the person it is written for.** Behind a portal
+  relay that holds one static token, every annotation was authored by the
+  relay's token, so the audit trail could not say who wrote it. A token listed
+  in the new `delegating_tokens` (`TOISE_DELEGATING_TOKENS`, which must also be
+  in a list that authenticates it) may send `Toise-On-Behalf-Of: <user>`; the
+  annotation author becomes that user on GraphQL and MCP, and the audit record
+  gains `on_behalf_of` next to the unchanged `actor`. The header is refused with
+  403 from any caller that is not a delegating token, and with 400 when the
+  value is empty, over 256 bytes, not UTF-8 or carries a control character.
+  Behind a reverse proxy that authenticates people, with no token list,
+  `delegating_tokens` now works on its own: the proxy injects the delegating
+  bearer and the header only for the relay's account and strips the header for
+  everyone else. Such a call may write even with `allow_unauthenticated_writes`
+  off, attributed to the named person; the bearer without the header stays an
+  anonymous call, and nothing else is granted (reads and OTLP ingest still need
+  no credential).
 - **Every event names its producer, and an as-of read says who asserted a
   thing then** (ADR 0037). Entity and relation events carry the
   `service.instance.id` of the observation that wrote them (new optional
@@ -57,6 +111,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `toise_ingest_identity_conflicts_total` for `shared_host_id`; and a
     `host_claim` block on the host in `get_entity`, naming the agents, the
     hosts sharing the name, or the identities this host replaced.
+
+### Fixed
+
+- **GraphQL error responses no longer panic in tracing.** A request that
+  failed before an operation existed (for example a validation error) made
+  the tracing interceptor ask for a missing operation context and panic;
+  gqlgen recovered it, but the client got an internal error instead of the
+  real one.
+
+- **`change_digest` is pinned in the MCP tool contract.** It was registered
+  but missing from `testdata/tool_contract.golden`, so its shape could change
+  unnoticed. A test now fails when a registered tool is not pinned.
 
 ## [0.32.2] - 2026-12-16
 

@@ -130,6 +130,40 @@ type ChangeConnection struct {
 	ByChangeType []ChangeTypeCount `json:"byChangeType,omitempty"`
 }
 
+type ChangeCountBucket struct {
+	Start             string `json:"start"`
+	End               string `json:"end"`
+	EntitiesCreated   int    `json:"entitiesCreated"`
+	EntitiesDeleted   int    `json:"entitiesDeleted"`
+	EntitiesChanged   int    `json:"entitiesChanged"`
+	EntitiesRecreated int    `json:"entitiesRecreated"`
+	RelationsAdded    int    `json:"relationsAdded"`
+	RelationsRemoved  int    `json:"relationsRemoved"`
+	RelationsChanged  int    `json:"relationsChanged"`
+}
+
+type ChangeCountTotals struct {
+	EntitiesCreated   int `json:"entitiesCreated"`
+	EntitiesDeleted   int `json:"entitiesDeleted"`
+	EntitiesChanged   int `json:"entitiesChanged"`
+	EntitiesRecreated int `json:"entitiesRecreated"`
+	RelationsAdded    int `json:"relationsAdded"`
+	RelationsRemoved  int `json:"relationsRemoved"`
+	RelationsChanged  int `json:"relationsChanged"`
+}
+
+type ChangeCounts struct {
+	From            string              `json:"from"`
+	To              string              `json:"to"`
+	Step            string              `json:"step"`
+	Covered         *string             `json:"covered,omitempty"`
+	Buckets         []ChangeCountBucket `json:"buckets"`
+	Totals          *ChangeCountTotals  `json:"totals"`
+	DeleteSources   []DeleteSourceCount `json:"deleteSources"`
+	Scopes          []ScopeChangeCounts `json:"scopes"`
+	ScopesTruncated bool                `json:"scopesTruncated"`
+}
+
 type ChangeEdge struct {
 	Cursor string       `json:"cursor"`
 	Node   *ChangeEvent `json:"node"`
@@ -258,6 +292,11 @@ type ChangedEntity struct {
 	ChangedValues []ValueChange `json:"changedValues"`
 }
 
+type DeleteSourceCount struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
+}
+
 // An entity that is gone at `to`; who removed it is recorded but never implies a human acted.
 type DeletedEntity struct {
 	Entity       *Entity `json:"entity"`
@@ -292,6 +331,12 @@ type Entity struct {
 	// `identityFingerprint` for that. The two exist separately so that neither
 	// invites the other's use (ADR 0035).
 	DisplayName string `json:"displayName"`
+	// Why this entity type deliberately has no readable display name, when the
+	// convention declares that absence; null for every other type, even when
+	// displayName is empty because data is missing rather than by decision. Show
+	// it instead of the raw identity. It is explanatory text, never a key for
+	// grouping, joining or matching; use `identityFingerprint` for that.
+	DisplayNameAbsentReason *string `json:"displayNameAbsentReason,omitempty"`
 	// Entity type, e.g. `host`, `process`, `network.interface`.
 	Type string `json:"type"`
 	// Identifying attributes — their values together identify the entity.
@@ -395,6 +440,26 @@ type EntityGroup struct {
 	ByType []TypeCount `json:"byType"`
 	// Relations with both ends in this group.
 	InternalRelations int `json:"internalRelations"`
+}
+
+// Result of a text search over the live entity graph.
+type EntitySearch struct {
+	// Matching entities, best rank first, cut short by the first argument.
+	Hits []EntitySearchHit `json:"hits"`
+	// Total number of matches, before the limit was applied.
+	Total int `json:"total"`
+	// True when hits was cut short by the first argument; there is no paging — narrow the text or pass types.
+	Truncated bool `json:"truncated"`
+}
+
+// One entity matched by a text search.
+type EntitySearchHit struct {
+	// The matched entity.
+	Entity *Entity `json:"entity"`
+	// The field that matched: display_name, an identity key's public name, or identity_fingerprint.
+	MatchedOn string `json:"matchedOn"`
+	// 0 exact match, 1 prefix, 2 substring.
+	Rank int `json:"rank"`
 }
 
 // Net difference between the graph at two instants.
@@ -652,6 +717,11 @@ type SameAsLink struct {
 	Confidence float64 `json:"confidence"`
 	// The evidence given for the belief, e.g. `hyperv-kvp` (may be empty).
 	Basis string `json:"basis"`
+}
+
+type ScopeChangeCounts struct {
+	Scope  string             `json:"scope"`
+	Totals *ChangeCountTotals `json:"totals"`
 }
 
 type Subscription struct {

@@ -28,12 +28,11 @@ type Entry struct {
 	Event model.Event
 }
 
-// Collect streams the window oldest-first (the fold is order-sensitive) and
+// WalkEntries streams the window oldest-first (the fold is order-sensitive) and
 // skips heartbeats from the index tag alone. The fold has always dropped
 // heartbeat-only entries as "no net difference"; resolving millions of them
 // first was the whole cost of a windowed diff at fleet scale (#351).
-func Collect(ctx context.Context, r Reader, from, to time.Time) ([]Entry, error) {
-	var entries []Entry
+func WalkEntries(ctx context.Context, r Reader, from, to time.Time, fn func(Entry) error) error {
 	err := r.ScanTimeIndex(ctx, from, to, false, func(e store.TimeIndexEntry) error {
 		if e.Tagged && e.ChangeType == model.EntityUnchanged {
 			return nil
@@ -45,11 +44,27 @@ func Collect(ctx context.Context, r Reader, from, to time.Time) ([]Entry, error)
 		if !e.Tagged && ev.Entity != nil && ev.Entity.ChangeType == model.EntityUnchanged {
 			return nil
 		}
-		entries = append(entries, Entry{Seq: e.Seq, Event: ev})
-		return nil
+		return fn(Entry{Seq: e.Seq, Event: ev})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading changes: %w", err)
+		return fmt.Errorf("reading changes: %w", err)
+	}
+	return nil
+}
+
+// Walk is WalkEntries for callers that do not need the sequence numbers.
+func Walk(ctx context.Context, r Reader, from, to time.Time, fn func(model.Event) error) error {
+	return WalkEntries(ctx, r, from, to, func(en Entry) error { return fn(en.Event) })
+}
+
+// Collect materializes the window that WalkEntries streams.
+func Collect(ctx context.Context, r Reader, from, to time.Time) ([]Entry, error) {
+	var entries []Entry
+	if err := WalkEntries(ctx, r, from, to, func(en Entry) error {
+		entries = append(entries, en)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }

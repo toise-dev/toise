@@ -624,7 +624,8 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	// heartbeat-dominated — millions of exclusions per hour at fleet scale — and
 	// this read used to pay full resolution for every one of them (#351). Only
 	// the entries that land in the returned page are resolved.
-	fp := graphFingerprintLookup(s.graph)
+	var page []model.Event
+	var pageSeqs []uint64
 	err = s.store.ScanTimeIndex(ctx, from, to.Add(time.Nanosecond), true, func(e store.TimeIndexEntry) error {
 		ct, structural := e.ChangeType, e.Structural
 		var ev model.Event
@@ -669,7 +670,7 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		}
 		out.Total++
 		out.tallyClass(ct)
-		if len(out.Changes) < limit {
+		if len(page) < limit {
 			if !resolved {
 				rev, ok, rerr := s.store.Resolve(e.Seq)
 				if rerr != nil || !ok {
@@ -677,24 +678,29 @@ func (s *Server) recentChanges(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 				}
 				ev = rev
 			}
-			ch := changeOut(ev, fp)
-			if ev.Entity != nil && attributeChangeEvent(ev.Entity) {
-				prevEnt, havePrev, berr := s.store.EntityBefore(ctx, ev.Entity.Entity.ID, e.Seq)
-				if berr != nil {
-					return fmt.Errorf("reading state before change of %s: %w", ev.Entity.Entity.ID, berr)
-				}
-				var prev []model.KeyValue
-				if havePrev {
-					prev = prevEnt.Attributes
-				}
-				ch.ChangedValues = valueChangesOut(netdiff.AttributeChanges(ev.Entity.Entity.Type, prev, ev.Entity.Entity.Attributes, havePrev, ev.Entity.ChangedKeys))
-			}
-			out.Changes = append(out.Changes, ch)
+			page = append(page, ev)
+			pageSeqs = append(pageSeqs, e.Seq)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, RecentChangesOutput{}, fmt.Errorf("reading changes: %w", err)
+	}
+	fp := windowFingerprintLookup(page, graphFingerprintLookup(s.graph))
+	for i, ev := range page {
+		ch := changeOut(ev, fp)
+		if ev.Entity != nil && attributeChangeEvent(ev.Entity) {
+			prevEnt, havePrev, berr := s.store.EntityBefore(ctx, ev.Entity.Entity.ID, pageSeqs[i])
+			if berr != nil {
+				return nil, RecentChangesOutput{}, fmt.Errorf("reading state before change of %s: %w", ev.Entity.Entity.ID, berr)
+			}
+			var prev []model.KeyValue
+			if havePrev {
+				prev = prevEnt.Attributes
+			}
+			ch.ChangedValues = valueChangesOut(netdiff.AttributeChanges(ev.Entity.Entity.Type, prev, ev.Entity.Entity.Attributes, havePrev, ev.Entity.ChangedKeys))
+		}
+		out.Changes = append(out.Changes, ch)
 	}
 	out.Truncated = out.Total > limit
 	out.Count = len(out.Changes)
