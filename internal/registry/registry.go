@@ -555,6 +555,10 @@ func (r *Registry) Close() error {
 	return firstErr
 }
 
+// producerWarmTimeout bounds the clone-check read at startup: it runs before
+// the server listens, and an incomplete window is declared, not fatal.
+const producerWarmTimeout = 10 * time.Second
+
 // openStack opens one tenant's store, rebuilds its projection from the snapshot
 // plus the event tail, and wires the change engine — the same sequence a
 // single-stack build runs, scoped to <data-dir>/<id>/.
@@ -591,8 +595,11 @@ func (r *Registry) openStack(id string) (*Stack, error) {
 		_ = st.Close()
 		return nil, fmt.Errorf("replaying event tail for tenant %q: %w", id, err)
 	}
-	if err := graph.WarmProducerWindow(context.Background(), st); err != nil {
-		r.logger.Warn("reading the producer window failed; the clone check starts from live ingestion only", "tenant", id, "err", err)
+	warmCtx, cancelWarm := context.WithTimeout(context.Background(), producerWarmTimeout)
+	warmErr := graph.WarmProducerWindow(warmCtx, st)
+	cancelWarm()
+	if warmErr != nil {
+		r.logger.Warn("reading the producer window failed; the clone check starts from live ingestion only", "tenant", id, "err", warmErr)
 	} else {
 		c := graph.ProducerHostClaims()
 		r.logger.Info("producer claims rebuilt from the log", "tenant", id, "heard", c.Heard, "complete", c.Complete)
