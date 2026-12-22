@@ -557,6 +557,8 @@ type GraphScope struct {
 	NewestEvent *string `json:"newestEvent,omitempty"`
 	// The retention horizon. History and asOf reads reach no further back, and a window starting before it cannot be answered in full.
 	OldestAnswerable *string `json:"oldestAnswerable,omitempty"`
+	// The retention bound configured for this tenant, as a Go duration like "720h"; null when none is configured, meaning history is kept without limit. Unlike oldestAnswerable it is the setting, not what has already been pruned.
+	Retention *string `json:"retention,omitempty"`
 	// The past instant this scope describes, or null when it describes the present.
 	//
 	// Under `asOf` the counts above come from the folded graph, not the live one: an

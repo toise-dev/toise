@@ -75,7 +75,10 @@ type Resolver struct {
 	Tenant string
 	// TenantName is the operator's label for that tenant (#361). Decoration:
 	// compare Tenant, render TenantName. Nothing resolves a name to an id.
-	TenantName  string
+	TenantName string
+	// Retention is a func because tenant_retention_max_age reloads without a
+	// restart; nil or a value <= 0 means history is kept without limit.
+	Retention   func() time.Duration
 	Graph       Graph
 	Store       EventReader
 	Engine      *change.Engine

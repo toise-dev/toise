@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`graphScope.retention` in GraphQL.** The scope block gave the horizon
+  retention had already pruned to (`oldestAnswerable`) but not the bound the
+  operator configured, so a client could not tell a tenant kept for thirty
+  days from one kept without limit. `retention` is that bound as a Go
+  duration such as `"720h"`, resolved per tenant exactly as pruning does
+  (including after a config reload), and null when no bound is set.
 - **`Entity.telemetryKeys` in GraphQL.** The keys that locate an entity's
   metrics and logs (`host.id`, `service.instance.id`, ...) were only
   available from the MCP `telemetry_keys` tool. The field returns the same

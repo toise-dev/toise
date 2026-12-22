@@ -775,6 +775,8 @@ type GraphScope {
   newestEvent: String
   "The retention horizon. History and asOf reads reach no further back, and a window starting before it cannot be answered in full."
   oldestAnswerable: String
+  "The retention bound configured for this tenant, as a Go duration like \"720h\"; null when none is configured, meaning history is kept without limit. Unlike oldestAnswerable it is the setting, not what has already been pruned."
+  retention: String
 
   """
   The past instant this scope describes, or null when it describes the present.
