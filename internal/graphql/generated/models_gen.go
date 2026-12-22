@@ -236,6 +236,11 @@ type ChangeEvent struct {
 	SchemaVersion string `json:"schemaVersion"`
 	// For attribute/state changes, the keys that changed.
 	ChangedKeys []string `json:"changedKeys"`
+	// For attribute/state changes returned by `recentChanges`: each changed key with
+	// the value Toise held just before the change and the value after it. Empty when
+	// not applicable (relation events, other change types, and every other query or
+	// subscription that returns this type).
+	ChangedValues []ValueChange `json:"changedValues"`
 	// For an entity.deleted event, the producer's motive (entity.delete.reason):
 	// an OPEN enum (e.g. `terminated`, `expired`, `evicted`, `user_requested`,
 	// `scaled_down`) kept verbatim. Null when none was given or for non-delete
@@ -283,6 +288,8 @@ type ChangedEntity struct {
 	Entity       *Entity  `json:"entity"`
 	ChangedKeys  []string `json:"changedKeys"`
 	StateChanged bool     `json:"stateChanged"`
+	// For each changed key, the value before the window's first change to this entity and the value at the end of the window. A key that changed and changed back appears with before equal to after.
+	ChangedValues []ValueChange `json:"changedValues"`
 }
 
 type DeleteSourceCount struct {
@@ -724,6 +731,18 @@ type Subscription struct {
 type TypeCount struct {
 	Type  string `json:"type"`
 	Count int    `json:"count"`
+}
+
+// One changed attribute: the value Toise held just before the change and the value after it.
+type ValueChange struct {
+	// The attribute key, in its public spelling.
+	Key string `json:"key"`
+	// The value Toise held just before the change. Null when the key did not exist then, but only if `beforeKnown` is true.
+	Before *Attribute `json:"before,omitempty"`
+	// False when Toise no longer holds the state before this change (retention, or too far back in the log): `before` is then null and says nothing about whether the key existed.
+	BeforeKnown bool `json:"beforeKnown"`
+	// Null when the change removed the key.
+	After *Attribute `json:"after,omitempty"`
 }
 
 // Whether a canonical group member is still there, and if not, in which way.

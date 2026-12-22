@@ -461,6 +461,13 @@ type ChangeEvent {
   "For attribute/state changes, the keys that changed."
   changedKeys: [String!]!
   """
+  For attribute/state changes returned by `recentChanges`: each changed key with
+  the value Toise held just before the change and the value after it. Empty when
+  not applicable (relation events, other change types, and every other query or
+  subscription that returns this type).
+  """
+  changedValues: [ValueChange!]!
+  """
   For an entity.deleted event, the producer's motive (entity.delete.reason):
   an OPEN enum (e.g. `terminated`, `expired`, `evicted`, `user_requested`,
   `scaled_down`) kept verbatim. Null when none was given or for non-delete
@@ -1058,11 +1065,25 @@ type DeletedEntity {
   deleteReason: String
 }
 
+"One changed attribute: the value Toise held just before the change and the value after it."
+type ValueChange {
+  "The attribute key, in its public spelling."
+  key: String!
+  "The value Toise held just before the change. Null when the key did not exist then, but only if `beforeKnown` is true."
+  before: Attribute
+  "False when Toise no longer holds the state before this change (retention, or too far back in the log): `before` is then null and says nothing about whether the key existed."
+  beforeKnown: Boolean!
+  "Null when the change removed the key."
+  after: Attribute
+}
+
 "An entity whose attributes or state differ between the two instants."
 type ChangedEntity {
   entity: Entity!
   changedKeys: [String!]!
   stateChanged: Boolean!
+  "For each changed key, the value before the window's first change to this entity and the value at the end of the window. A key that changed and changed back appears with before equal to after."
+  changedValues: [ValueChange!]!
 }
 
 "One producer and collection scope, and when Toise last heard it."

@@ -119,6 +119,7 @@ type ComplexityRoot struct {
 	ChangeEvent struct {
 		ChangeType    func(childComplexity int) int
 		ChangedKeys   func(childComplexity int) int
+		ChangedValues func(childComplexity int) int
 		CommitSeq     func(childComplexity int) int
 		DeleteReason  func(childComplexity int) int
 		DeleteSource  func(childComplexity int) int
@@ -138,9 +139,10 @@ type ComplexityRoot struct {
 	}
 
 	ChangedEntity struct {
-		ChangedKeys  func(childComplexity int) int
-		Entity       func(childComplexity int) int
-		StateChanged func(childComplexity int) int
+		ChangedKeys   func(childComplexity int) int
+		ChangedValues func(childComplexity int) int
+		Entity        func(childComplexity int) int
+		StateChanged  func(childComplexity int) int
 	}
 
 	DeleteSourceCount struct {
@@ -356,6 +358,13 @@ type ComplexityRoot struct {
 	TypeCount struct {
 		Count func(childComplexity int) int
 		Type  func(childComplexity int) int
+	}
+
+	ValueChange struct {
+		After       func(childComplexity int) int
+		Before      func(childComplexity int) int
+		BeforeKnown func(childComplexity int) int
+		Key         func(childComplexity int) int
 	}
 }
 
@@ -717,6 +726,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ChangeEvent.ChangedKeys(childComplexity), true
+	case "ChangeEvent.changedValues":
+		if e.ComplexityRoot.ChangeEvent.ChangedValues == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangeEvent.ChangedValues(childComplexity), true
 	case "ChangeEvent.commitSeq":
 		if e.ComplexityRoot.ChangeEvent.CommitSeq == nil {
 			break
@@ -803,6 +818,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ChangedEntity.ChangedKeys(childComplexity), true
+	case "ChangedEntity.changedValues":
+		if e.ComplexityRoot.ChangedEntity.ChangedValues == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ChangedEntity.ChangedValues(childComplexity), true
 	case "ChangedEntity.entity":
 		if e.ComplexityRoot.ChangedEntity.Entity == nil {
 			break
@@ -1706,6 +1727,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.TypeCount.Type(childComplexity), true
 
+	case "ValueChange.after":
+		if e.ComplexityRoot.ValueChange.After == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.After(childComplexity), true
+	case "ValueChange.before":
+		if e.ComplexityRoot.ValueChange.Before == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.Before(childComplexity), true
+	case "ValueChange.beforeKnown":
+		if e.ComplexityRoot.ValueChange.BeforeKnown == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.BeforeKnown(childComplexity), true
+	case "ValueChange.key":
+		if e.ComplexityRoot.ValueChange.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ValueChange.Key(childComplexity), true
+
 	}
 	return 0, false
 }
@@ -2273,6 +2319,13 @@ type ChangeEvent {
   schemaVersion: String!
   "For attribute/state changes, the keys that changed."
   changedKeys: [String!]!
+  """
+  For attribute/state changes returned by ` + "`" + `recentChanges` + "`" + `: each changed key with
+  the value Toise held just before the change and the value after it. Empty when
+  not applicable (relation events, other change types, and every other query or
+  subscription that returns this type).
+  """
+  changedValues: [ValueChange!]!
   """
   For an entity.deleted event, the producer's motive (entity.delete.reason):
   an OPEN enum (e.g. ` + "`" + `terminated` + "`" + `, ` + "`" + `expired` + "`" + `, ` + "`" + `evicted` + "`" + `, ` + "`" + `user_requested` + "`" + `,
@@ -2871,11 +2924,25 @@ type DeletedEntity {
   deleteReason: String
 }
 
+"One changed attribute: the value Toise held just before the change and the value after it."
+type ValueChange {
+  "The attribute key, in its public spelling."
+  key: String!
+  "The value Toise held just before the change. Null when the key did not exist then, but only if ` + "`" + `beforeKnown` + "`" + ` is true."
+  before: Attribute
+  "False when Toise no longer holds the state before this change (retention, or too far back in the log): ` + "`" + `before` + "`" + ` is then null and says nothing about whether the key existed."
+  beforeKnown: Boolean!
+  "Null when the change removed the key."
+  after: Attribute
+}
+
 "An entity whose attributes or state differ between the two instants."
 type ChangedEntity {
   entity: Entity!
   changedKeys: [String!]!
   stateChanged: Boolean!
+  "For each changed key, the value before the window's first change to this entity and the value at the end of the window. A key that changed and changed back appears with before equal to after."
+  changedValues: [ValueChange!]!
 }
 
 "One producer and collection scope, and when Toise last heard it."
@@ -3116,6 +3183,8 @@ func (ec *executionContext) childFields_ChangeEvent(ctx context.Context, field g
 		return ec.fieldContext_ChangeEvent_schemaVersion(ctx, field)
 	case "changedKeys":
 		return ec.fieldContext_ChangeEvent_changedKeys(ctx, field)
+	case "changedValues":
+		return ec.fieldContext_ChangeEvent_changedValues(ctx, field)
 	case "deleteReason":
 		return ec.fieldContext_ChangeEvent_deleteReason(ctx, field)
 	case "deleteSource":
@@ -3148,6 +3217,8 @@ func (ec *executionContext) childFields_ChangedEntity(ctx context.Context, field
 		return ec.fieldContext_ChangedEntity_changedKeys(ctx, field)
 	case "stateChanged":
 		return ec.fieldContext_ChangedEntity_stateChanged(ctx, field)
+	case "changedValues":
+		return ec.fieldContext_ChangedEntity_changedValues(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ChangedEntity", field.Name)
 }
@@ -3530,6 +3601,20 @@ func (ec *executionContext) childFields_TypeCount(ctx context.Context, field gra
 		return ec.fieldContext_TypeCount_count(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type TypeCount", field.Name)
+}
+
+func (ec *executionContext) childFields_ValueChange(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "key":
+		return ec.fieldContext_ValueChange_key(ctx, field)
+	case "before":
+		return ec.fieldContext_ValueChange_before(ctx, field)
+	case "beforeKnown":
+		return ec.fieldContext_ValueChange_beforeKnown(ctx, field)
+	case "after":
+		return ec.fieldContext_ValueChange_after(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ValueChange", field.Name)
 }
 
 func (ec *executionContext) childFields___Directive(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -5659,6 +5744,38 @@ func (ec *executionContext) fieldContext_ChangeEvent_changedKeys(_ context.Conte
 	return graphql.NewScalarFieldContext("ChangeEvent", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
+func (ec *executionContext) _ChangeEvent_changedValues(ctx context.Context, field graphql.CollectedField, obj *ChangeEvent) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangeEvent_changedValues(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ChangedValues, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ValueChange) graphql.Marshaler {
+			return ec.marshalNValueChange2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChangeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ChangeEvent_changedValues(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChangeEvent",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ValueChange(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ChangeEvent_deleteReason(ctx context.Context, field graphql.CollectedField, obj *ChangeEvent) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -5914,6 +6031,38 @@ func (ec *executionContext) _ChangedEntity_stateChanged(ctx context.Context, fie
 }
 func (ec *executionContext) fieldContext_ChangedEntity_stateChanged(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ChangedEntity", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _ChangedEntity_changedValues(ctx context.Context, field graphql.CollectedField, obj *ChangedEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ChangedEntity_changedValues(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ChangedValues, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []ValueChange) graphql.Marshaler {
+			return ec.marshalNValueChange2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChangeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ChangedEntity_changedValues(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ChangedEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ValueChange(ctx, field)
+		},
+	}
+	return fc, nil
 }
 
 func (ec *executionContext) _DeleteSourceCount_source(ctx context.Context, field graphql.CollectedField, obj *DeleteSourceCount) (ret graphql.Marshaler) {
@@ -9617,6 +9766,116 @@ func (ec *executionContext) fieldContext_TypeCount_count(_ context.Context, fiel
 	return graphql.NewScalarFieldContext("TypeCount", field, false, false, errors.New("field of type Int does not have child fields"))
 }
 
+func (ec *executionContext) _ValueChange_key(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_key(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValueChange", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _ValueChange_before(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_before(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Before, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Attribute) graphql.Marshaler {
+			return ec.marshalOAttribute2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttribute(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_before(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ValueChange",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Attribute(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ValueChange_beforeKnown(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_beforeKnown(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.BeforeKnown, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_beforeKnown(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ValueChange", field, false, false, errors.New("field of type Boolean does not have child fields"))
+}
+
+func (ec *executionContext) _ValueChange_after(ctx context.Context, field graphql.CollectedField, obj *ValueChange) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ValueChange_after(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.After, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *Attribute) graphql.Marshaler {
+			return ec.marshalOAttribute2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttribute(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ValueChange_after(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ValueChange",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Attribute(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) ___Directive_name(ctx context.Context, field graphql.CollectedField, obj *introspection.Directive) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -11517,6 +11776,11 @@ func (ec *executionContext) _ChangeEvent(ctx context.Context, sel ast.SelectionS
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "changedValues":
+			out.Values[i] = ec._ChangeEvent_changedValues(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "deleteReason":
 			out.Values[i] = ec._ChangeEvent_deleteReason(ctx, field, obj)
 		case "deleteSource":
@@ -11620,6 +11884,11 @@ func (ec *executionContext) _ChangedEntity(ctx context.Context, sel ast.Selectio
 			}
 		case "stateChanged":
 			out.Values[i] = ec._ChangedEntity_stateChanged(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "changedValues":
+			out.Values[i] = ec._ChangedEntity_changedValues(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -13641,6 +13910,54 @@ func (ec *executionContext) _TypeCount(ctx context.Context, sel ast.SelectionSet
 	return out
 }
 
+var valueChangeImplementors = []string{"ValueChange"}
+
+func (ec *executionContext) _ValueChange(ctx context.Context, sel ast.SelectionSet, obj *ValueChange) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, valueChangeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ValueChange")
+		case "key":
+			out.Values[i] = ec._ValueChange_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "before":
+			out.Values[i] = ec._ValueChange_before(ctx, field, obj)
+		case "beforeKnown":
+			out.Values[i] = ec._ValueChange_beforeKnown(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "after":
+			out.Values[i] = ec._ValueChange_after(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var __DirectiveImplementors = []string{"__Directive"}
 
 func (ec *executionContext) ___Directive(ctx context.Context, sel ast.SelectionSet, obj *introspection.Directive) graphql.Marshaler {
@@ -14755,6 +15072,26 @@ func (ec *executionContext) marshalNTypeCount2ᚕgithubᚗcomᚋtoiseᚑdevᚋto
 	return ret
 }
 
+func (ec *executionContext) marshalNValueChange2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChange(ctx context.Context, sel ast.SelectionSet, v ValueChange) graphql.Marshaler {
+	return ec._ValueChange(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNValueChange2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChangeᚄ(ctx context.Context, sel ast.SelectionSet, v []ValueChange) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNValueChange2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueChange(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
 func (ec *executionContext) unmarshalNValueType2githubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐValueType(ctx context.Context, v any) (ValueType, error) {
 	var res ValueType
 	err := res.UnmarshalGQL(v)
@@ -14911,6 +15248,13 @@ func (ec *executionContext) marshalOAnnotation2ᚖgithubᚗcomᚋtoiseᚑdevᚋt
 		return graphql.Null
 	}
 	return ec._Annotation(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOAttribute2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttribute(ctx context.Context, sel ast.SelectionSet, v *Attribute) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._Attribute(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalOAttributeMatch2ᚕgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐAttributeMatchᚄ(ctx context.Context, v any) ([]AttributeMatch, error) {
