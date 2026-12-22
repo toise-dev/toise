@@ -162,6 +162,7 @@ type ComplexityRoot struct {
 		Deleted                 func(childComplexity int) int
 		DisplayName             func(childComplexity int) int
 		DisplayNameAbsentReason func(childComplexity int) int
+		HostClaim               func(childComplexity int) int
 		ID                      func(childComplexity int) int
 		Identity                func(childComplexity int) int
 		IdentityFingerprint     func(childComplexity int) int
@@ -253,6 +254,13 @@ type ComplexityRoot struct {
 		Links          func(childComplexity int) int
 		TotalEntities  func(childComplexity int) int
 		TotalRelations func(childComplexity int) int
+	}
+
+	HostClaim struct {
+		FormerHostIds func(childComplexity int) int
+		HostIds       func(childComplexity int) int
+		Message       func(childComplexity int) int
+		Producers     func(childComplexity int) int
 	}
 
 	Impact struct {
@@ -365,6 +373,7 @@ type EntityResolver interface {
 	Provenance(ctx context.Context, obj *Entity) (*string, error)
 	CollectedBy(ctx context.Context, obj *Entity) ([]string, error)
 	Resolution(ctx context.Context, obj *Entity) (*Resolution, error)
+	HostClaim(ctx context.Context, obj *Entity) (*HostClaim, error)
 }
 type MutationResolver interface {
 	AnnotateEntity(ctx context.Context, id string, annotations []AnnotationInput) (*Annotation, error)
@@ -890,6 +899,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Entity.DisplayNameAbsentReason(childComplexity), true
+	case "Entity.hostClaim":
+		if e.ComplexityRoot.Entity.HostClaim == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Entity.HostClaim(childComplexity), true
 	case "Entity.id":
 		if e.ComplexityRoot.Entity.ID == nil {
 			break
@@ -1266,6 +1281,31 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.GroupSummary.TotalRelations(childComplexity), true
+
+	case "HostClaim.formerHostIds":
+		if e.ComplexityRoot.HostClaim.FormerHostIds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.FormerHostIds(childComplexity), true
+	case "HostClaim.hostIds":
+		if e.ComplexityRoot.HostClaim.HostIds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.HostIds(childComplexity), true
+	case "HostClaim.message":
+		if e.ComplexityRoot.HostClaim.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.Message(childComplexity), true
+	case "HostClaim.producers":
+		if e.ComplexityRoot.HostClaim.Producers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.Producers(childComplexity), true
 
 	case "Impact.aliases":
 		if e.ComplexityRoot.Impact.Aliases == nil {
@@ -2007,6 +2047,42 @@ type Entity {
   producer declares a cadence. Ask for it before comparing event times.
   """
   resolution: Resolution @goField(forceResolver: true)
+
+  """
+  Present only on a host whose identity is claimed twice, null on every other
+  entity and on a host with no conflict. Toise reports the conflict and merges
+  nothing: the host stays one entity, so its attributes and edges may belong to
+  any of the machines involved.
+
+  **This is the view of the node that received the export.** It is held in
+  memory, so a restart forgets it, and two replicas can disagree: null means no
+  conflict seen HERE, not no conflict. The reasons: several agents report this
+  ` + "`" + `host.id` + "`" + ` within the last 30 minutes (machines cloned with one identity,
+  held here as one host); several ` + "`" + `host.id` + "`" + ` values report this host's name
+  within the last 30 minutes (one machine identified twice, or two machines
+  sharing a name); or this host replaced earlier ` + "`" + `host.id` + "`" + ` values under its
+  name within the last 30 days (hardware replaced, a migration, a reinstall).
+
+  **Live state: an ` + "`" + `asOf` + "`" + ` query answers it from today's view, not from the
+  instant asked for**, and is null when the host is no longer in the live graph.
+  The MCP surface withholds the block on an ` + "`" + `asOf` + "`" + ` read; this one does not.
+  """
+  hostClaim: HostClaim @goField(forceResolver: true)
+}
+
+"""
+What is claimed twice about a host's identity, and what it means. Each list is
+empty when that reason does not apply; ` + "`" + `message` + "`" + ` names the case in one sentence.
+"""
+type HostClaim {
+  "One sentence naming what is claimed twice and what it means for this host's attributes and edges."
+  message: String!
+  "The agents (` + "`" + `service.instance.id` + "`" + `) reporting this host.id; filled when several do."
+  producers: [String!]!
+  "The ` + "`" + `host.id` + "`" + ` values of live hosts sharing this host's name; filled when several do."
+  hostIds: [String!]!
+  "The ` + "`" + `host.id` + "`" + ` values this host replaced under its name in the last 30 days of the event log (deleted after appearing before it); filled only on the replacing host."
+  formerHostIds: [String!]!
 }
 
 """
@@ -3204,6 +3280,8 @@ func (ec *executionContext) childFields_Entity(ctx context.Context, field graphq
 		return ec.fieldContext_Entity_collectedBy(ctx, field)
 	case "resolution":
 		return ec.fieldContext_Entity_resolution(ctx, field)
+	case "hostClaim":
+		return ec.fieldContext_Entity_hostClaim(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type Entity", field.Name)
 }
@@ -3374,6 +3452,20 @@ func (ec *executionContext) childFields_GroupSummary(ctx context.Context, field 
 		return ec.fieldContext_GroupSummary_links(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type GroupSummary", field.Name)
+}
+
+func (ec *executionContext) childFields_HostClaim(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "message":
+		return ec.fieldContext_HostClaim_message(ctx, field)
+	case "producers":
+		return ec.fieldContext_HostClaim_producers(ctx, field)
+	case "hostIds":
+		return ec.fieldContext_HostClaim_hostIds(ctx, field)
+	case "formerHostIds":
+		return ec.fieldContext_HostClaim_formerHostIds(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type HostClaim", field.Name)
 }
 
 func (ec *executionContext) childFields_Impact(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -6398,6 +6490,38 @@ func (ec *executionContext) fieldContext_Entity_resolution(_ context.Context, fi
 	return fc, nil
 }
 
+func (ec *executionContext) _Entity_hostClaim(ctx context.Context, field graphql.CollectedField, obj *Entity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Entity_hostClaim(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Entity().HostClaim(ctx, obj)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *HostClaim) graphql.Marshaler {
+			return ec.marshalOHostClaim2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐHostClaim(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_Entity_hostClaim(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Entity",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_HostClaim(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _EntityConnection_edges(ctx context.Context, field graphql.CollectedField, obj *EntityConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -7800,6 +7924,98 @@ func (ec *executionContext) fieldContext_GroupSummary_links(_ context.Context, f
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _HostClaim_message(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_message(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_producers(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_producers(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Producers, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_producers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_hostIds(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_hostIds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HostIds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_hostIds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_formerHostIds(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_formerHostIds(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FormerHostIds, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_formerHostIds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
 func (ec *executionContext) _Impact_root(ctx context.Context, field graphql.CollectedField, obj *Impact) (ret graphql.Marshaler) {
@@ -11957,6 +12173,39 @@ func (ec *executionContext) _Entity(ctx context.Context, sel ast.SelectionSet, o
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "hostClaim":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Entity_hostClaim(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -12546,6 +12795,60 @@ func (ec *executionContext) _GroupSummary(ctx context.Context, sel ast.Selection
 			}
 		case "links":
 			out.Values[i] = ec._GroupSummary_links(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(min(len(deferred), math.MaxInt32)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var hostClaimImplementors = []string{"HostClaim"}
+
+func (ec *executionContext) _HostClaim(ctx context.Context, sel ast.SelectionSet, obj *HostClaim) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, hostClaimImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("HostClaim")
+		case "message":
+			out.Values[i] = ec._HostClaim_message(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "producers":
+			out.Values[i] = ec._HostClaim_producers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "hostIds":
+			out.Values[i] = ec._HostClaim_hostIds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "formerHostIds":
+			out.Values[i] = ec._HostClaim_formerHostIds(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -15024,6 +15327,13 @@ func (ec *executionContext) unmarshalOEntityFilter2ᚖgithubᚗcomᚋtoiseᚑdev
 	}
 	res, err := ec.unmarshalInputEntityFilter(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOHostClaim2ᚖgithubᚗcomᚋtoiseᚑdevᚋtoiseᚋinternalᚋgraphqlᚋgeneratedᚐHostClaim(ctx context.Context, sel ast.SelectionSet, v *HostClaim) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._HostClaim(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalOID2ᚖstring(ctx context.Context, v any) (*string, error) {

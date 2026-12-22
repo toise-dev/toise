@@ -476,6 +476,7 @@ func runReloadable(cfg config.Config, storeCfg store.Config, logger *slog.Logger
 			TenantName: settings.Load().names[st.Tenant],
 			Graph:      st.Graph, Store: st.Store, Engine: st.Engine,
 			Annotations: st.Annotations, Audit: auditor,
+			HostClaims:        receiver.HostClaimsFor(st.Tenant),
 			IdentityThreshold: cfg.IdentityThreshold,
 		}
 		return graphql.NewHandler(res, graphql.Config{

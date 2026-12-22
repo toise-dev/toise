@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries that declared reason, and is null for every other type, so a
   client can tell a decision from missing data and say why instead of
   printing the raw identity. MCP already returned it in `describe_type`.
+- **`Entity.hostClaim` in GraphQL.** A host whose identity is claimed twice
+  (several agents on one `host.id`, several `host.id` values under one name,
+  or a `host.id` that replaced another) now carries the same block MCP
+  `get_entity` returns as `host_claim`, from one shared implementation. It is
+  the view of the node that received the export, lost at restart and possibly
+  different between replicas; Toise reports the conflict and merges nothing.
+  Null on every other entity and on a host without conflict. On an `asOf`
+  query it answers from today's view, which the field's description states.
 
 ### Fixed
 
