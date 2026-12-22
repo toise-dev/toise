@@ -1,16 +1,17 @@
 package mcp
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/projection"
 )
 
-// HostClaims is the receiving node's view of which agents report one
-// host.id. The log does not record which agent sent an event, so this is
-// only what this node saw; AgentsOf returns nil when this node never saw
-// the host.
+// HostClaims is which agents report one host.id: the receiving node's live
+// view, completed from the event log on a node that did not receive the
+// exports. AgentsOf returns nil when fewer than two agents claim the host.
 type HostClaims interface {
 	AgentsOf(hostID string) []string
 }
@@ -25,11 +26,16 @@ func (s *Server) SetHostClaims(c HostClaims) *Server {
 	return s
 }
 
+type producerClaimReader interface {
+	ProducerHostClaims() projection.ProducerHostClaims
+}
+
 type HostClaimOut struct {
 	Message   string   `json:"message" jsonschema:"One sentence naming what is claimed twice and what it means for this host's attributes and edges."`
 	Producers []string `json:"producers,omitempty" jsonschema:"The agents (service.instance.id) reporting this host.id; present when several do."`
 	HostIDs   []string `json:"host_ids,omitempty" jsonschema:"The host.id values of live hosts sharing this host's name; present when several do."`
 	FormerIDs []string `json:"former_host_ids,omitempty" jsonschema:"The host.id values this host replaced under its name in the last 30 days of the event log: they were deleted after appearing before it; present only on the replacing host."`
+	Coverage  string   `json:"coverage,omitempty" jsonschema:"Present when the producer claims were rebuilt from a log that does not fully cover the last 30 minutes, or that holds events with no producer: an absent producer then says nothing."`
 }
 
 func (s *Server) hostClaimFor(e model.Entity, asOf string) *HostClaimOut {
@@ -72,7 +78,27 @@ func (s *Server) hostClaimFor(e model.Entity, asOf string) *HostClaimOut {
 	default:
 		return nil
 	}
+	if c, ok := s.graph.(producerClaimReader); ok {
+		out.Coverage = producerCoverageNote(c.ProducerHostClaims())
+	}
 	return &out
+}
+
+func producerCoverageNote(c projection.ProducerHostClaims) string {
+	if c.Complete && !c.Truncated && c.Unattributed == 0 {
+		return ""
+	}
+	var reasons []string
+	if !c.Complete {
+		reasons = append(reasons, "the log does not cover the full 30-minute window")
+	}
+	if c.Unattributed > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d service instances wrote events with no producer", c.Unattributed))
+	}
+	if c.Truncated {
+		reasons = append(reasons, "more producers spoke than are tracked")
+	}
+	return strings.Join(reasons, "; ") + ": an absent producer proves nothing."
 }
 
 func claimants(v []string) []string {

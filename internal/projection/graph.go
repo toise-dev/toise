@@ -49,6 +49,8 @@ type Graph struct {
 	hosts hostHistory
 	// past is enabled only on a graph folded for an as-of read.
 	past pastAssertions
+	// speech tracks which producers spoke for themselves, for the clone check.
+	speech producerSpeech
 
 	out map[model.EntityID]map[model.RelationID]struct{}
 	in  map[model.EntityID]map[model.RelationID]struct{}
@@ -105,6 +107,7 @@ func NewWithTombstoneCap(limit int) *Graph {
 		resolve:      newResolveIndex(),
 		gc:           newGroupCounters(),
 		hosts:        newHostHistory(),
+		speech:       newProducerSpeech(),
 		tombstoneCap: limit,
 		tombByHash:   make(map[string]model.EntityID),
 		tombDeadline: make(map[model.EntityID]time.Time),
@@ -201,6 +204,7 @@ func (g *Graph) Apply(ev model.Event) {
 }
 
 func (g *Graph) applyEntity(ee *model.EntityEvent) {
+	g.speech.observeEntity(ee)
 	id := ee.Entity.ID
 	body := ee.Entity
 	if ee.ChangeType == model.EntityDeleted {
@@ -405,6 +409,7 @@ func (g *Graph) putEntity(e model.Entity) {
 }
 
 func (g *Graph) applyRelation(re *model.RelationEvent) {
+	g.speech.observeRelation(re)
 	g.past.observeRelation(re)
 	r := re.Relation
 	switch re.ChangeType {
