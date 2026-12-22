@@ -266,6 +266,7 @@ type ComplexityRoot struct {
 	}
 
 	HostClaim struct {
+		Coverage      func(childComplexity int) int
 		FormerHostIds func(childComplexity int) int
 		HostIds       func(childComplexity int) int
 		Message       func(childComplexity int) int
@@ -1355,6 +1356,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.GroupSummary.TotalRelations(childComplexity), true
 
+	case "HostClaim.coverage":
+		if e.ComplexityRoot.HostClaim.Coverage == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HostClaim.Coverage(childComplexity), true
 	case "HostClaim.formerHostIds":
 		if e.ComplexityRoot.HostClaim.FormerHostIds == nil {
 			break
@@ -2237,9 +2244,10 @@ type Entity {
   nothing: the host stays one entity, so its attributes and edges may belong to
   any of the machines involved.
 
-  **This is the view of the node that received the export.** It is held in
-  memory, so a restart forgets it, and two replicas can disagree: null means no
-  conflict seen HERE, not no conflict. The reasons: several agents report this
+  Agents are known from live ingestion and, on a node that did not receive the
+  exports or has restarted, from the last 30 minutes of the event log: null
+  means no conflict seen, and an agent the log cannot name stays unseen. The
+  reasons: several agents report this
   ` + "`" + `host.id` + "`" + ` within the last 30 minutes (machines cloned with one identity,
   held here as one host); several ` + "`" + `host.id` + "`" + ` values report this host's name
   within the last 30 minutes (one machine identified twice, or two machines
@@ -2266,6 +2274,8 @@ type HostClaim {
   hostIds: [String!]!
   "The ` + "`" + `host.id` + "`" + ` values this host replaced under its name in the last 30 days of the event log (deleted after appearing before it); filled only on the replacing host."
   formerHostIds: [String!]!
+  "Set when the log does not fully cover the last 30 minutes, or holds events with no producer: an agent absent from ` + "`" + `producers` + "`" + ` then proves nothing. Null when the coverage is complete."
+  coverage: String
 }
 
 """
@@ -3757,6 +3767,8 @@ func (ec *executionContext) childFields_HostClaim(ctx context.Context, field gra
 		return ec.fieldContext_HostClaim_hostIds(ctx, field)
 	case "formerHostIds":
 		return ec.fieldContext_HostClaim_formerHostIds(ctx, field)
+	case "coverage":
+		return ec.fieldContext_HostClaim_coverage(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type HostClaim", field.Name)
 }
@@ -8594,6 +8606,29 @@ func (ec *executionContext) _HostClaim_formerHostIds(ctx context.Context, field 
 	)
 }
 func (ec *executionContext) fieldContext_HostClaim_formerHostIds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
+}
+
+func (ec *executionContext) _HostClaim_coverage(ctx context.Context, field graphql.CollectedField, obj *HostClaim) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_HostClaim_coverage(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Coverage, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_HostClaim_coverage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("HostClaim", field, false, false, errors.New("field of type String does not have child fields"))
 }
 
@@ -13967,6 +14002,8 @@ func (ec *executionContext) _HostClaim(ctx context.Context, sel ast.SelectionSet
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "coverage":
+			out.Values[i] = ec._HostClaim_coverage(ctx, field, obj)
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}

@@ -7,6 +7,7 @@
 package registry
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -589,6 +590,12 @@ func (r *Registry) openStack(id string) (*Stack, error) {
 	}); err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("replaying event tail for tenant %q: %w", id, err)
+	}
+	if err := graph.WarmProducerWindow(context.Background(), st); err != nil {
+		r.logger.Warn("reading the producer window failed; the clone check starts from live ingestion only", "tenant", id, "err", err)
+	} else {
+		c := graph.ProducerHostClaims()
+		r.logger.Info("producer claims rebuilt from the log", "tenant", id, "heard", c.Heard, "complete", c.Complete)
 	}
 	clock := r.now
 	if clock == nil {

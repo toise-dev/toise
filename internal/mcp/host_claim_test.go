@@ -131,3 +131,40 @@ func TestHostClaimWithoutReceiverStillReadsNames(t *testing.T) {
 		t.Errorf("cloned HostClaim = %+v, want nil", out.HostClaim)
 	}
 }
+
+type producerClaimGraph struct {
+	claimingGraph
+	producerClaims projection.ProducerHostClaims
+}
+
+func (g producerClaimGraph) ProducerHostClaims() projection.ProducerHostClaims {
+	return g.producerClaims
+}
+
+func TestGetEntityAddsProducerCoverageToHostClaim(t *testing.T) {
+	base, st := newFixture()
+	claims := projection.ProducerHostClaims{
+		Complete:     true,
+		Unattributed: 2,
+	}
+	graph := producerClaimGraph{
+		claimingGraph:  claimingGraph{fakeGraph: base},
+		producerClaims: claims,
+	}
+	host := claimHost("01HOST_CLONE", "h-1", "web01")
+	base.entities[host.ID] = host
+	server := New(graph, st).SetHostClaims(fakeAgents{
+		"h-1": {"p-a", "p-b"},
+	})
+
+	out := server.hostClaimFor(host, "")
+	if out == nil {
+		t.Fatal("hostClaimFor() returned nil for a cloned host")
+	}
+	if out.Coverage == "" {
+		t.Fatal("hostClaimFor() returned an empty coverage note")
+	}
+	if want := "2 service instances wrote events with no producer: an absent producer proves nothing."; out.Coverage != want {
+		t.Fatalf("Coverage = %q, want %q", out.Coverage, want)
+	}
+}

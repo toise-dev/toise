@@ -1,12 +1,17 @@
 package hostclaim
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/toise-dev/toise/internal/model"
 	"github.com/toise-dev/toise/internal/projection"
 )
 
+// Agents is which agents report one host.id: the receiving node's live view,
+// completed from the event log on a node that did not receive the exports.
+// AgentsOf returns nil when fewer than two agents claim the host.
 type Agents interface {
 	AgentsOf(hostID string) []string
 }
@@ -15,11 +20,16 @@ type Names interface {
 	HostNameClaims() projection.HostNameClaims
 }
 
+type Producers interface {
+	ProducerHostClaims() projection.ProducerHostClaims
+}
+
 type Claim struct {
 	Message   string
 	Producers []string
 	HostIDs   []string
 	FormerIDs []string
+	Coverage  string
 }
 
 func For(e model.Entity, agents Agents, graph any) *Claim {
@@ -62,7 +72,27 @@ func For(e model.Entity, agents Agents, graph any) *Claim {
 	default:
 		return nil
 	}
+	if c, ok := graph.(Producers); ok {
+		out.Coverage = coverageNote(c.ProducerHostClaims())
+	}
 	return &out
+}
+
+func coverageNote(c projection.ProducerHostClaims) string {
+	if c.Complete && !c.Truncated && c.Unattributed == 0 {
+		return ""
+	}
+	var reasons []string
+	if !c.Complete {
+		reasons = append(reasons, "the log does not cover the full 30-minute window")
+	}
+	if c.Unattributed > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d service instances wrote events with no producer", c.Unattributed))
+	}
+	if c.Truncated {
+		reasons = append(reasons, "more producers spoke than are tracked")
+	}
+	return strings.Join(reasons, "; ") + ": an absent producer proves nothing."
 }
 
 func claimants(v []string) []string {

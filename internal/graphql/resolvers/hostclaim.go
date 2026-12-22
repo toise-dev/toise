@@ -20,11 +20,16 @@ func (r *entityResolver) HostClaim(ctx context.Context, obj *generated.Entity) (
 	if claim == nil {
 		return nil, nil
 	}
+	var coverage *string
+	if claim.Coverage != "" {
+		coverage = &claim.Coverage
+	}
 	return &generated.HostClaim{
 		Message:       claim.Message,
 		Producers:     hostClaimValues(claim.Producers),
 		HostIds:       hostClaimValues(claim.HostIDs),
 		FormerHostIds: hostClaimValues(claim.FormerIDs),
+		Coverage:      coverage,
 	}, nil
 }
 
