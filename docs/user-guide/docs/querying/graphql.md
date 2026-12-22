@@ -35,11 +35,13 @@ curl -s http://127.0.0.1:8080/graphql \
 | --- | --- | --- |
 | `entity(id: ID!)` | `Entity` | one entity by its logical id (null if unknown) |
 | `entities(filter, first = 50, after)` | `EntityConnection!` | current entities, **oldest-first** (ascending ULID), paginated |
+| `searchEntities(text!, types, first = 20)` | `EntitySearch!` | find live entities from a fragment of text: display name, identity values, or an identity fingerprint prefix; case-insensitive, ranked exact > prefix > substring, with `total` and `truncated`; text 2 to 128 characters, `first` 1 to 50; live graph only |
 | `relations(filter, first = 50, after)` | `RelationConnection!` | current relations, paginated |
 | `entityHistory(id!, since, until, asKnownAt, includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | one entity's change timeline (bi-temporal); heartbeats excluded by default |
 | `recentChanges(window = "1h", includeHeartbeats = false, first = 100, after)` | `ChangeConnection!` | changes across all entities within a window; heartbeats excluded by default |
 | `groupSummary(key!, inherit = true, includeTypes, excludeTypes, asOf)` | `GroupSummary!` | entities counted per value of one attribute key, with relations within and between groups (see [Grouping](#grouping-the-graph-by-an-attribute)) |
 | `graphDiff(from!, to, entityType, relationType, limit = 50)` | `GraphDiff!` | the folded net difference between two instants: created, deleted, changed and transient entities and relations |
+| `changeCounts(from!, to, step!, scope, entityType, relationType, groupByScope = false)` | `ChangeCounts!` | counts of change events per time step (1m minimum, 1000 buckets maximum): created, deleted, changed, recreated entities and added, removed, changed relations, with totals, the deletions by `deleteSource` and optional per-scope totals |
 | `canonical(id!, asOf)` | `CanonicalGroup` | what is believed to be the same real thing as this entity (null if nothing is) |
 
 ### Subscriptions

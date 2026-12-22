@@ -588,7 +588,7 @@ func (r *queryResolver) RecentChanges(ctx context.Context, window, from, to, sco
 	if err != nil {
 		return nil, err
 	}
-	conn := buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst, graphFingerprints(r.Graph))
+	conn := buildChangeConnection(r.Store.JournalID(), page, total, hasNext, generated.ChangeOrderNewestFirst, windowFingerprints(page, graphFingerprints(r.Graph)))
 	conn.ByChangeType = sortChangeTypeCounts(byChangeType)
 	if fillErr := fillChangedValues(ctx, r.Store, page, pageSeqs, conn.Edges); fillErr != nil {
 		return nil, fillErr
