@@ -25,8 +25,8 @@ func parityHost(id string) model.Entity {
 func TestChangeCountsGraphQLMCPParity(t *testing.T) {
 	ctx := context.Background()
 
-	t0 := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	base := t0
+	start := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
+	base := start
 	to := base.Add(1 * time.Hour)
 
 	st, err := store.Open(t.TempDir(), store.DefaultConfig())
@@ -157,7 +157,7 @@ func TestChangeCountsGraphQLMCPParity(t *testing.T) {
 	g := projection.New()
 
 	// GraphQL side.
-	res := &resolvers.Resolver{Graph: g, Store: st, Now: func() time.Time { return t0.Add(2 * time.Hour) }}
+	res := &resolvers.Resolver{Graph: g, Store: st, Now: func() time.Time { return start.Add(2 * time.Hour) }}
 	handler := graphql.NewHandler(res, graphql.Config{})
 	c := client.New(handler)
 	gqlResp, gerr := postCounts(t, c, base.Format(time.RFC3339), to.Format(time.RFC3339), "15m", client.Var("groupByScope", true))

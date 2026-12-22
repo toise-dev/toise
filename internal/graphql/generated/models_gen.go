@@ -236,6 +236,11 @@ type ChangeEvent struct {
 	SchemaVersion string `json:"schemaVersion"`
 	// For attribute/state changes, the keys that changed.
 	ChangedKeys []string `json:"changedKeys"`
+	// For attribute/state changes returned by `recentChanges`: each changed key with
+	// the value Toise held just before the change and the value after it. Empty when
+	// not applicable (relation events, other change types, and every other query or
+	// subscription that returns this type).
+	ChangedValues []ValueChange `json:"changedValues"`
 	// For an entity.deleted event, the producer's motive (entity.delete.reason):
 	// an OPEN enum (e.g. `terminated`, `expired`, `evicted`, `user_requested`,
 	// `scaled_down`) kept verbatim. Null when none was given or for non-delete
@@ -283,6 +288,8 @@ type ChangedEntity struct {
 	Entity       *Entity  `json:"entity"`
 	ChangedKeys  []string `json:"changedKeys"`
 	StateChanged bool     `json:"stateChanged"`
+	// For each changed key, the value before the window's first change to this entity and the value at the end of the window. A key that changed and changed back appears with before equal to after.
+	ChangedValues []ValueChange `json:"changedValues"`
 }
 
 type DeleteSourceCount struct {
@@ -457,9 +464,11 @@ type EntitySearchHit struct {
 
 // Net difference between the graph at two instants.
 type GraphDiff struct {
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Summary string `json:"summary"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Set when the diff was restricted with `around`.
+	Around  *GraphDiffAround `json:"around,omitempty"`
+	Summary string           `json:"summary"`
 	// Set when retention cut the window; a small diff is then not evidence that little changed.
 	Covered *string `json:"covered,omitempty"`
 	// True when any list was cut by the requested limit.
@@ -474,6 +483,16 @@ type GraphDiff struct {
 	RelationsRemoved   []Relation      `json:"relationsRemoved"`
 	RelationsChanged   []Relation      `json:"relationsChanged"`
 	RelationsTransient []Relation      `json:"relationsTransient"`
+}
+
+// The neighborhood a graph diff was restricted to.
+type GraphDiffAround struct {
+	// The entity the diff is centered on.
+	Entity *Entity `json:"entity"`
+	// Hops taken in the live graph.
+	Depth int `json:"depth"`
+	// Entities in the neighborhood: the live graph within `depth` plus the other ends of relations changed in the window.
+	NeighborhoodSize int `json:"neighborhoodSize"`
 }
 
 // Counts over the whole window, regardless of list limits.
@@ -583,6 +602,38 @@ type PageInfo struct {
 	HasNextPage bool `json:"hasNextPage"`
 	// Opaque cursor of the last edge; pass as `after` to fetch the next page.
 	EndCursor *string `json:"endCursor,omitempty"`
+}
+
+// The shortest route between two entities, or the near miss when there is none.
+type Path struct {
+	// The entity the search started from.
+	From *Entity `json:"from"`
+	// The entity the search was trying to reach.
+	To *Entity `json:"to"`
+	// True when a route within maxHops was found.
+	Reachable bool `json:"reachable"`
+	// Number of edges on the path; 0 when from and to are the same entity, and 0 when unreachable.
+	Hops int `json:"hops"`
+	// The cap that was applied to the search.
+	MaxHops int `json:"maxHops"`
+	// Entities along the path, start first; empty when unreachable.
+	Path []PathHop `json:"path"`
+	// Terminal entities both ends reach when no path was found; empty when reachable.
+	Convergences []Entity `json:"convergences"`
+	// How many convergences were found, when convergences lists fewer.
+	ConvergenceTotal int `json:"convergenceTotal"`
+	// Caveats about the convergences; null unless convergences were found.
+	ConvergenceNote *string `json:"convergenceNote,omitempty"`
+}
+
+// One entity on a path.
+type PathHop struct {
+	// The entity at this position on the path.
+	Entity *Entity `json:"entity"`
+	// The relation type that led to this entity; null on the start entity.
+	ViaRelation *string `json:"viaRelation,omitempty"`
+	// outgoing when the edge points from the previous hop to this one, incoming otherwise; null on the start entity.
+	Direction *string `json:"direction,omitempty"`
 }
 
 // One producer and collection scope, and when Toise last heard it.
@@ -724,6 +775,18 @@ type Subscription struct {
 type TypeCount struct {
 	Type  string `json:"type"`
 	Count int    `json:"count"`
+}
+
+// One changed attribute: the value Toise held just before the change and the value after it.
+type ValueChange struct {
+	// The attribute key, in its public spelling.
+	Key string `json:"key"`
+	// The value Toise held just before the change. Null when the key did not exist then, but only if `beforeKnown` is true.
+	Before *Attribute `json:"before,omitempty"`
+	// False when Toise no longer holds the state before this change (retention, or too far back in the log): `before` is then null and says nothing about whether the key existed.
+	BeforeKnown bool `json:"beforeKnown"`
+	// Null when the change removed the key.
+	After *Attribute `json:"after,omitempty"`
 }
 
 // Whether a canonical group member is still there, and if not, in which way.

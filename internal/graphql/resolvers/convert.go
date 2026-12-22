@@ -130,7 +130,7 @@ func relationToGQL(r model.Relation, fp fingerprintOf) *generated.Relation {
 }
 
 func eventToChangeGQL(ev model.Event, fp fingerprintOf) *generated.ChangeEvent {
-	ce := &generated.ChangeEvent{ChangedKeys: []string{}}
+	ce := &generated.ChangeEvent{ChangedKeys: []string{}, ChangedValues: []generated.ValueChange{}}
 	switch {
 	case ev.Entity != nil:
 		ee := ev.Entity

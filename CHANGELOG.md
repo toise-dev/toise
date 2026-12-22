@@ -28,11 +28,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window or holds events with no producer (retention, events written
   before 0.33.0).
 
+### Fixed
+
+- **A restart no longer pushes a liveness deadline a full interval back.**
+  On restore, every stored deadline was raised to `now + interval`,
+  including deadlines still in the future, and again at every restart: with
+  a long declared interval (24 h is common for link-layer neighbor tables),
+  a restart inside each interval kept an entity that no producer asserts
+  anymore alive indefinitely, and replicas restarted at different times held
+  different graphs. A deadline that lapsed during the downtime is still
+  raised to one interval after the restart, so a long outage does not
+  mass-delete entities of producers that have not re-exported yet. A
+  deadline still in the future is now extended by at most the smaller of the
+  interval and 5 minutes per restart, enough for a producer to re-export.
+
+## [0.33.1] - 2026-12-22
+
+### Added
+
 - **`Entity.displayNameAbsentReason` in GraphQL.** Some types deliberately
   have no readable name (an opaque id is their only identity). The field
   carries that declared reason, and is null for every other type, so a
   client can tell a decision from missing data and say why instead of
   printing the raw identity. MCP already returned it in `describe_type`.
+- **A changed attribute now shows the value it had before.** Each entity
+  attribute or state change returned by `recent_changes` / `recentChanges`
+  carries `changed_values` / `changedValues`, and each entry of
+  `entities_changed` in `graph_diff` / `graphDiff` carries the value before the
+  window's first change next to the value at its end. The earlier value is
+  computed from the event log at read time: no storage format change, no
+  migration. `before` is null when the key did not exist then, but only if
+  `before_known` (`beforeKnown`) is true; it is false when the earlier state
+  is no longer in the log (retention, or too far back), and `before` then says
+  nothing about whether the key existed. `after` is null when the key was
+  removed. Cost: one index read per returned change, bounded by the page
+  limit.
+- **`graph_diff` can be restricted to the neighborhood of one entity.** New
+  `around` (an identity fingerprint, an inline `type:key=value` identity, or an
+  id) and `depth` (1 to 4, default 2) on `graph_diff` and `graphDiff` keep only
+  what changed around that entity, so a fleet-wide churn such as link-layer
+  neighbors on a network tenant can no longer crowd the relevant changes out of
+  the 200-per-list limit. The neighborhood is taken in the live graph now, over
+  relations of any type in both directions, plus the other ends of relations
+  that changed in the window (links removed and neighbors deleted in the window
+  stay visible). An entity that was not linked within `depth` at any point the
+  live graph or the window shows is not included. Totals, limits and
+  truncation then describe the neighborhood only, and the answer echoes the
+  resolved entity, the depth and the neighborhood size. An `around` that is not
+  in the live graph is an error.
+- **`path` in GraphQL.** The shortest route between two entities, the same
+  walk as the MCP `find_path` tool: relations in either direction, an
+  observed network endpoint reached but not crossed, a strong `same_as` alias
+  crossed as a hop and a weak one not. When the target is out of reach within
+  `maxHops` (1 to 10), `reachable` is false and `convergences` lists the
+  terminal entities both ends reach: an answer, not an error. `from` and `to`
+  take a fingerprint, an inline identity or an id; `relationType` and `asOf`
+  are optional.
 
 ### Fixed
 
