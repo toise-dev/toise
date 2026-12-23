@@ -141,15 +141,21 @@ func NewHandler(r *resolvers.Resolver, cfg Config) http.Handler {
 	srv.Use(extension.FixedComplexityLimit(cfg.ComplexityLimit))
 	srv.Use(tracing{})
 	srv.AroundOperations(func(ctx context.Context, next gql.OperationHandler) gql.ResponseHandler {
-		if oc := gql.GetOperationContext(ctx); oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
+		oc := gql.GetOperationContext(ctx)
+		if oc.Operation != nil && oc.Operation.Operation == ast.Subscription {
 			return next(ctx)
+		}
+		instants := resolvers.DistinctPastInstants(oc)
+		if instants > projection.MaxPastGraphsPerRequest {
+			return gql.OneShot(gql.ErrorResponse(ctx, "the query asks for %d distinct asOf instants, an operation may read at most %d: split the query; nothing was read",
+				instants, projection.MaxPastGraphsPerRequest))
 		}
 		// The operation ends slightly before the HTTP timeout below, so a refused
 		// past read answers with its own error instead of the generic body. It
 		// also bounds a query sent over a WebSocket, which bypasses that timeout
 		// and must not keep a past-read slot forever.
 		ctx, cancel := context.WithTimeout(ctx, cfg.Timeout-min(cfg.Timeout/10, 500*time.Millisecond))
-		ctx, release := projection.WithPastLease(resolvers.WithPastGraphs(ctx))
+		ctx, release := projection.WithPastLease(resolvers.WithPastGraphs(ctx), instants)
 		respond := next(ctx)
 		return func(ctx context.Context) *gql.Response {
 			defer cancel()

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/toise-dev/toise/internal/model"
 )
 
@@ -19,17 +21,27 @@ type TimeRangeReader interface {
 	PruneHorizon() time.Time
 }
 
-// asOfSem bounds the requests holding past graphs across the whole process
-// (every tenant and read surface), because retained graphs, not fold CPU, are
-// what exhausts memory. The live-graph reads are unaffected.
-var asOfSem = make(chan struct{}, maxPastReaders())
+// MaxPastGraphsPerRequest is the most past graphs a single request may retain.
+const MaxPastGraphsPerRequest = 4
 
-func maxPastReaders() int {
-	return max(1, runtime.NumCPU()/8)
+var (
+	// pastGraphSem bounds graphs alive process-wide: retained graphs, not requests, consume memory.
+	pastGraphSem = semaphore.NewWeighted(int64(maxPastGraphs()))
+	// foldSem bounds concurrent rebuilds because scanning and applying events consumes CPU.
+	foldSem = make(chan struct{}, maxFolds())
+)
+
+func maxPastGraphs() int {
+	return max(MaxPastGraphsPerRequest, runtime.NumCPU()/2)
+}
+
+func maxFolds() int {
+	return max(1, runtime.NumCPU()/2)
 }
 
 type pastLease struct {
 	mu       sync.Mutex
+	graphs   int
 	held     bool
 	released bool
 }
@@ -37,14 +49,18 @@ type pastLease struct {
 type pastLeaseContextKey struct{}
 
 // WithPastLease installs a lease that lets one request retain its past graphs
-// until the request ends. Callers that keep the graph returned by At until the
-// end of a request wrap the request with it; the slot is taken on the first At,
-// so requests that never read the past never wait; every At under the same
-// lease shares the one slot, so a request cannot deadlock against itself. The
-// returned function releases the slot if held, is idempotent, and marks the
-// lease released. It waits for any fold in progress under the lease to finish.
-func WithPastLease(ctx context.Context) (leased context.Context, release func()) {
-	lease := &pastLease{}
+// until the request ends. graphs is how many past graphs the request may keep,
+// clamped to [1, MaxPastGraphsPerRequest]. Callers that keep the graph returned
+// by At until the end of a request wrap the request with it; the whole share is
+// taken in one acquisition on the first At, so requests that never read the past
+// never wait and two requests cannot each hold half of what they need. Every At
+// under the same lease shares that portion, so a request cannot deadlock against
+// itself. The returned function releases the share if held, is idempotent, and
+// marks the lease released. It waits for any fold in progress under the lease to
+// finish.
+func WithPastLease(ctx context.Context, graphs int) (leased context.Context, release func()) {
+	graphs = max(1, min(graphs, MaxPastGraphsPerRequest))
+	lease := &pastLease{graphs: graphs}
 	release = func() {
 		lease.mu.Lock()
 		defer lease.mu.Unlock()
@@ -54,7 +70,7 @@ func WithPastLease(ctx context.Context) (leased context.Context, release func())
 		lease.released = true
 		if lease.held {
 			lease.held = false
-			<-asOfSem
+			pastGraphSem.Release(int64(lease.graphs))
 		}
 	}
 	return context.WithValue(ctx, pastLeaseContextKey{}, lease), release
@@ -74,10 +90,10 @@ func pastReadRefused(t time.Time, cause error) error {
 // an error (#135). This is the single as-of service shared by the MCP and
 // GraphQL read paths (#166).
 //
-// Without a lease, At holds its process-wide slot only for the fold. A caller
+// Without a lease, At holds a share of one past graph only for the fold. A caller
 // that keeps the returned graph until the end of a request must wrap the request
-// with WithPastLease; the first At then takes the slot, and all At calls under
-// that lease share it until the request releases the lease.
+// with WithPastLease; the first At then takes the request's whole share, and all
+// At calls under that lease share it until the request releases the lease.
 func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 	if h := r.PruneHorizon(); !h.IsZero() && t.Before(h) {
 		return nil, fmt.Errorf("as-of %s is before the retention horizon %s: events that old have been pruned; query at or after the horizon",
@@ -91,20 +107,23 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 			return nil, errors.New("as-of read after its request ended")
 		}
 		if !lease.held {
-			select {
-			case asOfSem <- struct{}{}:
-				lease.held = true
-			case <-ctx.Done():
+			if err := pastGraphSem.Acquire(ctx, int64(lease.graphs)); err != nil {
 				return nil, pastReadRefused(t, ctx.Err())
 			}
+			lease.held = true
 		}
 	} else {
-		select {
-		case asOfSem <- struct{}{}:
-			defer func() { <-asOfSem }()
-		case <-ctx.Done():
+		if err := pastGraphSem.Acquire(ctx, 1); err != nil {
 			return nil, pastReadRefused(t, ctx.Err())
 		}
+		defer pastGraphSem.Release(1)
+	}
+
+	select {
+	case foldSem <- struct{}{}:
+		defer func() { <-foldSem }()
+	case <-ctx.Done():
+		return nil, pastReadRefused(t, ctx.Err())
 	}
 
 	g := New()

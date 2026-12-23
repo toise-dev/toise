@@ -94,17 +94,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Concurrent past-instant reads no longer exhaust memory.** Only the
   rebuild of a past graph was bounded, not the graphs a request then kept
   until its answer: four clients asking for four instants each added 1.5 GB
-  on a 12,000 entity log. A request now holds one process-wide slot until it
-  ends (one slot per eight CPUs, at least one), and the others wait for it
-  within their own time budget. The same load now adds 280 MB; under heavy
-  concurrent use some requests time out instead. `graphScope(asOf:)` now
-  counts toward the four distinct instants an operation may read, and shares
-  the rebuilt graph with the other fields of the query. A GraphQL query sent
-  over a WebSocket is now under the same request timeout as one sent over
-  HTTP; subscriptions are not.
-  A past read that gets no turn or cannot finish in time returns an error
-  naming the instant and what to do, instead of the generic timeout. A
-  request abandoned by its client frees its slot at once, over GraphQL and
+  on a 12,000 entity log. The graphs held at once are now bounded across the
+  process, to four or half the CPUs if that is more, and a request holds its
+  share until it ends. Requests for a single instant still run side by side;
+  past the bound they wait within their own time budget. A GraphQL operation
+  asking for more than four distinct instants is refused before any work,
+  `graphScope(asOf:)` included. A GraphQL query sent over a WebSocket is now
+  under the same request timeout as one sent over HTTP; subscriptions are
+  not. A past read that gets no turn or cannot finish in time returns an
+  error naming the instant and what to do, instead of the generic timeout. A
+  request abandoned by its client frees its share at once, over GraphQL and
   MCP.
 
 ## [0.33.1] - 2026-12-22
