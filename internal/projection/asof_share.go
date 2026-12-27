@@ -2,7 +2,9 @@ package projection
 
 import (
 	"context"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,8 +21,27 @@ type pastKey struct {
 }
 
 type pastFold struct {
-	done  chan struct{}
-	graph *Graph
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	scanning atomic.Bool
+	graph    *Graph
+	err      error
+}
+
+// pastWaitError reports that the caller's own context ended while it was
+// waiting for or running a shared fold; the fold itself may still be running.
+type pastWaitError struct {
+	scanning bool
+	cause    error
+}
+
+func (e *pastWaitError) Error() string {
+	return "waiting for the shared fold of a past graph: " + e.cause.Error()
+}
+
+func (e *pastWaitError) Unwrap() error {
+	return e.cause
 }
 
 // idlePast holds exactly one unit of pastGraphSem so kept graphs stay inside
@@ -35,6 +56,9 @@ type pastShare struct {
 	mu      sync.Mutex
 	folding map[pastKey]*pastFold
 	idle    *idlePast
+	// claims counts requests taking the kept graph's place: keep must not take
+	// it back before they have it.
+	claims int
 }
 
 var sharedPast = newPastShare()
@@ -43,56 +67,92 @@ func newPastShare() *pastShare {
 	return &pastShare{folding: make(map[pastKey]*pastFold)}
 }
 
-// graph returns the graph for key, running fold in this request if no other
-// request is already folding it.
-func (s *pastShare) graph(ctx context.Context, key pastKey, fold func() (*Graph, error)) (*Graph, error) {
-	for {
-		s.mu.Lock()
-		if s.idle != nil && s.idle.key == key {
-			g := s.idle.graph
-			s.mu.Unlock()
-			return g, nil
-		}
-		if f, ok := s.folding[key]; ok {
-			s.mu.Unlock()
-			select {
-			case <-f.done:
-				if f.graph != nil {
-					return f.graph, nil
-				}
-				// The leader failed or was canceled; this request folds next.
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			continue
-		}
-		f := &pastFold{done: make(chan struct{})}
-		s.folding[key] = f
+// graph returns the graph for key. A fold runs in its own goroutine and lives
+// as long as at least one request waits for it; a caller whose context ends
+// stops paying for the fold only when it is the last waiter.
+func (s *pastShare) graph(ctx context.Context, key pastKey, fold func(ctx context.Context, scanning *atomic.Bool) (*Graph, error)) (*Graph, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, &pastWaitError{cause: err}
+	}
+	s.mu.Lock()
+	if s.idle != nil && s.idle.key == key {
+		g := s.idle.graph
 		s.mu.Unlock()
-		return s.lead(key, f, fold)
+		return g, nil
+	}
+	f, ok := s.folding[key]
+	if !ok {
+		// WithoutCancel: the fold must outlive any single waiter's context.
+		foldCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		f = &pastFold{done: make(chan struct{}), cancel: cancel}
+		s.folding[key] = f
+		go s.run(foldCtx, key, f, fold)
+	}
+	f.waiters++
+	s.mu.Unlock()
+
+	select {
+	case <-f.done:
+		s.mu.Lock()
+		f.waiters--
+		s.mu.Unlock()
+		return f.graph, f.err
+	case <-ctx.Done():
+		s.leave(key, f)
+		return nil, &pastWaitError{scanning: f.scanning.Load(), cause: ctx.Err()}
 	}
 }
 
-func (s *pastShare) lead(key pastKey, f *pastFold, fold func() (*Graph, error)) (*Graph, error) {
+// leave removes one waiter. The last waiter cancels the fold and then holds
+// its semaphore units until the fold has really stopped, so the memory bound
+// still covers the graph being built.
+func (s *pastShare) leave(key pastKey, f *pastFold) {
+	s.mu.Lock()
+	f.waiters--
+	if f.waiters > 0 {
+		s.mu.Unlock()
+		return
+	}
+	if s.folding[key] == f {
+		delete(s.folding, key)
+	}
+	f.cancel()
+	s.mu.Unlock()
+	<-f.done
+}
+
+func (s *pastShare) run(ctx context.Context, key pastKey, f *pastFold, fold func(ctx context.Context, scanning *atomic.Bool) (*Graph, error)) {
 	var g *Graph
 	var err error
-	defer func() {
-		s.mu.Lock()
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				g = nil
+				err = fmt.Errorf("folding past graph: panic: %v", p)
+			}
+		}()
+		g, err = fold(ctx, &f.scanning)
+	}()
+	s.mu.Lock()
+	if s.folding[key] == f {
 		delete(s.folding, key)
-		if g != nil {
+		if err == nil {
 			s.keep(key, g)
 		}
-		f.graph = g
-		s.mu.Unlock()
-		close(f.done)
-	}()
-	g, err = fold()
-	return g, err
+	}
+	f.graph = g
+	f.err = err
+	s.mu.Unlock()
+	f.cancel()
+	close(f.done)
 }
 
 // keep requires s.mu. An existing idle graph gives up its semaphore unit to the
 // new one so the total bound is never exceeded.
 func (s *pastShare) keep(key pastKey, g *Graph) {
+	if s.claims > 0 {
+		return
+	}
 	if s.idle != nil {
 		s.idle.timer.Stop()
 	} else if !pastGraphSem.TryAcquire(1) {
@@ -124,12 +184,20 @@ func (s *pastShare) makeRoom() {
 	}
 }
 
+func (s *pastShare) claim(n int) {
+	s.mu.Lock()
+	s.claims += n
+	s.mu.Unlock()
+}
+
 // acquirePast takes n units, first dropping the kept past graph so a kept graph
 // never makes a request wait or fail.
 func acquirePast(ctx context.Context, n int64) error {
 	if pastGraphSem.TryAcquire(n) {
 		return nil
 	}
+	sharedPast.claim(1)
+	defer sharedPast.claim(-1)
 	sharedPast.makeRoom()
 	return pastGraphSem.Acquire(ctx, n)
 }

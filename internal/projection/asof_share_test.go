@@ -226,8 +226,8 @@ func TestCanceledLeaderDoesNotFailItsFollowers(t *testing.T) {
 	if res.graph == nil {
 		t.Fatal("follower got a nil graph")
 	}
-	if got := r.scans.Load(); got != 2 {
-		t.Fatalf("scans = %d, want 2", got)
+	if got := r.scans.Load(); got != 1 {
+		t.Fatalf("scans = %d, want 1", got)
 	}
 }
 

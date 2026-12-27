@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replayed it once per page. Requests for the same instant of the same log now
   share one replay, and the last graph is kept for at most one minute. It
   counts within the existing bound on past graphs and gives its place up as
-  soon as a request needs it. An event recorded in that minute with an earlier
+  soon as a request needs it, but until then it holds about as much memory as a
+  live graph of that size. An event recorded in that minute with an earlier
   event time appears once the minute is over; an instant less than a minute
   old is never shared.
 
