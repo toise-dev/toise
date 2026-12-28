@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   event time appears once the minute is over; an instant less than a minute
   old is never shared.
 
+### Fixed
+
+- **Records refused for their tenant now leave a line in the server log.** An
+  export whose every producer named a tenant that is not accepted was refused
+  without a trace on the server, so entities could be lost for days unseen.
+  The first refusal of a tenant name logs a warning with the number of records
+  lost, then at most one line per ten minutes and per name. The received name
+  is cleaned and cut to 64 characters, and no token or record content is
+  logged. Clients receive the same answers as before.
+
 ## [0.34.0] - 2026-12-23
 
 ### Added
