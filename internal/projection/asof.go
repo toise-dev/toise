@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -81,7 +83,7 @@ func pastReadRefused(t time.Time, cause error) error {
 		t.UTC().Format(time.RFC3339), cause)
 }
 
-// At folds the event log into a fresh graph as it was at t (inclusive,
+// At folds the event log into a graph as it was at t (inclusive,
 // event-time): every event whose event_time is at or before t, applied in
 // event-time order. It STREAMS off the time index and applies each event as it
 // arrives — no intermediate slice — under ctx, so the caller's per-call budget
@@ -89,6 +91,15 @@ func pastReadRefused(t time.Time, cause error) error {
 // those events are pruned, and a silently partial graph would mislead worse than
 // an error (#135). This is the single as-of service shared by the MCP and
 // GraphQL read paths (#166).
+//
+// Requests for the same instant of the same log share one rebuilt graph: the
+// first request folds and the others wait for its result. The fold lives as
+// long as at least one request waits for it, so a request that gives up never
+// costs the others their work. One graph is kept process-wide for at most one
+// minute after its fold and served to later requests for the same instant. An
+// event recorded in that minute with an earlier event time is missing from the
+// shared answer until it expires. An instant less than a minute old is never
+// shared: its events are still arriving. The returned graph is read only.
 //
 // Without a lease, At holds a share of one past graph only for the fold. A caller
 // that keeps the returned graph until the end of a request must wrap the request
@@ -107,23 +118,48 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 			return nil, errors.New("as-of read after its request ended")
 		}
 		if !lease.held {
-			if err := pastGraphSem.Acquire(ctx, int64(lease.graphs)); err != nil {
+			if err := acquirePast(ctx, int64(lease.graphs)); err != nil {
 				return nil, pastReadRefused(t, ctx.Err())
 			}
 			lease.held = true
 		}
 	} else {
-		if err := pastGraphSem.Acquire(ctx, 1); err != nil {
+		if err := acquirePast(ctx, 1); err != nil {
 			return nil, pastReadRefused(t, ctx.Err())
 		}
 		defer pastGraphSem.Release(1)
 	}
 
+	if rt := reflect.TypeOf(r); rt != nil && rt.Comparable() && time.Since(t) > pastShareTTL {
+		g, err := sharedPast.graph(ctx, pastKey{reader: r, at: t.UnixNano()}, func(ctx context.Context, scanning *atomic.Bool) (*Graph, error) {
+			return foldPast(ctx, r, t, scanning)
+		})
+		var waitErr *pastWaitError
+		if errors.As(err, &waitErr) {
+			if waitErr.scanning {
+				return nil, pastRebuildTimedOut(t, waitErr.cause)
+			}
+			return nil, pastReadRefused(t, waitErr.cause)
+		}
+		return g, err
+	}
+	return foldPast(ctx, r, t, nil)
+}
+
+func pastRebuildTimedOut(t time.Time, cause error) error {
+	return fmt.Errorf("the graph as of %s could not be rebuilt within this request's time limit, nothing was read: ask for fewer instants per request, or retry: %w",
+		t.UTC().Format(time.RFC3339), cause)
+}
+
+func foldPast(ctx context.Context, r TimeRangeReader, t time.Time, scanning *atomic.Bool) (*Graph, error) {
 	select {
 	case foldSem <- struct{}{}:
 		defer func() { <-foldSem }()
 	case <-ctx.Done():
 		return nil, pastReadRefused(t, ctx.Err())
+	}
+	if scanning != nil {
+		scanning.Store(true)
 	}
 
 	g := New()
@@ -133,8 +169,7 @@ func At(ctx context.Context, r TimeRangeReader, t time.Time) (*Graph, error) {
 		return nil
 	}); err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("the graph as of %s could not be rebuilt within this request's time limit, nothing was read: ask for fewer instants per request, or retry: %w",
-				t.UTC().Format(time.RFC3339), ctx.Err())
+			return nil, pastRebuildTimedOut(t, ctx.Err())
 		}
 		return nil, fmt.Errorf("folding events up to %s: %w", t.UTC().Format(time.RFC3339), err)
 	}
