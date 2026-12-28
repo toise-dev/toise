@@ -53,7 +53,7 @@ func NewRoutedReceiver(engineFor func(tenantID string) (*change.Engine, error), 
 		logger = slog.Default()
 	}
 	srv := grpc.NewServer(opts...)
-	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector)}
+	ls := &logsServer{engineFor: engineFor, authorize: authorize, metrics: m, acceptUnknown: acceptUnknownTypes, logger: logger, reconcilers: make(map[string]*embeddedReconciler), conflicts: make(map[string]*conflictDetector), hostClaims: make(map[string]*conflictDetector), refusals: newRefusalLog(logger)}
 	// Default tenant resolution = the X-Scope-OrgID metadata, never locked (the
 	// per-ResourceLogs tenant.id override applies). derive-only swaps this via
 	// SetTenantResolver (ADR 0028).
@@ -142,6 +142,7 @@ type logsServer struct {
 	reconcilers map[string]*embeddedReconciler
 	conflicts   map[string]*conflictDetector
 	hostClaims  map[string]*conflictDetector // host.id -> producers
+	refusals    *refusalLog
 }
 
 func (s *logsServer) reconcilerFor(tenantID string) *embeddedReconciler {
@@ -200,7 +201,12 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 	defer func() { s.metrics.export(err == nil) }()
 	ld := req.Logs()
 	var handled, skipped, rejected int
-	var rejectMsg, rejectTenant string
+	var rejectMsg string
+	// refused counts records lost to tenant-policy refusals; the remainder of
+	// rejected is per-record contract violations, which get their own warning
+	// line with their own first message.
+	var refused int
+	var contractMsg, contractTenant string
 	// refuseErr retains the first ResourceLogs-level tenant policy refusal so
 	// an export where every producer is refused can return today's status.
 	// rejected already includes refused records so a partially accepted export
@@ -230,6 +236,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		// Permanent caller error: InvalidArgument tells a spec-compliant
 		// exporter not to retry (#111).
 		s.metrics.tenantRejected()
+		s.refusals.observe(invalidHeaderName, reasonInvalidTenant, ld.LogRecordCount())
 		return plogotlp.NewExportResponse(), status.Errorf(codes.InvalidArgument, "invalid %s metadata", tenant.HeaderOrgID)
 	}
 
@@ -239,19 +246,24 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 	// refuse records a tenant-policy refusal of ResourceLogs i: its records are
 	// reported through partial success instead of failing the export, because one
 	// refused producer must not cost the others their data, and partial success
-	// is not retried. The first refusal is kept for the all-refused case.
-	refuse := func(i int, refusal error, who string) {
+	// is not retried. The first refusal is kept for the all-refused case. The
+	// reason is one of the fixed constants, never the error text.
+	refuse := func(i int, refusal error, who, reason string) {
+		n := 0
 		sls := rls.At(i).ScopeLogs()
 		for j := 0; j < sls.Len(); j++ {
-			rejected += sls.At(j).LogRecords().Len()
+			n += sls.At(j).LogRecords().Len()
 		}
+		rejected += n
+		refused += n
 		refusedRLs++
 		s.metrics.tenantRejected()
+		s.refusals.observe(printableTenant(who), reason, n)
 		if refuseErr == nil {
 			refuseErr = refusal
 		}
 		if rejectMsg == "" {
-			rejectMsg, rejectTenant = status.Convert(refusal).Message(), who
+			rejectMsg = status.Convert(refusal).Message()
 		}
 	}
 	for i := 0; i < rls.Len(); i++ {
@@ -262,7 +274,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		if rt, ok := strAttr(res.Attributes(), tenant.ResourceAttr); ok && !tenantLocked {
 			san, ok := tenant.Sanitize(rt)
 			if !ok {
-				refuse(i, status.Errorf(codes.InvalidArgument, "invalid %s resource attribute %q", tenant.ResourceAttr, rt), rt)
+				refuse(i, status.Errorf(codes.InvalidArgument, "invalid %s resource attribute %q", tenant.ResourceAttr, rt), rt, reasonInvalidTenant)
 				continue
 			}
 			tenantID = san
@@ -270,7 +282,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		if s.authorize != nil && !s.authorize(ctx, tenantID) {
 			// The token authenticated (the interceptor passed) but is not
 			// bound to this tenant: permanent, do not retry (#104).
-			refuse(i, status.Errorf(codes.PermissionDenied, "token not authorized for tenant %q", tenantID), tenantID)
+			refuse(i, status.Errorf(codes.PermissionDenied, "token not authorized for tenant %q", tenantID), tenantID, reasonTokenUnauthorized)
 			continue
 		}
 		engine, err := s.engineFor(tenantID)
@@ -279,7 +291,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 			// permanent: InvalidArgument, do not retry. Anything else is a
 			// transient store/resolution failure: Unavailable, retry (#111).
 			if errors.Is(err, tenant.ErrNotAllowed) {
-				refuse(i, status.Errorf(codes.InvalidArgument, "resolving tenant %q: %v", tenantID, err), tenantID)
+				refuse(i, status.Errorf(codes.InvalidArgument, "resolving tenant %q: %v", tenantID, err), tenantID, reasonTenantNotAllowed)
 				continue
 			}
 			return plogotlp.NewExportResponse(), status.Errorf(codes.Unavailable, "resolving tenant %q: %v", tenantID, err)
@@ -323,7 +335,10 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 						if errors.Is(err, errInvalidRecord) {
 							rejected++
 							if rejectMsg == "" {
-								rejectMsg, rejectTenant = err.Error(), tenantID
+								rejectMsg = err.Error()
+							}
+							if contractMsg == "" {
+								contractMsg, contractTenant = err.Error(), tenantID
 							}
 							continue
 						}
@@ -349,7 +364,10 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 						if errors.Is(eerr, errInvalidRecord) {
 							rejected++
 							if rejectMsg == "" {
-								rejectMsg, rejectTenant = eerr.Error(), tenantID
+								rejectMsg = eerr.Error()
+							}
+							if contractMsg == "" {
+								contractMsg, contractTenant = eerr.Error(), tenantID
 							}
 							continue
 						}
@@ -413,10 +431,14 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		ps := resp.PartialSuccess()
 		ps.SetRejectedLogRecords(int64(rejected))
 		ps.SetErrorMessage(rejectMsg)
+	}
+	// The tenant-policy refusals were reported by the refusal log; this line
+	// is for contract violations only, so its first error is one of them.
+	if contractRejected := rejected - refused; contractRejected > 0 {
 		// The tenant is on the line because the counter alone cannot say whose
 		// records were refused when several tenants share a server (#405).
 		s.logger.Warn("rejected entity records violating the wire contract",
-			"rejected", rejected, "tenant", rejectTenant, "first_error", rejectMsg)
+			"rejected", contractRejected, "tenant", contractTenant, "first_error", contractMsg)
 	}
 	if inert > 0 {
 		// NOT a rejection and NOT reported in partial_success: the edges are
