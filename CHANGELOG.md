@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the export lost, then at most one line per ten minutes, per name and per
   reason. The received name is cleaned and cut to 64 characters, and no token
   or record content is logged. Clients receive the same answers as before.
+- **An internal failure while rebuilding a past graph is logged.** The server
+  log has the cause and the stack; the client gets a fixed message.
 
 ## [0.34.0] - 2026-12-23
 

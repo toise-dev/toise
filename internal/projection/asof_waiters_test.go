@@ -1,10 +1,13 @@
 package projection
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,8 +169,8 @@ func TestPanickingFoldIsAnError(t *testing.T) {
 	resetPastShare(t)
 
 	_, err := At(context.Background(), &panickingReader{}, asofBase.Add(time.Hour))
-	if err == nil || !strings.Contains(err.Error(), "panic") {
-		t.Fatalf("err = %v, want an error mentioning panic", err)
+	if !errors.Is(err, errPastFoldPanicked) {
+		t.Fatalf("err = %v, want errPastFoldPanicked", err)
 	}
 
 	sharedPast.mu.Lock()
@@ -200,5 +203,30 @@ func TestAFoldDoesNotKeepAGraphInAClaimedPlace(t *testing.T) {
 	sharedPast.mu.Unlock()
 	if idle != nil {
 		t.Fatal("a graph was kept while a request was waiting for its place")
+	}
+}
+
+func TestPanickingFoldIsLoggedAndHidden(t *testing.T) {
+	resetPastShare(t)
+	var logBuf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	_, err := sharedPast.graph(context.Background(), pastKey{reader: nil, at: 1},
+		func(ctx context.Context, scanning *atomic.Bool) (*Graph, error) {
+			panic("secret-value")
+		})
+	if !errors.Is(err, errPastFoldPanicked) {
+		t.Fatalf("err = %v, want errPastFoldPanicked", err)
+	}
+	if strings.Contains(err.Error(), "secret-value") {
+		t.Fatalf("error leaks the panic value: %v", err)
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "secret-value") {
+		t.Fatalf("log does not contain the panic value: %s", logged)
+	}
+	if !strings.Contains(logged, "TestPanickingFoldIsLoggedAndHidden") {
+		t.Fatalf("log stack does not contain the test function name: %s", logged)
 	}
 }

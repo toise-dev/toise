@@ -2,7 +2,10 @@ package projection
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +15,8 @@ import (
 // not extend it: an event recorded during the window with an earlier event time
 // would otherwise be missing from the shared answer indefinitely.
 const pastShareTTL = time.Minute
+
+var errPastFoldPanicked = errors.New("rebuilding the past graph failed on an internal error; the server log has the details")
 
 // pastKey identifies one instant of one tenant's log. The reader is part of the
 // key so two tenants never share a graph.
@@ -128,7 +133,12 @@ func (s *pastShare) run(ctx context.Context, key pastKey, f *pastFold, fold func
 		defer func() {
 			if p := recover(); p != nil {
 				g = nil
-				err = fmt.Errorf("folding past graph: panic: %v", p)
+				err = errPastFoldPanicked
+				slog.Default().Error("rebuilding a past graph panicked",
+					"at", time.Unix(0, key.at).UTC(),
+					"panic", fmt.Sprint(p),
+					"stack", string(debug.Stack()),
+				)
 			}
 		}()
 		g, err = fold(ctx, &f.scanning)
