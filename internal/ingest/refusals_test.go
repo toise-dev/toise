@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -225,21 +226,21 @@ func TestRefusedNamesAreBounded(t *testing.T) {
 	rl := newRefusalLog(slog.New(slog.NewJSONHandler(buf, nil)))
 	rl.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	for i := 0; i < 200; i++ {
-		rl.observe(fmt.Sprintf("tenant-%d", i), reasonTenantNotAllowed, 1)
+		rl.observe(refusalTally{{fmt.Sprintf("tenant-%d", i), reasonTenantNotAllowed}: 1})
 	}
-	if len(rl.names) > refusalLogMaxNames+1 {
-		t.Fatalf("names table too large: %d", len(rl.names))
+	if len(rl.entries) > refusalLogMaxEntries+1 {
+		t.Fatalf("names table too large: %d", len(rl.entries))
 	}
-	if rl.names[otherTenantsName] == nil {
+	if rl.entries[refusalKey{otherTenantsName, reasonTenantNotAllowed}] == nil {
 		t.Fatalf("missing %q entry", otherTenantsName)
 	}
-	if got := len(buf.lines(t)); got > refusalLogMaxNames+1 {
+	if got := len(buf.lines(t)); got > refusalLogMaxEntries+1 {
 		t.Fatalf("too many lines: %d", got)
 	}
 
 	rl.now = func() time.Time { return time.Unix(1_700_000_000, 0).Add(refusalLogPeriod) }
-	rl.observe("late", reasonTenantNotAllowed, 1)
-	if rl.names["late"] == nil {
+	rl.observe(refusalTally{{"late", reasonTenantNotAllowed}: 1})
+	if rl.entries[refusalKey{"late", reasonTenantNotAllowed}] == nil {
 		t.Fatal("a name refused after the others went quiet has no entry of its own")
 	}
 }
@@ -261,5 +262,113 @@ func TestAnUnauthorizedTokenLeavesALine(t *testing.T) {
 	}
 	if raw := buf.raw(); strings.Contains(raw, "Bearer") {
 		t.Fatalf("log leaks token material: %q", raw)
+	}
+}
+
+func TestOneExportOfManyRefusedProducersReportsEveryRecord(t *testing.T) {
+	srv, buf, _ := testLogsServer(t, nil)
+	req := plogotlp.NewExportRequest()
+	for i := 0; i < 10; i++ {
+		addResourceLogs(req.Logs(), "blocked", 3, "")
+	}
+	if _, err := srv.Export(context.Background(), req); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("want InvalidArgument, got %v", err)
+	}
+	lines := linesWithMsg(buf.lines(t), refusalMsg)
+	if len(lines) != 1 {
+		t.Fatalf("got %d refusal lines, want 1: %v", len(lines), lines)
+	}
+	if got := fmt.Sprint(lines[0]["records"]); got != "30" {
+		t.Fatalf("records = %s, want 30", got)
+	}
+}
+
+func TestEachRefusalReasonHasItsOwnLine(t *testing.T) {
+	srv, buf, now := testLogsServer(t, nil)
+	rl := srv.refusals
+	first := refusalTally{}
+	first.add("acme", reasonTenantNotAllowed, 2)
+	rl.observe(first)
+	second := refusalTally{}
+	second.add("acme", reasonTokenUnauthorized, 5)
+	rl.observe(second)
+	lines := linesWithMsg(buf.lines(t), refusalMsg)
+	if len(lines) != 2 {
+		t.Fatalf("got %d refusal lines, want 2: %v", len(lines), lines)
+	}
+	byReason := map[string]string{}
+	for _, line := range lines {
+		byReason[fmt.Sprint(line["reason"])] = fmt.Sprint(line["records"])
+	}
+	if got := byReason[reasonTenantNotAllowed]; got != "2" {
+		t.Fatalf("%s: records = %s, want 2", reasonTenantNotAllowed, got)
+	}
+	if got := byReason[reasonTokenUnauthorized]; got != "5" {
+		t.Fatalf("%s: records = %s, want 5", reasonTokenUnauthorized, got)
+	}
+	*now = now.Add(refusalLogPeriod)
+	third := refusalTally{}
+	third.add("acme", reasonTenantNotAllowed, 1)
+	rl.observe(third)
+	lines = linesWithMsg(buf.lines(t), refusalMsg)
+	if len(lines) != 3 {
+		t.Fatalf("got %d refusal lines, want 3: %v", len(lines), lines)
+	}
+	last := lines[len(lines)-1]
+	if got := fmt.Sprint(last["reason"]); got != reasonTenantNotAllowed {
+		t.Fatalf("reason = %s, want %s", got, reasonTenantNotAllowed)
+	}
+	if got := fmt.Sprint(last["records"]); got != "1" {
+		t.Fatalf("records = %s, want 1", got)
+	}
+}
+
+func TestNamesPastTheBoundShareOneCompleteLine(t *testing.T) {
+	srv, buf, _ := testLogsServer(t, nil)
+	rl := srv.refusals
+	tally := refusalTally{}
+	for i := 0; i < 200; i++ {
+		tally.add(fmt.Sprintf("tenant-%03d", i), reasonTenantNotAllowed, 1)
+	}
+	rl.observe(tally)
+	lines := linesWithMsg(buf.lines(t), refusalMsg)
+	if len(lines) > refusalLogMaxEntries+1 {
+		t.Fatalf("got %d refusal lines, want at most %d",
+			len(lines), refusalLogMaxEntries+1)
+	}
+	sum := 0
+	hasOther := false
+	for _, line := range lines {
+		n, _ := line["records"].(float64)
+		sum += int(n)
+		if fmt.Sprint(line["tenant"]) == otherTenantsName {
+			hasOther = true
+		}
+	}
+	if sum != 200 {
+		t.Fatalf("sum of records over the lines = %d, want 200", sum)
+	}
+	if !hasOther {
+		t.Fatalf("no line with tenant %s", otherTenantsName)
+	}
+}
+
+func TestRefusalsAreReportedWhenTheExportFailsLater(t *testing.T) {
+	srv, buf, _ := testLogsServer(t, nil)
+	engineFor := srv.engineFor
+	srv.engineFor = func(name string) (*change.Engine, error) {
+		if name == "broken" {
+			return nil, errors.New("store unavailable")
+		}
+		return engineFor(name)
+	}
+	req := plogotlp.NewExportRequest()
+	addResourceLogs(req.Logs(), "blocked", 2, "")
+	addResourceLogs(req.Logs(), "broken", 1, "")
+	if _, err := srv.Export(context.Background(), req); status.Code(err) != codes.Unavailable {
+		t.Fatalf("want Unavailable, got %v", err)
+	}
+	if lines := linesWithMsg(buf.lines(t), refusalMsg); len(lines) != 1 || lines[0]["records"] != float64(2) {
+		t.Fatalf("want 1 line with 2 records, got %v", lines)
 	}
 }

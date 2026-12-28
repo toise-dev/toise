@@ -200,6 +200,8 @@ func (s *logsServer) identityConflictCounts() map[string]map[string]int {
 func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (resp plogotlp.ExportResponse, err error) {
 	defer func() { s.metrics.export(err == nil) }()
 	ld := req.Logs()
+	tally := refusalTally{}
+	defer s.refusals.observe(tally)
 	var handled, skipped, rejected int
 	var rejectMsg string
 	// refused counts records lost to tenant-policy refusals; the remainder of
@@ -236,7 +238,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		// Permanent caller error: InvalidArgument tells a spec-compliant
 		// exporter not to retry (#111).
 		s.metrics.tenantRejected()
-		s.refusals.observe(invalidHeaderName, reasonInvalidTenant, ld.LogRecordCount())
+		tally.add(invalidHeaderName, reasonInvalidTenant, ld.LogRecordCount())
 		return plogotlp.NewExportResponse(), status.Errorf(codes.InvalidArgument, "invalid %s metadata", tenant.HeaderOrgID)
 	}
 
@@ -258,7 +260,7 @@ func (s *logsServer) Export(ctx context.Context, req plogotlp.ExportRequest) (re
 		refused += n
 		refusedRLs++
 		s.metrics.tenantRejected()
-		s.refusals.observe(printableTenant(who), reason, n)
+		tally.add(printableTenant(who), reason, n)
 		if refuseErr == nil {
 			refuseErr = refusal
 		}
